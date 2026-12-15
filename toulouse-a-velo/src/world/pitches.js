@@ -208,7 +208,7 @@ export function pitchLines(kind, outer) {
 // 戻り値: { band: [{ outer, holes }], infield: [{ outer, holes }], lanes: [折れ線] }（ローカル座標）。形が合わなければ null
 export function trackParts(outer, holes = [], lane = 7.5) {
   const r = orientedRect(outer);
-  if (!r || r.fill < 0.75 || r.L < 60 || r.W < 30) return null;
+  if (!r || r.fill < 0.6 || r.L < 60 || r.W < 30) return null; // 外周は半円の端と角の欠けで長方形の 6〜9 割
   const L = r.L - 2 * lane, W = r.W - 2 * lane, R = W / 2, hs = Math.max(0, L / 2 - R);
   if (W < 15) return null;
   const [ux, uz] = r.u, [cx, cz] = r.c;
