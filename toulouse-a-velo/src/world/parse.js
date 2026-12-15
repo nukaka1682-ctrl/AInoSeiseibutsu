@@ -1,5 +1,6 @@
 // OSM の生データ（Overpass JSON）を、ゲームで使う地物（ローカル座標）に変換する。
 // three.js に依存しない（Node のテストから使える）。
+import { METZ_REDONE } from './metz.js';
 import {
   Grid, centroid, clipRingToRect, closestOnSegment, hash01, pointInPolygon, pointInRing, ringBounds, signedArea, simplifyRing,
 } from '../geo.js';
@@ -348,11 +349,39 @@ export function waterKind(tags, area, perimeter = 0) {
 }
 
 function greenKind(tags) {
-  if (tags.leisure === 'pitch') return 'pitch';
+  // 競技場・陸上競技場・プール（面の色と白線は pitches.js）
+  if (tags.leisure === 'pitch' || tags.leisure === 'track' || tags.leisure === 'swimming_pool') return 'pitch';
   if (tags.landuse === 'cemetery') return 'cemetery';
   if (tags.landuse === 'forest' || tags.natural === 'wood' || tags.natural === 'scrub') return 'forest';
   if (tags.leisure || tags.landuse || tags.natural) return 'grass';
   return null;
+}
+
+// 折れ線を左（進む向きの左）へ d m ずらす（頂点では前後の辺の法線の平均。鋭い角は伸ばしすぎない）
+export function offsetLine(pts, d) {
+  const n = pts.length;
+  return pts.map((p, i) => {
+    let nx = 0, nz = 0;
+    for (const [a, b] of [[pts[i - 1], p], [p, pts[i + 1]]]) {
+      if (!a || !b) continue;
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (L < 1e-9) continue;
+      nx += -(b[1] - a[1]) / L;
+      nz += (b[0] - a[0]) / L;
+    }
+    const L = Math.hypot(nx, nz);
+    if (L < 1e-9) return [p[0], p[1]];
+    nx /= L;
+    nz /= L;
+    // 角での伸び（1 / cos(半角)）。2 倍まで
+    let k = 1;
+    if (i > 0 && i < n - 1) {
+      const a = pts[i - 1], L1 = Math.hypot(p[0] - a[0], p[1] - a[1]) || 1;
+      const c = (-(p[1] - a[1]) / L1) * nx + ((p[0] - a[0]) / L1) * nz;
+      k = 1 / Math.max(0.5, c);
+    }
+    return [p[0] + nx * d * k, p[1] + nz * d * k];
+  });
 }
 
 /**
@@ -546,7 +575,15 @@ export function parseOsm(osm, proj, rect, bdtopo = []) {
       if (t.name) named.push({ name: t.name, tags: t, x: pts[0][0], z: pts[0][1], pts, line: true });
     } else if (t.railway && !(t.tunnel && t.tunnel !== 'no')) {
       const pts = coordsOf(w.nodes);
-      if (pts.length >= 2) rails.push({ type: t.railway, pts, bridge: !!(t.bridge && t.bridge !== 'no') });
+      if (pts.length >= 2) {
+        // 複線（tracks）は平行な線に分ける（線路の中心の間隔: 鉄道 3.6 m、トラム 3.1 m）。航空写真・写真帖 M07-136:
+        // Arènes の東の本線は複線。分けないと単線の細い帯になっていた
+        const n = Math.max(1, Math.min(4, parseInt(t.tracks, 10) || 1)), gap = t.railway === 'tram' ? 3.1 : 3.6;
+        for (let k = 0; k < n; k++) {
+          const off = (k - (n - 1) / 2) * gap;
+          rails.push({ type: t.railway, pts: off ? offsetLine(pts, off) : pts, bridge: !!(t.bridge && t.bridge !== 'no') });
+        }
+      }
     } else if (t.waterway === 'canal' || t.waterway === 'river') {
       const pts = coordsOf(w.nodes);
       if (pts.length >= 2) {
@@ -652,15 +689,21 @@ export function addParkingLanes(roads, proj) {
 
 // 路上駐車のない通りの区間（写真で決める）: 名前と、中点が入る箱 [南, 西, 北, 東]。furniture.js の parkMode が止めない。
 // Matabiau 駅の正面の Boulevard Pierre Semard（写真帖 I12-133・149: 1 車線と自転車の標示、両側に車止めの列で、駐車はない）
-export const NO_PARKING = [{ name: /^Boulevard Pierre S[ée]mard$/i, box: [43.6100, 1.4525, 43.6125, 1.4545] }];
+// shared: 壁から壁まで段差のない石の舗装に作り直した通り（streets.js の classifyStreet。Rue de Metz の東半分: metz.js）
+export const NO_PARKING = [
+  { name: /^Boulevard Pierre S[ée]mard$/i, box: [43.6100, 1.4525, 43.6125, 1.4545] },
+  { ...METZ_REDONE, shared: true },
+];
 export function markNoParking(roads, proj) {
   if (!proj) return 0;
   let n = 0;
   for (const r of roads) {
     if (r.pts.length < 2) continue;
     const m = r.pts[r.pts.length >> 1], [la, lo] = proj.unproject(m[0], m[1]);
-    if (NO_PARKING.some((z) => z.name.test(r.name || '') && la > z.box[0] && lo > z.box[1] && la < z.box[2] && lo < z.box[3])) {
+    const z = NO_PARKING.find((q) => q.name.test(r.name || '') && la > q.box[0] && lo > q.box[1] && la < q.box[2] && lo < q.box[3]);
+    if (z) {
       r.noParking = true;
+      if (z.shared) r.sharedStreet = true;
       n++;
     }
   }

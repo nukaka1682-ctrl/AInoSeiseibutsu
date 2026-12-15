@@ -80,6 +80,9 @@ export function classifyStreet(road, old) {
   // 石の板の並木道（Allées Roosevelt。ground.js の SLAB_ALLEES）の両側の建物沿いの一方通行の車道（航空写真 2024・利用者の
   // Street View 212248・212318: 灰色の小舗石の細い車道に路上駐車、外は石の板の歩道と並木道の広場）
   if (/^All[ée]es du Pr[ée]sident Franklin Roosevelt$/i.test(road.name || '')) return { kind: 'taur', band: Math.max(road.width / 2 + 1.2, 3), gutter: null, near };
+  // 作り直した通り（Rue de Metz の東半分。metz.js・parse.js の NO_PARKING）: 壁から壁まで段差のない、淡いばら色がかった
+  // ベージュの石の舗装。車道も同じ石で、側溝・白線・横断歩道はない（写真帖 K11-187〜223、2026-06-17）
+  if (road.sharedStreet) return { kind: 'shared', slabs: true, pink: true, band: Math.max(road.width / 2 + 1.2, 3), gutter: null, near };
   if (old && (t === 'pedestrian' || t === 'living_street') && road.width > 6.5) {
     // 旧市街の広い歩行者の通り（Rue d'Alsace-Lorraine・Rue de la Pomme の広い所）: 壁から壁まで段差のない石の板、
     // 真ん中に 2 列の石の側溝
@@ -726,7 +729,7 @@ export function* streetSteps(parsed, plan, clip, { buildings = [], walls = [], w
   // 石の板はばら色のベージュ）。slabWide: 広い歩行者の通りの石の板は少し暗く灰色寄り（Rue de la Pomme・Alsace-Lorraine）。
   // 側溝の石は日なたで赤く見えないよう、ほぼ無彩色（写真 sidewalk-curb: 灰色の花崗岩）
   const warm = c3n(0xffeee4);
-  const colors = { curb: [1, 1, 1], grey: c3n(0xd2cfca), red: c3n(0xe2b6a0), setts: warm, slab: c3n(0xffe6d2), slabWide: c3n(0xf0e2d8), gutter: c3n(0xe4e4e6), white: c3n(0xf2f2ee), post: c3n(0x2a2d2c), green: c3n(0x4f9a52), signal: c3n(0x34383a) };
+  const colors = { curb: [1, 1, 1], grey: c3n(0xd2cfca), red: c3n(0xe2b6a0), setts: warm, slab: c3n(0xffe6d2), slabWide: c3n(0xf0e2d8), pink: c3n(0xffe2d0), gutter: c3n(0xe4e4e6), white: c3n(0xf2f2ee), post: c3n(0x2a2d2c), green: c3n(0x4f9a52), signal: c3n(0x34383a) };
 
   // 道 road の折れ線 part（clip で切った一部）の、元の道の始点からの距離
   const startS = (road, part) => {
@@ -938,7 +941,7 @@ export function* streetSteps(parsed, plan, clip, { buildings = [], walls = [], w
       band(slabs, (e) => (room(e.fR) ? -e.fR : -capR(e, c + GUTTER_W)), (e) => -Math.min(c + GUTTER_W, e.fR), SLAB_TILE, colors.slab);
     } else {
       if (inf.alsace) band(out('alsace'), (e) => -e.fR, (e) => e.fL, ALSACE_TILE, colors.white);
-      else if (inf.slabs) band(out('slabs'), (e) => -e.fR, (e) => e.fL, SLAB_TILE, colors.slabWide);
+      else if (inf.slabs) band(out('slabs'), (e) => -e.fR, (e) => e.fL, SLAB_TILE, inf.pink ? colors.pink : colors.slabWide);
       else band(setts, (e) => -e.fR, (e) => e.fL, SETT_TILE, colors.setts);
       // 側溝の線: ほかの車道の中には引かない
       const g = inf.gutter, gut = out('gutter');
@@ -961,7 +964,7 @@ export function* streetSteps(parsed, plan, clip, { buildings = [], walls = [], w
       const rim = discRim(st.x, st.z, r, 12, soft);
       if (!rim) continue;
       const tile = inf.alsace ? ALSACE_TILE : inf.slabs ? SLAB_TILE : SETT_TILE;
-      const w = inf.alsace ? out('alsace') : inf.slabs ? out('slabs') : setts, col = inf.alsace ? colors.white : inf.slabs ? colors.slabWide : colors.setts;
+      const w = inf.alsace ? out('alsace') : inf.slabs ? out('slabs') : setts, col = inf.alsace ? colors.white : inf.slabs ? (inf.pink ? colors.pink : colors.slabWide) : colors.setts;
       const uv = (q) => [((q[0] - st.x) * st.nx + (q[1] - st.z) * st.nz) / tile, (st.s + (q[0] - st.x) * st.ux + (q[1] - st.z) * st.uz) / tile];
       for (let i = 0; i < rim.length; i++) {
         const q0 = rim[i], q1 = rim[(i + 1) % rim.length];

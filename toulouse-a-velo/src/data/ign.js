@@ -14,8 +14,8 @@ export const IGN_LAYERS = {
   zone_d_activite_ou_d_interet: ['geometrie', 'categorie', 'nature', 'nature_detaillee', 'toponyme'],
   equipement_de_transport: ['geometrie', 'nature', 'nature_detaillee', 'toponyme'],
   zone_de_vegetation: ['geometrie', 'nature'],
-  troncon_de_voie_ferree: ['geometrie', 'nature', 'position_par_rapport_au_sol'],
-  terrain_de_sport: ['geometrie', 'nature'],
+  troncon_de_voie_ferree: ['geometrie', 'nature', 'position_par_rapport_au_sol', 'nombre_de_voies'],
+  terrain_de_sport: ['geometrie', 'nature', 'nature_detaillee'],
   cimetiere: ['geometrie', 'toponyme'],
 };
 
@@ -204,11 +204,107 @@ class OsmBuilder {
 
 const linesOf = (g) => (!g ? [] : g.type === 'MultiLineString' ? g.coordinates : g.type === 'LineString' ? [g.coordinates] : []);
 
+// 体育館（usage_1 が Sportif の建物で、屋根の材料が測られていないもの）の屋根。航空写真（キャピトル広場から 3 km 以内の
+// 57 棟）では、半分余りが白・淡い灰色の金属のゆるい屋根で、淡い緑と茶色の金属の屋根が 1〜2 割ずつ、瓦は 2 割足らず。
+// それまではどれも街の家と同じ瓦の寄棟で、Saint-Michel の学校の白い屋根の体育館が瓦屋根の家になっていた。
+// 測った建物は航空写真の屋根の色（[緯度, 経度（建物の中の点）, 色]。'tile' は瓦のまま）、ほかの 400 m² 以上の体育館は
+// いちばん多い淡い灰色の金属。ゆるい屋根は陸屋根で描く
+const SPORTS_ROOFS = [
+  [43.628140, 1.460459, '#c9d0ce'],
+  [43.581917, 1.427003, '#9b827e'],
+  [43.584479, 1.424154, 'tile'],
+  [43.616479, 1.470627, '#bec3c0'],
+  [43.598838, 1.460149, '#90a2a8'],
+  [43.587502, 1.452402, '#d9dddd'],
+  [43.616452, 1.476632, '#9aa9a8'],
+  [43.598763, 1.413848, '#c1cfd0'],
+  [43.594190, 1.431219, '#675557'],
+  [43.605720, 1.424605, '#565651'],
+  [43.605543, 1.423005, '#9ea6a0'],
+  [43.602298, 1.439474, 'tile'],
+  [43.589434, 1.471997, '#968476'],
+  [43.607939, 1.440361, 'tile'],
+  [43.621886, 1.461409, '#d2d8d8'],
+  [43.611145, 1.442250, '#4d4b51'],
+  [43.611175, 1.473467, '#736862'],
+  [43.612916, 1.435061, '#c9d0ca'],
+  [43.617303, 1.435008, '#81827f'],
+  [43.598015, 1.441843, 'tile'],
+  [43.618130, 1.467546, '#e2e2e1'],
+  [43.607405, 1.478928, '#c9d3d0'],
+  [43.594502, 1.477253, '#d5dbda'],
+  [43.612240, 1.435362, '#584d4c'],
+  [43.587261, 1.443363, '#e6e8e7'],
+  [43.586819, 1.442364, '#52464b'],
+  [43.629974, 1.440016, '#bcced1'],
+  [43.627195, 1.440289, '#dce1df'],
+  [43.627591, 1.440336, '#867475'],
+  [43.613206, 1.416066, '#c2c7c9'],
+  [43.590046, 1.437733, '#e8eaea'],
+  [43.590010, 1.436037, '#e9eaea'],
+  [43.611930, 1.479104, '#798f80'],
+  [43.611761, 1.478910, '#a1bea5'],
+  [43.618578, 1.457497, 'tile'],
+  [43.595762, 1.433750, '#6a5a5d'],
+  [43.620393, 1.433513, '#8f948f'],
+  [43.581374, 1.432491, '#c0c5c0'],
+  [43.607301, 1.457354, 'tile'],
+  [43.607162, 1.457404, 'tile'],
+  [43.607379, 1.454834, 'tile'],
+  [43.618295, 1.458302, '#7b7f7c'],
+  [43.585022, 1.434826, '#6e6c6e'],
+  [43.585236, 1.435180, '#aaafae'],
+  [43.586389, 1.434534, '#caccc9'],
+  [43.584750, 1.462039, 'tile'],
+  [43.603981, 1.439821, 'tile'],
+  [43.584938, 1.432781, '#7b6e6d'],
+  [43.596077, 1.476394, '#6a6c6d'],
+  [43.624542, 1.436318, '#cad3d3'],
+  [43.625583, 1.435645, '#93a3a2'],
+  [43.623926, 1.421459, '#94b099'],
+  [43.623645, 1.421463, '#a6b3b0'],
+  [43.624419, 1.422041, '#9cb3a3'],
+  [43.621588, 1.443703, '#b7bab6'],
+  [43.596066, 1.425316, '#96b098'],
+  [43.588023, 1.449239, '#abaaa7'],
+];
+const SPORTS_DEFAULT = '#dcdfdc';
+const ringAreaM2 = (ring) => {
+  const k = Math.cos(((ring[0]?.[1] || 43.6) * Math.PI) / 180) * 111320;
+  let a = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) a += ring[j][0] * k * ring[i][1] * 111320 - ring[i][0] * k * ring[j][1] * 111320;
+  return Math.abs(a) / 2;
+};
+const inLonLatRing = (lon, lat, ring) => {
+  let c = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i], [xj, yj] = ring[j];
+    if (yi > lat !== yj > lat && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+};
+// ring: 外周（[経度, 緯度]）
+export function sportsHallTags(tags, p, ring) {
+  if (p.usage_1 !== 'Sportif' || tags.building !== 'yes' || tags['roof:material'] || !ring || ring.length < 3) return tags;
+  let lo0 = Infinity, lo1 = -Infinity, la0 = Infinity, la1 = -Infinity;
+  for (const [x, y] of ring) {
+    if (x < lo0) lo0 = x;
+    if (x > lo1) lo1 = x;
+    if (y < la0) la0 = y;
+    if (y > la1) la1 = y;
+  }
+  const hit = SPORTS_ROOFS.find(([la, lo]) => la > la0 && la < la1 && lo > lo0 && lo < lo1 && inLonLatRing(lo, la, ring));
+  const colour = hit ? hit[2] : ringAreaM2(ring) >= 400 ? SPORTS_DEFAULT : null;
+  if (!colour || colour === 'tile') return tags;
+  return { ...tags, 'roof:shape': 'flat', 'roof:material': 'metal', 'roof:colour': colour };
+}
+
 export function ignToOsm(layers, bbox) {
   const b = new OsmBuilder(bbox);
   for (const f of layers.batiment || []) {
-    const tags = buildingTags(f.properties || {});
-    for (const poly of polygonsOf(f.geometry)) b.polygon(poly, tags);
+    const p = f.properties || {};
+    const tags = buildingTags(p);
+    for (const poly of polygonsOf(f.geometry)) b.polygon(poly, sportsHallTags(tags, p, poly[0]));
   }
   for (const f of layers.troncon_de_route || []) {
     const p = f.properties || {};
@@ -258,11 +354,36 @@ export function ignToOsm(layers, bbox) {
     if (pos < 0 || /Métro/.test(p.nature || '')) continue;
     const tags = { railway: p.nature === 'Tramway' ? 'tram' : 'rail' };
     if (pos > 0) tags.bridge = 'yes';
+    // 線路の本数（BD TOPO は複線を 1 本の中心線で表す。parse.js が平行な線に分ける）
+    const n = Number(p.nombre_de_voies);
+    if (n > 1) tags.tracks = String(Math.min(4, n));
     for (const line of linesOf(f.geometry)) b.way(line, tags);
   }
-  for (const f of layers.terrain_de_sport || []) for (const poly of polygonsOf(f.geometry)) b.polygon(poly, { leisure: 'pitch' });
+  for (const f of layers.terrain_de_sport || []) for (const poly of polygonsOf(f.geometry)) b.polygon(poly, pitchTags(f.properties || {}));
   for (const f of layers.cimetiere || []) for (const poly of polygonsOf(f.geometry)) b.polygon(poly, { landuse: 'cemetery' });
   return { elements: b.elements };
+}
+
+// 競技場の種類（BD TOPO の nature・nature_detaillee）を OSM の形（leisure・sport・surface）に。面の色と白線は
+// world/pitches.js。航空写真（キャピトル広場から 3 km 以内の 112 面）で確かめた: テニスはたいてい灰緑の樹脂、
+// 陸上競技場は赤茶のトラック、プールは水色、小さな多目的コート（City-stade・バスケット・ハンドボール）は灰色の舗装、
+// バレーボールは砂（ビーチバレー）。それまではどれも緑の芝だった
+const PITCH_SPORT = {
+  'Terrain de football': 'soccer', 'Terrain de rugby': 'rugby', 'Terrain de basket-ball': 'basketball', 'Terrain de handball': 'handball',
+  'Terrain de volley-ball': 'volleyball', 'Terrain de pelote basque': 'pelota', 'City-stade': 'multi',
+};
+export function pitchTags(p) {
+  const n = p.nature || '', d = p.nature_detaillee || '';
+  if (n === 'Bassin de natation') return { leisure: 'swimming_pool' };
+  if (d === "Stade d'athlétisme") return { leisure: 'track', sport: 'athletics' };
+  if (d === "Piste d'hippodrome") return { leisure: 'track', sport: 'horse_racing', surface: 'grass' };
+  if (n === 'Carrière équestre') return { leisure: 'pitch', sport: 'equestrian', surface: 'sand' };
+  if (n === 'Terrain de tennis') return { leisure: 'pitch', sport: 'tennis' };
+  const tags = { leisure: 'pitch' };
+  const sport = PITCH_SPORT[d] || (n === 'Petit terrain multi-sports' ? 'multi' : null);
+  if (sport) tags.sport = sport;
+  if (n === 'Petit terrain multi-sports') tags.surface = sport === 'volleyball' ? 'sand' : sport === 'pelota' ? 'concrete' : 'asphalt';
+  return tags;
 }
 
 // layers: 取得するレイヤー（省略時はすべて）

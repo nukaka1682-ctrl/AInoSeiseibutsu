@@ -17,6 +17,7 @@ import { ORDER } from './ground.js';
 import { TERRAIN_ORDER } from './terrainmesh.js';
 import { CAR_ROADS } from './parse.js';
 import { ramblasLayout } from './ramblas.js';
+import { bedPlants, metzBeds } from './metz.js';
 import { gardenGates, gardenOutline, gardenPathSegments, squaresLocal } from './squares.js';
 import { LOCKS, lockFrame } from './locks.js';
 
@@ -829,6 +830,13 @@ export function findMonuments(proj, { buildings = [], areas = [], facade = null,
       }
     }
     if (shrubs.length || young.length) out.push({ kind: 'ramblas', shrubs, young, replaced: [] });
+  }
+  // Rue de Metz の植え込み（metz.js）: 低木と若い木（遊歩道の植え込みと同じ書き方）
+  const mb = roads.length ? metzBeds(roads, proj) : null;
+  if (mb) {
+    const { shrubs, young } = bedPlants(mb.beds, mb.half, inB);
+    // 写真では低木と草は膝から腰の高さ（遊歩道の植え込みの半分ほど）
+    if (shrubs.length || young.length) out.push({ kind: 'ramblas', shrubs, young, shrubScale: 0.5, replaced: [] });
   }
   return out;
 }
@@ -2359,8 +2367,9 @@ function writeChoir(m, W, groundAt, colliders) {
 function writeRamblas(m, W, groundAt) {
   const w = W.main;
   const SHRUB = [col('#5a6026'), col('#4a5328'), col('#3f4628'), col('#66692e')], LEAF = [col('#5f7a35'), col('#6b8238'), col('#577030')];
+  const sc = m.shrubScale || 1;
   for (const [x, z, k] of m.shrubs) {
-    const h = 1 + hash01(k, 64) * 1.0, r = 0.7 + hash01(k, 65) * 0.5;
+    const h = (1 + hash01(k, 64) * 1.0) * sc, r = (0.7 + hash01(k, 65) * 0.5) * (0.4 + 0.6 * sc);
     blob(w, [x, groundAt(x, z) + h * 0.55, z], [r * 1.2, h * 0.55, r], hash01(k, 66) * 6, 7, 4, (f) => SHRUB[(k + f) % SHRUB.length]);
   }
   for (const [x, z, k] of m.young) {

@@ -234,3 +234,36 @@ test('タイルの境: 2 つの範囲に分けて作っても、境の両側で�
   }
   assert.ok(n > 50, '境に歩道がある');
 });
+
+test('作り直した Rue de Metz: 壁から壁までの石の舗装・駐車なし・北側の植え込み（脇の道の所は空ける）', async () => {
+  const { LocalProjection } = await import('../../src/geo.js');
+  const { markNoParking } = await import('../../src/world/parse.js');
+  const { metzBeds, bedPlants } = await import('../../src/world/metz.js');
+  const proj = new LocalProjection(43.6005, 1.448);
+  const P = (lo, la = 43.6005) => proj.project(la, lo);
+  const metz = road(1, 'secondary', 7, [P(1.4456), P(1.4475), P(1.4495), P(1.4506)], { name: 'Rue de Metz', oneway: true });
+  const west = road(2, 'secondary', 9, [P(1.4412), P(1.4430)], { name: 'Rue de Metz' });
+  const side = road(3, 'residential', 4, [P(1.4490, 43.6020), P(1.4490, 43.6005)], { name: "Rue d'Astorg" });
+  const roads = [metz, west, side];
+  markNoParking(roads, proj);
+  assert.ok(metz.noParking && metz.sharedStreet);
+  assert.ok(!west.noParking && !west.sharedStreet); // Pont-Neuf の側はまだ車道と歩道
+  const c = classifyStreet(metz, true);
+  assert.equal(c.kind, 'shared');
+  assert.ok(c.slabs && c.pink && c.gutter == null);
+  const mb = metzBeds(roads, proj);
+  assert.ok(mb && mb.beds.length >= 5);
+  const [, zc] = P(1.448);
+  const [xs] = P(1.4490);
+  for (const pl of mb.beds) {
+    for (const [x, z] of pl) {
+      assert.ok(Math.abs(z - zc + 4.7) < 0.3 || Math.abs(z - zc - 4.7) < 0.3); // 中心線から 4.7 m
+      assert.ok(Math.abs(x - xs) > 4.5); // 脇の道の所は空ける
+    }
+  }
+  // 北（緯度の大きい側）にある
+  const north = P(1.448, 43.6015)[1] < zc ? -1 : 1;
+  assert.ok(mb.beds.every((pl) => (pl[0][1] - zc) * north > 0));
+  const { shrubs, young } = bedPlants(mb.beds, mb.half);
+  assert.ok(shrubs.length > young.length * 3 && young.length >= mb.beds.length);
+});

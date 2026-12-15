@@ -536,7 +536,9 @@ export function greenVerges(grid, rect, roads = [], areas = [], inOld = null, re
   const near = new Uint8Array(cols * rows);
   for (const r of roads) {
     if (r.tunnel || !r.pts || r.pts.length < 2) continue;
-    const R = (r.width || 3) / 2 + (r.type === 'motorway' || r.type === 'motorway_link' ? 3 : reach), R2 = R * R;
+    // 鉄道の線路は脇 3 m まで（バラストと保線の小道。その外の法面・土手は芝。写真帖 M07-136・航空写真: Arènes の東の
+    // 線路の両側は草の帯。それまでは線路の両側 11 m が灰色の公道の舗装になっていた）
+    const R = (r.width || 3) / 2 + (r.type === 'motorway' || r.type === 'motorway_link' || r.type === 'rail' ? 3 : reach), R2 = R * R;
     const I2 = ((r.width || 3) / 2 + 2.5) ** 2;
     for (let k = 0; k + 1 < r.pts.length; k++) {
       const [ax, az] = r.pts[k], [bx, bz] = r.pts[k + 1];

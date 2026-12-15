@@ -503,3 +503,13 @@ test('運河を覆う広場: 水域から覆われた区間を切り取り、両
   // 重ならない覆いではそのまま
   assert.deepEqual(cutCoveredWater(canal, [[[50, 0], [60, 0], [60, 10]]]), [canal]);
 });
+
+test('線路: 複線（tracks=2）は 3.6 m 離れた 2 本の線に、トラムは 3.1 m', async () => {
+  const { offsetLine } = await import('../../src/world/parse.js');
+  const pts = [[0, 0], [100, 0], [200, 100]];
+  const l = offsetLine(pts, 1.8), r = offsetLine(pts, -1.8);
+  assert.ok(Math.abs(l[0][1] - r[0][1]) - 3.6 < 1e-9 && Math.abs(Math.abs(l[0][1] - r[0][1]) - 3.6) < 1e-9);
+  // 角でも線の間の距離は保たれる（法線の平均と伸び）
+  const dist = (p, a, b) => Math.abs((b[0] - a[0]) * (a[1] - p[1]) - (a[0] - p[0]) * (b[1] - a[1])) / Math.hypot(b[0] - a[0], b[1] - a[1]);
+  assert.ok(Math.abs(dist(l[1], pts[0], pts[1]) - 1.8) < 1e-6 && Math.abs(dist(l[1], pts[1], pts[2]) - 1.8) < 1e-6);
+});

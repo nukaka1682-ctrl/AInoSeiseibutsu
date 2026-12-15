@@ -22,6 +22,7 @@ import { findCapitoleFacade, markBrickSites, markStreetStyles } from './landmark
 import { greySquareTest, historicCoreTest, oldTownTest, pavedQuayTest } from '../config.js';
 import { POST_HIT, planStreets } from './streets.js';
 import { buildFurniture } from './furniture.js';
+import { pitchKind } from './pitches.js';
 import { manualChains, nearManualQuay, quayChains, snapPathsToQuays } from './quays.js';
 let photoQuays = null;
 const PHOTO_QUAYS = (proj) => (photoQuays && photoQuays.proj === proj ? photoQuays.list : (photoQuays = { proj, list: manualChains(proj) }).list);
@@ -237,8 +238,13 @@ export async function assembleWorld(data, bbox, { buildingMats, groundMats, prog
 // 路面の種類（転がり抵抗用）
 export function makeSurfaceAt(parsed, roadnet) {
   const greenGrid = new Grid(40);
-  const greens = parsed.areas.filter((a) => a.type === 'grass' || a.type === 'forest' || a.type === 'pitch');
+  // 競技場は芝のものだけ。砂・土・赤土のコートは砂利、樹脂・舗装のコートは舗装（pitches.js）
+  const loose = { sand: 'gravel', cinder: 'gravel', clay: 'gravel' };
+  const greens = parsed.areas.filter((a) => a.type === 'grass' || a.type === 'forest' || (a.type === 'pitch' && pitchKind(a.tags).surface === 'grass'));
+  const looseAreas = parsed.areas.filter((a) => a.type === 'pitch' && loose[pitchKind(a.tags).surface]);
   greens.forEach((a, i) => greenGrid.insertBounds(a.bounds.minX, a.bounds.minZ, a.bounds.maxX, a.bounds.maxZ, i));
+  const looseGrid = new Grid(40);
+  looseAreas.forEach((a, i) => looseGrid.insertBounds(a.bounds.minX, a.bounds.minZ, a.bounds.maxX, a.bounds.maxZ, i));
   return (x, z) => {
     const s = roadnet.nearestSegment(x, z, roadnet.maxHalfWidth + 0.5);
     if (s && Math.sqrt(s.d2) < s.seg.road.width / 2 + 0.3) {
@@ -251,6 +257,10 @@ export function makeSurfaceAt(parsed, roadnet) {
     greenGrid.queryPoint(x, z, 0, (i) => {
       if (!g && pointInPolygon(x, z, greens[i])) g = true;
     });
-    return g ? 'grass' : 'paving';
+    if (g) return 'grass';
+    looseGrid.queryPoint(x, z, 0, (i) => {
+      if (!g && pointInPolygon(x, z, looseAreas[i])) g = true;
+    });
+    return g ? 'gravel' : 'paving';
   };
 }

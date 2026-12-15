@@ -178,7 +178,7 @@ export function buildCoverMesh(cover, bounds, shared, inOldTown = () => false, p
   const mask = parsed && anyOld ? new Uint8Array(grid.cols * grid.rows) : null;
   if (parsed) stampCover(grid, bounds, coverStamps(parsed), mask, inOldTown);
   paveAllees(grid);
-  if (parsed) greenVerges(grid, bounds, parsed.roads.concat((parsed.rails || []).map((r) => ({ pts: r.pts || r, width: 5 }))), parsed.areas, inOldTown, 9, steep); // 道から離れた公道（盛り土・法面）は芝
+  if (parsed) greenVerges(grid, bounds, parsed.roads.concat((parsed.rails || []).map((r) => ({ pts: r.pts || r, width: 5, type: r.type === 'rail' ? 'rail' : undefined }))), parsed.areas, inOldTown, 9, steep); // 道から離れた公道（盛り土・法面）は芝
   const map = coverTexture(grid);
   const plaza = mask ? maskTexture(mask, grid.cols, grid.rows) : NO_PLAZA;
   const uniforms = {

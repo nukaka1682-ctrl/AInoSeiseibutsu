@@ -10,6 +10,7 @@ import { MeshWriter, triangulate, writeFlatPolygon } from './meshwriter.js';
 import { COVER_COLORS, createCoverShared } from './cover.js';
 import { Grid, centroid, clipPolylineToRect, clipRingToRect, closestOnSegment, freeRects, hash01, pointInPolygon, ringBounds, signedArea } from '../geo.js';
 import { ramblasLayout } from './ramblas.js';
+import { metzBeds } from './metz.js';
 import { gardenPlazaRings, squaresLocal } from './squares.js';
 import { LOCKS, lockFrame } from './locks.js';
 import { RaisedIndex, oldTownBase, planStreets, streetSteps, writePrism } from './streets.js';
@@ -17,6 +18,7 @@ import { CAR_ROADS } from './parse.js';
 import { catenaryStations, mergeIntervals, slicePolyline, subtract, tramCrossCuts } from './markings.js';
 import { PONT_NEUF_HALF, bridgeGroups, buildAbutments, buildBridges, conditionUnderpasses, pontNeufApproaches, raiseBridgeEnds, setupDecks } from './bridges.js';
 import { DRAPE_LIFT, FLAT_TERRAIN } from './terrain.js';
+import { pitchKind, pitchLines, photoSurfaceFor, trackParts } from './pitches.js';
 import { buildFarTerrain, createTerrainMaterials, splitGeometry, TERRAIN_ORDER } from './terrainmesh.js';
 import { conditionRoads, despike, sharpenQuays, SMOOTH_ZONES, smoothZones, WALK_DEF } from './terraincond.js';
 import { fillManualHeights, flattenManualQuays, manualChains, manualLawns, nearManualQuay, quayChains, quaySegments } from './quays.js';
@@ -51,6 +53,27 @@ const c3 = (hex, k = 1) => {
 const GREEN_COLOR = {
   grass: c3('#ffffff'), forest: c3('#c9d8b8'), cemetery: c3('#d7dccb'), pitch: c3('#e6f2d6'),
 };
+
+// 競技場の面（pitches.js の pitchKind の surface）: テクスチャと、テクスチャの地の色に掛けて目当ての色になる色
+const onTex = (target, base) => {
+  const t = new THREE.Color(target), b = new THREE.Color(base);
+  return [t.r / b.r, t.g / b.g, t.b / b.b];
+};
+const ASPHALT_BASE = '#5f5b57', GRAVEL_BASE = '#c9b999'; // textures.js の makeAsphaltTexture・砂利の地の色
+const PITCH_SURFACES = {
+  grass: { tex: 'grass', uv: 6, color: GREEN_COLOR.pitch },
+  hard: { tex: 'asphalt', uv: 6, color: onTex('#7d9584', ASPHALT_BASE) }, // 灰緑の樹脂のテニスコート
+  clay: { tex: 'gravel', uv: 3, color: onTex('#c47a56', GRAVEL_BASE) }, // 赤土
+  blue: { tex: 'asphalt', uv: 6, color: onTex('#557fa8', ASPHALT_BASE) },
+  tartan: { tex: 'asphalt', uv: 6, color: onTex('#a6604e', ASPHALT_BASE) }, // 赤茶のトラック
+  cinder: { tex: 'gravel', uv: 3, color: onTex('#9e9584', GRAVEL_BASE) },
+  asphalt: { tex: 'asphalt', uv: 4, color: onTex('#8e8f8a', ASPHALT_BASE) },
+  concrete: { tex: 'asphalt', uv: 4, color: onTex('#b9b9b3', ASPHALT_BASE) },
+  sand: { tex: 'gravel', uv: 3, color: onTex('#e0d6bf', GRAVEL_BASE) },
+  water: { tex: 'plain', uv: 4, color: c3('#5fc3cf') }, // プールの水
+};
+const PITCH_LINE = c3('#eeeeea');
+const POOL_EDGE = c3('#f4f1ea'); // プールサイドの石（舗石のテクスチャに掛ける）
 
 // 広場の舗装。覆いのあるタイルでは、名前で決まった舗装の広場のほかは描かない（広場は覆いの公道になり、広場の中の
 // 芝生・木の下も見える。data/cover.js の stampCover）。覆いのない所では、旧市街の広場（キャピトル広場など）は覆いの公道と
@@ -1441,7 +1464,29 @@ function* groundDetailSteps(parsed, clip, mats, waterDepthAt, opts) {
         const s = plazaSurface(a, inOldTown);
         writeFlatPolygon(W(ORDER.plaza, s.tex), outer, holes, 0, s.uv, s.color);
       } else if (a.type === 'parking') writeFlatPolygon(W(ORDER.parking, 'asphalt'), outer, holes, 0, 4, c3('#d0d0d0'));
-      else writeFlatPolygon(W(ORDER.green, 'grass'), outer, holes, 0, 6, GREEN_COLOR[a.type] || GREEN_COLOR.grass);
+      else if (a.type === 'pitch') {
+        const k = pitchKind(a.tags, parsed.proj ? photoSurfaceFor(a.outer, (la, lo) => parsed.proj.project(la, lo)) : null);
+        const s = PITCH_SURFACES[k.surface] || PITCH_SURFACES.grass;
+        // 陸上競技場: トラックの帯と、内側の芝（ほかの競技場の下に描く。中のコートの穴は除く）
+        const tp = k.infield ? trackParts(a.outer, a.holes) : null;
+        const clipP = (f) => {
+          const o = clipRingToRect(f.outer, r.minX, r.minZ, r.maxX, r.maxZ);
+          return o.length < 3 ? null : { o, h: f.holes.map((h) => clipRingToRect(h, r.minX, r.minZ, r.maxX, r.maxZ)).filter((h) => h.length >= 3) };
+        };
+        if (tp) {
+          for (const f of tp.band.map(clipP)) if (f) writeFlatPolygon(W(ORDER.green, s.tex), f.o, f.h, 0, s.uv, s.color);
+          for (const f of tp.infield.map(clipP)) if (f) writeFlatPolygon(W(ORDER.green - 0.1, 'grass'), f.o, f.h, 0, 6, GREEN_COLOR.pitch);
+          for (const line of tp.lanes) for (const pts of clipPolylineToRect(line, ...clipRect)) writeRibbon(W(ORDER.green + 0.5, 'plain'), pts, 0.04, 0, PITCH_LINE, 4);
+        } else writeFlatPolygon(W(ORDER.green, s.tex), outer, holes, 0, s.uv, s.color);
+        if (k.surface === 'water') {
+          // プールサイド: 水の縁から外へ約 2.5 m の白っぽい石の床（水の面の下に描き、内側の半分は水が隠す）
+          for (const pts of clipPolylineToRect([...a.outer, a.outer[0]], ...clipRect)) writeRibbon(W(ORDER.green - 0.3, 'paving'), pts, 2.5, 0, POOL_EDGE, 4);
+        }
+        const half = k.lines === 'tennis' || k.lines === 'court' ? 0.07 : 0.09; // 線の幅（実物は 5〜12 cm。遠くでも見えるように少し太く）
+        for (const line of pitchLines(k.lines, a.outer)) {
+          for (const pts of clipPolylineToRect(line, ...clipRect)) writeRibbon(W(ORDER.green + 0.5, 'plain'), pts, half, 0, PITCH_LINE, 4);
+        }
+      } else writeFlatPolygon(W(ORDER.green, 'grass'), outer, holes, 0, 6, GREEN_COLOR[a.type] || GREEN_COLOR.grass);
     }
   }
   // ---- 石の板の並木道 ----
@@ -1490,6 +1535,15 @@ function* groundDetailSteps(parsed, clip, mats, waterDepthAt, opts) {
     }
     for (const line of rl.beds) {
       for (const pts of clipPolylineToRect(line, ...clipRect)) writeRibbon(W(ORDER.plaza + 0.1, 'grass'), pts, rl.bedHalf, 0, c3('#8a7a5a'), 3);
+    }
+  }
+  // ---- Rue de Metz の植え込み（metz.js）: 暗い土に、錆色の鋼の低い縁（通りの石の舗装の上に描く）
+  const mb = parsed.proj ? metzBeds(parsed.roads, parsed.proj) : null;
+  for (const line of mb ? mb.beds : []) {
+    for (const pts of clipPolylineToRect(line, ...clipRect)) {
+      writeRibbon(W(ORDER.marking + 0.6, 'grass'), pts, mb.half, 0, c3('#7a6a4c'), 3);
+      const { L, R } = offsets(pts, mb.half);
+      for (const edge of [L, R]) writeRibbon(W(ORDER.marking + 0.65, 'plain'), edge, 0.06, 0, c3('#7b4a33'));
     }
   }
   // ---- 広場の真ん中の庭（squares.js。Place Wilson）: 噴水と回転木馬のまわりの固めた砂の広場（園路と同じ砂。園路の下に描く）
@@ -1560,7 +1614,8 @@ function* groundDetailSteps(parsed, clip, mats, waterDepthAt, opts) {
   for (const r of parsed.rails) {
     if (r.bridge) continue;
     for (const pts of clipPolylineToRect(r.pts, ...clipRect)) {
-      if (r.type === 'rail') writeRibbon(W(ORDER.rail - 0.5, 'gravel'), pts, 1.5, 0, c3('#9a9088'));
+      // 鉄道のバラスト（枕木の外へ広がる肩まで。複線は 2 本の帯がつながる）
+      if (r.type === 'rail') writeRibbon(W(ORDER.rail - 0.5, 'gravel'), pts, 2.2, 0, c3('#9a9088'));
       // トラムの芝の軌道は車道の標示（中央分離帯に重なる車線の線）より上に描き、線を隠す
       else if (r.type === 'tram') {
         // 車道・横断歩道を横切る所は芝を切る（路面のアスファルトと横断歩道が見える）。レールだけ通す
