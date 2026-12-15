@@ -200,6 +200,7 @@ export function buildCoverMesh(cover, bounds, shared, inOldTown = () => false, p
     stencilZPass: THREE.KeepStencilOp,
   });
   mat.onBeforeCompile = onBeforeCompile(uniforms);
+  mat.userData.cover = { grid, bounds }; // テスト・調べもの用（地面の覆いの種類の格子）
   mat.customProgramCacheKey = () => 'ground-cover';
   const m = new THREE.Mesh(g, mat);
   m.position.set(cx, 0, cz);

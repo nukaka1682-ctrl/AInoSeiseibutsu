@@ -230,6 +230,11 @@ const PHOTO_GARDENS = [
     ],
   },
 ];
+// 写真で決める庭の中か（ローカル座標）。庭の芝は、岸壁の下の段の石の板（world/stream.js の lowQuay）にしない
+export function photoGardenTest(proj) {
+  const rings = PHOTO_GARDENS.map((g) => g.ring.map((ll) => proj.project(...ll)));
+  return (x, z) => rings.some((r) => pointInRing(x, z, r));
+}
 const stampCache = new WeakMap();
 export function coverStamps(parsed) {
   let s = stampCache.get(parsed);

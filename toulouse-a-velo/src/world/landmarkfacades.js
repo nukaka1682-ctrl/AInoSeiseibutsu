@@ -124,7 +124,7 @@ const PHOTO_STYLES = [
   // Matabiau 駅（写真帖 I12-133・149・178・180）: 駅舎はクリーム色の切り石の第二帝政様式で、両端と真ん中の棟にスレートの
   // ドーム屋根、長い屋根は淡い灰色の亜鉛（航空写真）。ホームの上屋は淡い灰色の金属と真ん中のガラスの帯。
   // IGN の「商業・サービス」の建物で、レンガの壁と瓦屋根になっていた
-  { at: [43.611156, 1.453517], style: 'haussmann', roof: { material: 'slate', colour: '#8a8f94' } },
+  { at: [43.6118, 1.4534], style: 'haussmann', roof: { material: 'slate', colour: '#8a8f94' } },
   { at: [43.611476, 1.454145], style: 'modern', roof: { material: 'metal', colour: '#b5b9bc' } },
 ];
 // 屋根の材料がデータにない名所の屋根

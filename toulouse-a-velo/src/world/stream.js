@@ -31,6 +31,7 @@ import { buildAbutments, makeDeckTest, setupDecks } from './bridges.js';
 import { FLAT_TERRAIN, surfaceFns, waterPass } from './terrain.js';
 import { buildTerrainTile } from './terrainmesh.js';
 import { buildCoverMesh } from './cover.js';
+import { photoGardenTest } from '../data/cover.js';
 import { buildFurniture } from './furniture.js';
 import { CollisionWorld } from '../game/collision.js';
 import { RoadNetwork } from '../game/roadnet.js';
@@ -73,13 +74,13 @@ export async function assembleStreamWorld({ base, bbox, presetId, buildingMats, 
   const inOldTown = oldTownTest(proj);
   // 通りの石畳・段差のない通りは右岸の歴史的な中心だけ（利用者の写真: 左岸のサン・シプリアンの通りはアスファルト）
   const inCore = historicCoreTest(proj);
-  const inGreySquare = greySquareTest(proj), inPavedQuay = pavedQuayTest(proj);
+  const inGreySquare = greySquareTest(proj), inPavedQuay = pavedQuayTest(proj), inPhotoGarden = photoGardenTest(proj);
   planStreets(parsed, inCore); // 通りの種類・交差点・横断歩道（エリアで 1 回）
   // 並木道（IGN のデータには個々の木がないので、LiDAR の木がないタイルで使う）
   const avenues = parsed.roads.filter((r) => CAR_ROADS.has(r.type) || r.type === 'pedestrian');
 
   const streamer = new TileStreamer({
-    presetId, bbox, rect, proj, layout, parsed, roadnet, inWater, onRoad, avenues, inOldTown, inCore, inGreySquare, inPavedQuay,
+    presetId, bbox, rect, proj, layout, parsed, roadnet, inWater, onRoad, avenues, inOldTown, inCore, inGreySquare, inPavedQuay, inPhotoGarden,
     materials: buildingMats, groundMats, waterDepthAt: ground.waterDepthAt, bankTrees: ground.bankTrees || [], collision, group,
     terrain, far: ground.far, quayCentre: proj.project(43.5994, 1.4364), near, farDist: far,
   });
@@ -248,6 +249,7 @@ class TileStreamer {
     if (tile) ground.group.add(tile.group);
     // 岸壁の下の段（石の板の河岸。小舗石の岸壁 setts は除く）と灰色の広場
     const lowQuay = (x, z) => {
+      if (this.inPhotoGarden(x, z)) return false; // 写真で決める庭の芝（data/cover.js の PHOTO_GARDENS。Place de la Daurade）
       const q = T.quayBelow?.(x, z, 40);
       return this.inGreySquare(x, z) || (q != null && q.drop > 2 && !q.setts && this.inPavedQuay(x, z));
     };

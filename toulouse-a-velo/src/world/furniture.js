@@ -102,7 +102,7 @@ export const rightSide = (p) => p.nx * -p.uz + p.nz * p.ux > 0;
 // 通りの駐車の仕方: 'both'（両側）・'one'（片側）・'kerb'（片側に歩道へ半分乗り上げて）・null（止めない）。
 // 自転車のために車道を BIKE_LANE m 以上あける。e: 歩道の幅
 export function parkMode(road, e) {
-  if (!PARK_TYPES.has(road.type)) return null;
+  if (!PARK_TYPES.has(road.type) || road.noParking) return null;
   const one = CURB_GAP + CAR_W;
   if (road.width >= 2 * one + BIKE_LANE) return 'both';
   if (road.width >= one + BIKE_LANE) return 'one';

@@ -619,6 +619,7 @@ export function parseOsm(osm, proj, rect, bdtopo = []) {
   reshapeRoads(roads, proj); // ジャン・ジョレス通りの 2023 年の車道の位置（ramblas.js）
   gardenPaths(roads, proj); // 広場の真ん中の庭の砂の園路（squares.js。Place Wilson）
   addParkingLanes(roads, proj); // フォーブールの狭い一方通行の通りの駐車の帯
+  markNoParking(roads, proj); // 写真で駐車のない通り
   unifyWaterLevels(areas);
   fillWaterUnderBridges(areas, roads);
   parkPavilions(buildings, areas);
@@ -645,6 +646,23 @@ export function addParkingLanes(roads, proj) {
     r.lanes = 1; // 走る車線は 1 本（車線の境の破線を引かない）
     r.parkSide = hash01(r.id ?? Math.round(m[0] * 7 + m[1] * 13), 61) < 0.5 ? 'right' : 'left';
     n++;
+  }
+  return n;
+}
+
+// 路上駐車のない通りの区間（写真で決める）: 名前と、中点が入る箱 [南, 西, 北, 東]。furniture.js の parkMode が止めない。
+// Matabiau 駅の正面の Boulevard Pierre Semard（写真帖 I12-133・149: 1 車線と自転車の標示、両側に車止めの列で、駐車はない）
+export const NO_PARKING = [{ name: /^Boulevard Pierre S[ée]mard$/i, box: [43.6100, 1.4525, 43.6125, 1.4545] }];
+export function markNoParking(roads, proj) {
+  if (!proj) return 0;
+  let n = 0;
+  for (const r of roads) {
+    if (r.pts.length < 2) continue;
+    const m = r.pts[r.pts.length >> 1], [la, lo] = proj.unproject(m[0], m[1]);
+    if (NO_PARKING.some((z) => z.name.test(r.name || '') && la > z.box[0] && lo > z.box[1] && la < z.box[2] && lo < z.box[3])) {
+      r.noParking = true;
+      n++;
+    }
   }
   return n;
 }
