@@ -1615,7 +1615,12 @@ function* groundDetailSteps(parsed, clip, mats, waterDepthAt, opts) {
     if (r.bridge) continue;
     for (const pts of clipPolylineToRect(r.pts, ...clipRect)) {
       // 鉄道のバラスト（枕木の外へ広がる肩まで。複線は 2 本の帯がつながる）
-      if (r.type === 'rail') writeRibbon(W(ORDER.rail - 0.5, 'gravel'), pts, 2.2, 0, c3('#9a9088'));
+      // 写真帖 M07-136: 錆の染みた灰褐色の砕石（砂利の模様 #c9b999 に掛けて #857c72 ほど。それまでは赤茶色だった）と、
+      // レールの下の淡い灰色のコンクリートの枕木の帯（幅 2.6 m）
+      if (r.type === 'rail') {
+        writeRibbon(W(ORDER.rail - 0.5, 'gravel'), pts, 2.2, 0, c3('#a9abbe'));
+        writeRibbon(W(ORDER.rail - 0.3, 'gravel'), pts, 1.3, 0, c3('#b8c0dc'));
+      }
       // トラムの芝の軌道は車道の標示（中央分離帯に重なる車線の線）より上に描き、線を隠す
       else if (r.type === 'tram') {
         // 車道・横断歩道を横切る所は芝を切る（路面のアスファルトと横断歩道が見える）。レールだけ通す

@@ -523,6 +523,131 @@ export async function decodePng(bytes) {
   return { width, height, rgb };
 }
 
+// 広場・駐車場・運動場（舗装のままにする面）の中の格子に印 1 を付ける
+function markPaved(mask, grid, rect, areas) {
+  const { cols, rows } = grid;
+  const sx = (rect.maxX - rect.minX) / cols, sz = (rect.maxZ - rect.minZ) / rows;
+  for (const a of areas) {
+    if (a.type !== 'plaza' && a.type !== 'parking' && a.type !== 'pitch') continue;
+    const b = a.bounds;
+    if (!b || b.maxX < rect.minX || b.minX > rect.maxX || b.maxZ < rect.minZ || b.minZ > rect.maxZ) continue;
+    const ra = Math.max(0, Math.floor((b.minZ - rect.minZ) / sz)), rb = Math.min(rows - 1, Math.floor((b.maxZ - rect.minZ) / sz));
+    for (let rr = ra; rr <= rb; rr++) {
+      const z = rect.minZ + (rr + 0.5) * sz, xs = [];
+      for (let i = 0, j = a.outer.length - 1; i < a.outer.length; j = i++) {
+        const [px, pz] = a.outer[j], [qx, qz] = a.outer[i];
+        if (pz > z !== qz > z) xs.push(px + ((z - pz) / (qz - pz)) * (qx - px));
+      }
+      xs.sort((p, q) => p - q);
+      for (let k = 0; k + 1 < xs.length; k += 2) {
+        const c0 = Math.max(0, Math.ceil((xs[k] - rect.minX) / sx - 0.5)), c1 = Math.min(cols - 1, Math.floor((xs[k + 1] - rect.minX) / sx - 0.5));
+        for (let c = c0; c <= c1; c++) mask[rr * cols + c] = 1;
+      }
+    }
+  }
+}
+
+// 線路の脇の土手・法面: 鉄道の敷地は地籍に載るので「敷地の中の地面」（中庭の灰色の舗装）になっていた。写真帖 M07-136
+// （Arènes の東の本線を運転席から）・航空写真: バラストの外は草の法面。線路の束の外側で、線から bank m 以内の植物でない
+// 地面を芝にする。線路と線路のあいだ（構内・ホーム）、線路の多い操車場、道の縁から 2.5 m 以内、広場・駐車場・運動場の中、
+// keep(x, z)（駅の構内）はそのまま。rails: [{ pts, siding }]（鉄道の線。橋・トンネルは除いて渡す。siding: 側線）。戻り値: 芝にした格子の数
+export function railBanks(grid, rect, rails, roads = [], areas = [], keep = null, bank = 9) {
+  const { cols, rows, data } = grid;
+  const sx = (rect.maxX - rect.minX) / cols, sz = (rect.maxZ - rect.minZ) / rows;
+  const segs = [];
+  for (const r of rails) {
+    for (let k = 0; k + 1 < (r.pts || []).length; k++) {
+      const [ax, az] = r.pts[k], [bx, bz] = r.pts[k + 1];
+      if (Math.max(ax, bx) + bank + 15 < rect.minX || Math.min(ax, bx) - bank - 15 > rect.maxX) continue;
+      if (Math.max(az, bz) + bank + 15 < rect.minZ || Math.min(az, bz) - bank - 15 > rect.maxZ) continue;
+      segs.push([ax, az, bx, bz]);
+    }
+  }
+  if (!segs.length) return 0;
+  // 操車場・構内（航空写真: Raynal の操車場は一面の砕石。BD TOPO では線路の一部しか描かれず、多くは側線〔Voie de service〕）:
+  // 側線から 30 m 以内は芝にしない。10 m の粗い格子に、側線の 2 m ごとの点を数える
+  const CS = 10, gx0 = rect.minX - 40, gz0 = rect.minZ - 40;
+  const gc = Math.ceil((rect.maxX - rect.minX + 80) / CS), gr = Math.ceil((rect.maxZ - rect.minZ + 80) / CS);
+  const sid = new Uint8Array(gc * gr);
+  for (const r of rails) {
+    if (!r.siding) continue;
+    for (let k = 0; k + 1 < (r.pts || []).length; k++) {
+      const [ax, az] = r.pts[k], [bx, bz] = r.pts[k + 1], n = Math.max(1, Math.round(Math.hypot(bx - ax, bz - az) / 2));
+      for (let j = 0; j <= n; j++) {
+        const c = Math.floor((ax + ((bx - ax) * j) / n - gx0) / CS), q = Math.floor((az + ((bz - az) * j) / n - gz0) / CS);
+        if (c >= 0 && c < gc && q >= 0 && q < gr) sid[q * gc + c] = 1;
+      }
+    }
+  }
+  const yard = (x, z) => {
+    const c0 = Math.floor((x - gx0) / CS), r0 = Math.floor((z - gz0) / CS);
+    for (let r = Math.max(0, r0 - 3); r <= Math.min(gr - 1, r0 + 3); r++) for (let c = Math.max(0, c0 - 3); c <= Math.min(gc - 1, c0 + 3); c++) if (sid[r * gc + c]) return true;
+    return false;
+  };
+  // 各格子から最も近い線路の点へのベクトル（vx, vz）と距離
+  const N = cols * rows, best = new Float32Array(N).fill(Infinity), vx = new Float32Array(N), vz = new Float32Array(N);
+  const each = (R, fn) => {
+    for (const [ax, az, bx, bz] of segs) {
+      const dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz || 1;
+      const ca = Math.max(0, Math.floor((Math.min(ax, bx) - R - rect.minX) / sx)), cb = Math.min(cols - 1, Math.floor((Math.max(ax, bx) + R - rect.minX) / sx));
+      const ra = Math.max(0, Math.floor((Math.min(az, bz) - R - rect.minZ) / sz)), rb = Math.min(rows - 1, Math.floor((Math.max(az, bz) + R - rect.minZ) / sz));
+      for (let rr = ra; rr <= rb; rr++) {
+        const z = rect.minZ + (rr + 0.5) * sz;
+        for (let c = ca; c <= cb; c++) {
+          const x = rect.minX + (c + 0.5) * sx, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / L2));
+          const ux = x - (ax + dx * t), uz = z - (az + dz * t), d = Math.hypot(ux, uz);
+          if (d < R) fn(rr * cols + c, ux, uz, d);
+        }
+      }
+    }
+  };
+  each(bank, (i, ux, uz, d) => {
+    if (d < best[i]) {
+      best[i] = d;
+      vx[i] = ux;
+      vz[i] = uz;
+    }
+  });
+  // 線路と線路のあいだ: 反対の向き（120° 以上）の 15 m 以内に別の線路がある
+  const between = new Uint8Array(N);
+  each(15, (i, ux, uz, d) => {
+    if (best[i] < Infinity && best[i] > 0.01 && (ux * vx[i] + uz * vz[i]) < -0.5 * d * best[i]) between[i] = 1;
+  });
+  const skip = new Uint8Array(N);
+  for (const r of roads) {
+    if (r.tunnel || !r.pts || r.pts.length < 2 || r.type === 'rail') continue;
+    const I = (r.width || 3) / 2 + 2.5;
+    for (let k = 0; k + 1 < r.pts.length; k++) {
+      const [ax, az] = r.pts[k], [bx, bz] = r.pts[k + 1];
+      if (Math.max(ax, bx) + I < rect.minX || Math.min(ax, bx) - I > rect.maxX || Math.max(az, bz) + I < rect.minZ || Math.min(az, bz) - I > rect.maxZ) continue;
+      const dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz || 1;
+      const ca = Math.max(0, Math.floor((Math.min(ax, bx) - I - rect.minX) / sx)), cb = Math.min(cols - 1, Math.floor((Math.max(ax, bx) + I - rect.minX) / sx));
+      const ra = Math.max(0, Math.floor((Math.min(az, bz) - I - rect.minZ) / sz)), rb = Math.min(rows - 1, Math.floor((Math.max(az, bz) + I - rect.minZ) / sz));
+      for (let rr = ra; rr <= rb; rr++) {
+        const z = rect.minZ + (rr + 0.5) * sz;
+        for (let c = ca; c <= cb; c++) {
+          const x = rect.minX + (c + 0.5) * sx, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / L2));
+          if ((ax + dx * t - x) ** 2 + (az + dz * t - z) ** 2 < I * I) skip[rr * cols + c] = 1;
+        }
+      }
+    }
+  }
+  markPaved(skip, grid, rect, areas);
+  let n = 0;
+  for (let rr = 0; rr < rows; rr++) {
+    const z = rect.minZ + (rr + 0.5) * sz;
+    for (let c = 0; c < cols; c++) {
+      const i = rr * cols + c;
+      if (best[i] === Infinity || between[i] || skip[i] || (data[i] !== COVER.public && data[i] !== COVER.private)) continue;
+      const x = rect.minX + (c + 0.5) * sx;
+      if ((keep && keep(x, z)) || yard(x, z)) continue;
+      data[i] = COVER.lawn;
+      n++;
+    }
+  }
+  return n;
+}
+
 // 道から離れた「公道」のマスを芝にする。地籍のどの敷地にも入らない所は公道の舗装として焼き込んであるが、高速道路の盛り土・
 // 立体交差の法面・川の土手も敷地の外なので、灰色のアスファルトの丘になっていた（利用者の指摘: 物理的におかしな所。
 // 航空写真では草の斜面）。道の縁から reach m（高速道路は 3 m）より遠い公道のマスを芝生に変える。広場・駐車場の中と
@@ -557,24 +682,7 @@ export function greenVerges(grid, rect, roads = [], areas = [], inOld = null, re
     }
   }
   // 広場・駐車場・運動場の中は舗装のまま
-  for (const a of areas) {
-    if (a.type !== 'plaza' && a.type !== 'parking' && a.type !== 'pitch') continue;
-    const b = a.bounds;
-    if (!b || b.maxX < rect.minX || b.minX > rect.maxX || b.maxZ < rect.minZ || b.minZ > rect.maxZ) continue;
-    const ra = Math.max(0, Math.floor((b.minZ - rect.minZ) / sz)), rb = Math.min(rows - 1, Math.floor((b.maxZ - rect.minZ) / sz));
-    for (let rr = ra; rr <= rb; rr++) {
-      const z = rect.minZ + (rr + 0.5) * sz, xs = [];
-      for (let i = 0, j = a.outer.length - 1; i < a.outer.length; j = i++) {
-        const [px, pz] = a.outer[j], [qx, qz] = a.outer[i];
-        if (pz > z !== qz > z) xs.push(px + ((z - pz) / (qz - pz)) * (qx - px));
-      }
-      xs.sort((p, q) => p - q);
-      for (let k = 0; k + 1 < xs.length; k += 2) {
-        const c0 = Math.max(0, Math.ceil((xs[k] - rect.minX) / sx - 0.5)), c1 = Math.min(cols - 1, Math.floor((xs[k + 1] - rect.minX) / sx - 0.5));
-        for (let c = c0; c <= c1; c++) near[rr * cols + c] = 1;
-      }
-    }
-  }
+  markPaved(near, grid, rect, areas);
   let n = 0;
   for (let rr = 0; rr < rows; rr++) {
     const z = rect.minZ + (rr + 0.5) * sz;

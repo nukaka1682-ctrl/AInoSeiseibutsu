@@ -357,6 +357,8 @@ export function ignToOsm(layers, bbox) {
     // 線路の本数（BD TOPO は複線を 1 本の中心線で表す。parse.js が平行な線に分ける）
     const n = Number(p.nombre_de_voies);
     if (n > 1) tags.tracks = String(Math.min(4, n));
+    // 側線（操車場・構内。航空写真: 一面の砕石なので、脇を草の法面にしない。data/cover.js の railBanks）
+    if (p.nature === 'Voie de service') tags.service = 'siding';
     for (const line of linesOf(f.geometry)) b.way(line, tags);
   }
   for (const f of layers.terrain_de_sport || []) for (const poly of polygonsOf(f.geometry)) b.polygon(poly, pitchTags(f.properties || {}));

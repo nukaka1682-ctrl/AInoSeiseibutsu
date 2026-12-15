@@ -11,7 +11,7 @@
 //   灰色のコンクリートの舗石（20 × 10 cm、互い違い）。テクスチャでは R だけ半分の値にして、4 つの合計の不足分から割合を戻す
 // 地面の板（ground.js）の上、緑地・道路の下に、地面の板と同じステンシル（川の穴）で描く。
 import * as THREE from 'three';
-import { PAVED, coverStamps, decodeCover, greenVerges, paveAllees, stampCover } from '../data/cover.js';
+import { PAVED, coverStamps, decodeCover, greenVerges, paveAllees, railBanks, stampCover } from '../data/cover.js';
 
 const SEG = 20; // 板の分割数（頂点ごとの「旧市街か」を補間するため）
 
@@ -149,6 +149,23 @@ function onBeforeCompile(uniforms) {
   };
 }
 
+// 駅の構内（ホーム・側線）: 線路の脇でも芝にしない（railBanks）。[緯度, 経度, 半径 m]
+const STATION_YARDS = [
+  [43.6112, 1.4537, 420], // Matabiau（ホームと北の操車場）
+  [43.5940, 1.4171, 110], // Saint-Cyprien – Arènes（航空写真: ホームは Boulevard Gabriel Koenigs の橋の西 180 m）
+  [43.5797, 1.4489, 130], // Saint-Agne
+  [43.5708, 1.4827, 130], // Montaudran
+];
+const yardCache = new WeakMap();
+function stationYard(proj) {
+  if (!proj) return null;
+  if (!yardCache.has(proj)) {
+    const c = STATION_YARDS.map(([la, lo, r]) => [...proj.project(la, lo), r * r]);
+    yardCache.set(proj, (x, z) => c.some(([cx, cz, r2]) => (x - cx) ** 2 + (z - cz) ** 2 < r2));
+  }
+  return yardCache.get(proj);
+}
+
 // 1 枚の板: bounds（ローカル座標の範囲）を覆う。cover: { cols, rows, rle }、inOldTown(x, z): 旧市街か、
 // parsed: 地図（広場と並木道の名前で覆いを補正する。data/cover.js の coverStamps）
 // geometry: 地形のタイルの地面（terrainmesh.js。頂点はワールド座標）。あればそれに重ねて描く（同じ三角形なので地面とぴったり重なる）
@@ -178,6 +195,7 @@ export function buildCoverMesh(cover, bounds, shared, inOldTown = () => false, p
   const mask = parsed && anyOld ? new Uint8Array(grid.cols * grid.rows) : null;
   if (parsed) stampCover(grid, bounds, coverStamps(parsed), mask, inOldTown);
   paveAllees(grid);
+  if (parsed) railBanks(grid, bounds, (parsed.rails || []).filter((r) => r.type === 'rail' && !r.bridge), parsed.roads, parsed.areas, stationYard(parsed.proj));
   if (parsed) greenVerges(grid, bounds, parsed.roads.concat((parsed.rails || []).map((r) => ({ pts: r.pts || r, width: 5, type: r.type === 'rail' ? 'rail' : undefined }))), parsed.areas, inOldTown, 9, steep); // 道から離れた公道（盛り土・法面）は芝
   const map = coverTexture(grid);
   const plaza = mask ? maskTexture(mask, grid.cols, grid.rows) : NO_PLAZA;

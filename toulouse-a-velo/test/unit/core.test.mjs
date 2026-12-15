@@ -167,6 +167,10 @@ test('IGN: 建物・道路・水域・広場を OSM 形式に変換する', () =
         properties: { nature: 'Route à 2 chaussées', importance: '3', acces_vehicule_leger: 'Libre', nom_voie_ban_gauche: 'Pont Neuf', largeur_de_chaussee: 9, position_par_rapport_au_sol: '1', sens_de_circulation: 'Sens direct' } },
     ],
     surface_hydrographique: [{ geometry: { type: 'MultiPolygon', coordinates: [[sq(1.435, 43.595, 0.003)]] }, properties: { nature: 'Ecoulement naturel' } }],
+    troncon_de_voie_ferree: [
+      { geometry: { type: 'LineString', coordinates: [[1.45, 43.595, 150], [1.452, 43.595, 150]] }, properties: { nature: 'Voie ferrée principale', nombre_de_voies: 2, position_par_rapport_au_sol: '0' } },
+      { geometry: { type: 'LineString', coordinates: [[1.45, 43.596, 150], [1.452, 43.596, 150]] }, properties: { nature: 'Voie de service', nombre_de_voies: 1, position_par_rapport_au_sol: '0' } },
+    ],
     zone_d_activite_ou_d_interet: [
       { geometry: { type: 'MultiPolygon', coordinates: [[sq(1.443, 43.604, 0.0005)]] }, properties: { nature: 'Espace public', nature_detaillee: 'Esplanade', toponyme: 'Place du Capitole' } },
       { geometry: { type: 'MultiPolygon', coordinates: [[sq(1.442, 43.608, 0.0005)]] }, properties: { nature: 'Culte chrétien', toponyme: 'Basilique Saint-Sernin' } },
@@ -203,6 +207,9 @@ test('IGN: 建物・道路・水域・広場を OSM 形式に変換する', () =
   assert.equal(court.info.heightSource, 'IGN');
   assert.ok(Math.abs(court.info.height - 12.3) < 1e-6, `wall height ${court.info.height}`); // 壁は軒の高さまで
   assert.equal(court.info.roofHeight, 2);
+  // 複線の本線は 2 本の線、側線は印（data/cover.js の railBanks: 脇を芝にしない）
+  assert.equal(parsed.rails.filter((r) => !r.siding).length, 2);
+  assert.equal(parsed.rails.filter((r) => r.siding).length, 1);
 });
 
 test('写真で直す道: 線を横にずらし、両端（交差点）は動かさない', () => {

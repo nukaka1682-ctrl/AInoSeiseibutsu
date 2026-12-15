@@ -836,7 +836,8 @@ export function findMonuments(proj, { buildings = [], areas = [], facade = null,
   if (mb) {
     const { shrubs, young } = bedPlants(mb.beds, mb.half, inB);
     // 写真では低木と草は膝から腰の高さ（遊歩道の植え込みの半分ほど）
-    if (shrubs.length || young.length) out.push({ kind: 'ramblas', shrubs, young, shrubScale: 0.5, replaced: [] });
+    // 若い木は植えたばかりの細い木（樹冠は幅 2〜2.5 m の縦長で、葉の間から向こうが見える）
+    if (shrubs.length || young.length) out.push({ kind: 'ramblas', shrubs, young, shrubScale: 0.5, youngSlim: true, replaced: [] });
   }
   return out;
 }
@@ -2373,7 +2374,18 @@ function writeRamblas(m, W, groundAt) {
     blob(w, [x, groundAt(x, z) + h * 0.55, z], [r * 1.2, h * 0.55, r], hash01(k, 66) * 6, 7, 4, (f) => SHRUB[(k + f) % SHRUB.length]);
   }
   for (const [x, z, k] of m.young) {
-    const y = groundAt(x, z), h = 6 + hash01(k, 67) * 3, r = 1.6 + hash01(k, 68) * 0.9;
+    const y = groundAt(x, z);
+    if (m.youngSlim) {
+      // 幹 1 本、樹冠は小さな葉の塊 3 つを縦に重ねる（塊のあいだが透ける）
+      const h = 5.5 + hash01(k, 67) * 1.5, r = 0.75 + hash01(k, 68) * 0.3;
+      cylinder(w, x, z, 0.07, 0.04, y, y + h - 0.6, { seg: 5, color: col('#6a6058') });
+      for (let j = 0; j < 3; j++) {
+        const a = hash01(k, 70 + j) * 6.28, d = j === 1 ? 0 : 0.35, cy = y + h - 3.4 + j * 1.25;
+        blob(w, [x + Math.cos(a) * d, cy, z + Math.sin(a) * d], [r * (1 - j * 0.15), r * 0.85, r * (0.9 - j * 0.12)], hash01(k, 73 + j) * 6, 7, 4, (f) => LEAF[(k + f + j) % LEAF.length]);
+      }
+      continue;
+    }
+    const h = 6 + hash01(k, 67) * 3, r = 1.6 + hash01(k, 68) * 0.9;
     for (const [dx, dz] of [[0.18, 0], [-0.12, 0.15]]) cylinder(w, x + dx, z + dz, 0.08, 0.05, y, y + h - r, { seg: 5, color: col('#6a6058') });
     blob(w, [x, y + h - r * 0.9, z], [r, r * 0.95, r * 0.9], hash01(k, 69) * 6, 9, 5, (f) => LEAF[(k + f) % LEAF.length]);
   }

@@ -287,6 +287,28 @@ test('道から離れた公道（盛り土・法面）は芝にする（greenVer
   assert.equal(at(90, 50), C.private);
 });
 
+test('線路の脇の敷地の地面は芝の法面に。線路のあいだ・道の脇・駅の構内はそのまま（railBanks）', async () => {
+  const { COVER: C, railBanks } = await import('../../src/data/cover.js');
+  const grid = { cols: 100, rows: 100, data: new Uint8Array(10000).fill(C.private) };
+  const rect = { minX: 0, minZ: 0, maxX: 100, maxZ: 100 };
+  const rails = [{ pts: [[0, 40.5], [100, 40.5]] }, { pts: [[0, 50.5], [100, 50.5]] }];
+  const roads = [{ type: 'residential', width: 6, pts: [[80.5, 0], [80.5, 100]] }];
+  const n = railBanks(grid, rect, rails, roads, [], (x) => x < 10);
+  const at = (x, z) => grid.data[Math.floor(z) * 100 + Math.floor(x)];
+  assert.ok(n > 500);
+  assert.equal(at(30, 35), C.lawn); // 線路の束の外（北）
+  assert.equal(at(30, 57), C.lawn); // 線路の束の外（南）
+  assert.equal(at(30, 45), C.private); // 2 本の線路のあいだ
+  assert.equal(at(30, 70), C.private); // 遠い所
+  assert.equal(at(81, 35), C.private); // 道の脇
+  assert.equal(at(5, 35), C.private); // 駅の構内
+  // 側線（操車場）から 30 m 以内はそのまま
+  const g2 = { cols: 100, rows: 100, data: new Uint8Array(10000).fill(C.private) };
+  railBanks(g2, rect, [{ pts: [[0, 40.5], [100, 40.5]] }, { pts: [[0, 10.5], [40, 10.5]], siding: true }]);
+  assert.equal(g2.data[35 * 100 + 20], C.private);
+  assert.equal(g2.data[35 * 100 + 90], C.lawn);
+});
+
 test('草地の大きな公園（Prairie・Parc の名前の leisure=park）: 植物でない地面を芝に。Square の公園・木はそのまま', () => {
   const rect = { minX: 0, minZ: 0, maxX: 60, maxZ: 30 }, cols = 60, rows = 30;
   const grid = { cols, rows, data: new Uint8Array(cols * rows).fill(COVER.public) };
