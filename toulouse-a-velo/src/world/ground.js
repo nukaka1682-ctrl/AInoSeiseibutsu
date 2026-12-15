@@ -1233,7 +1233,7 @@ export function buildGroundBase(parsed, rect, mats, terrain = FLAT_TERRAIN, layo
           // 港の区間は笠石の上に鉄の手すり（高さ 1 m、上と中の横桟、2 m おきの支柱）。橋の上は橋の欄干
           const mx = (p[0] + q[0]) / 2, mz = (p[1] + q[1]) / 2;
           if (a.kind === 'canal' && inPort(mx, mz) && !nearBridge(mx, mz, 0.5)) {
-            const o = 0.12, t = 0.025;
+            const o = 0.12, t = 0.035;
             const bar = (y0, y1, oa, ob, fa = 0, fb = 1) => {
               // 岸に沿った細い角材（fa〜fb の区間、水側からの距離 oa〜ob）
               const A = (f, off, y) => [p[0] + dx * f + mp[0] * off * (1 - f) + mq[0] * off * f, y, p[1] + dz * f + mp[1] * off * (1 - f) + mq[1] * off * f];
@@ -1242,11 +1242,16 @@ export function buildGroundBase(parsed, rect, mats, terrain = FLAT_TERRAIN, layo
               rails.quad(A(fb, ob, y0), A(fa, ob, y0), A(fa, ob, y1), A(fb, ob, y1), [-nx, 0, -nz], T, T, T, T, RAIL_COLOR);
               rails.quad(A(fa, ob, y1), A(fa, oa, y1), A(fb, oa, y1), A(fb, ob, y1), [0, 1, 0], T, T, T, T, RAIL_COLOR);
             };
-            bar(0.97, 1.02, o - t, o + t);
-            bar(0.5, 0.54, o - t * 0.6, o + t * 0.6);
+            // 上の太い横桟・下の横桟・2 m おきの支柱と、そのあいだの 12 cm おきの細い縦の桟（街路写真帖 K12-171・L12-308）
+            bar(0.96, 1.04, o - t, o + t);
+            bar(0.1, 0.14, o - t * 0.6, o + t * 0.6);
             for (let s0 = (2 - (acc % 2)) % 2; s0 < L; s0 += 2) {
-              const f = s0 / (L || 1), fw = 0.03 / (L || 1);
+              const f = s0 / (L || 1), fw = 0.035 / (L || 1);
               bar(0, 1.0, o - t, o + t, Math.max(0, f - fw), Math.min(1, f + fw));
+            }
+            for (let s0 = (0.12 - (acc % 0.12)) % 0.12; s0 < L; s0 += 0.12) {
+              const f = s0 / (L || 1), fw = 0.009 / (L || 1);
+              bar(0.14, 0.96, o - 0.009, o + 0.009, Math.max(0, f - fw), Math.min(1, f + fw));
             }
           }
         } else if (kind === 'drop') {
