@@ -122,9 +122,9 @@ const PHOTO_STYLES = [
   { at: [43.61581, 1.43294], style: 'brickGrid' },
   { at: [43.61617, 1.43345], style: 'brickGrid' },
   // Matabiau 駅（写真帖 I12-133・149・178・180）: 駅舎はクリーム色の切り石の第二帝政様式で、両端と真ん中の棟にスレートの
-  // ドーム屋根、長い屋根は淡い灰色の亜鉛（航空写真）。ホームの上屋は淡い灰色の金属と真ん中のガラスの帯。
+  // ドーム屋根、奥の深い屋根は平らに近い灰色の亜鉛と天窓（航空写真。寄棟にすると広場から大きな斜面が見えた）。ホームの上屋は淡い灰色の金属と真ん中のガラスの帯。
   // IGN の「商業・サービス」の建物で、レンガの壁と瓦屋根になっていた
-  { at: [43.6118, 1.4534], style: 'haussmann', roof: { material: 'slate', colour: '#8a8f94' } },
+  { at: [43.6118, 1.4534], style: 'haussmann', flatColour: '#8a8f94' },
   { at: [43.611476, 1.454145], style: 'modern', roof: { material: 'metal', colour: '#b5b9bc' } },
 ];
 // 屋根の材料がデータにない名所の屋根
@@ -173,6 +173,7 @@ export function markBrickSites(proj, buildings, areas = []) {
         if (b.info.roofShape === 'flat') b.info.roofShape = 'auto';
         b.info.roofHeight = Math.max(b.info.roofHeight || 0, 3.5);
       } else if (ps.style !== 'brickStone' && !ps.keepRoof) b.info.roofShape = 'flat'; // 現代の建物は陸屋根
+      if (ps.flatColour) b.tags['roof:colour'] = ps.flatColour; // 陸屋根の色（駅舎の亜鉛の灰色など）
     }
   }
   // キャピトルの主塔（donjon）は急なスレートの屋根
