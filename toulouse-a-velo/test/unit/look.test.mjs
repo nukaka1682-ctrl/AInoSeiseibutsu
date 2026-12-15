@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LocalProjection } from '../../src/geo.js';
 import { OLD_TOWN, oldTownTest } from '../../src/config.js';
-import { CROWN_ASPECT, crownLimit, shapeTrees } from '../../src/world/trees.js';
+import { CROWN_ASPECT, crownLimit, planeLobes, shapeTrees } from '../../src/world/trees.js';
 import {
   TIME_OF_DAY, TIME_ORDER, TONE_MAPPING_GLSL, displayColor, environmentIntensity, linearToSrgb, neutralToneMap, probeEnvironment,
   shadowLook, sunDirection, toneMap,
@@ -123,7 +123,7 @@ test('光の較正: 環境の明るさの測り方とトーンマッピング', 
   assert.ok(c.every((v) => v > 0.7 && v <= 1));
 });
 
-test('ファサード: 旧市街のレンガ・材料不明の建物は 8 割がレンガの様式、キャピトル広場の建物はアーケード', () => {
+test('ファサード: 旧市街のレンガ・材料不明の建物は半分がむき出しのレンガ、3 割強が漆喰（街路写真帖）、キャピトル広場の建物はアーケード', () => {
   const brickish = new Set([STYLE.brickStone, STYLE.brickShutters, STYLE.rose]);
   const share = (oldTown, mat) => {
     let n = 0;
@@ -133,9 +133,13 @@ test('ファサード: 旧市街のレンガ・材料不明の建物は 8 割が
     }
     return n / 4000;
   };
-  assert.ok(share(true, null) >= 0.75, `旧市街・材料不明 ${share(true, null)}`);
-  assert.ok(share(true, 'brick') >= 0.75, `旧市街・レンガ ${share(true, 'brick')}`);
-  assert.ok(share(false, null) < 0.75, `旧市街の外 ${share(false, null)}`);
+  // brickish はむき出しのレンガとばら色の漆喰（レンガの窓枠）
+  assert.ok(share(true, null) >= 0.58 && share(true, null) <= 0.74, `旧市街・材料不明 ${share(true, null)}`);
+  assert.ok(share(true, 'brick') >= 0.58 && share(true, 'brick') <= 0.74, `旧市街・レンガ ${share(true, 'brick')}`);
+  const bare = new Set([STYLE.brickStone, STYLE.brickShutters]);
+  let nb = 0;
+  for (let id = 1; id <= 4000; id++) if (bare.has(facadeStyle({ id, tags: {}, oldTown: true }))) nb++;
+  assert.ok(nb / 4000 > 0.42 && nb / 4000 < 0.58, `旧市街のむき出しのレンガ ${nb / 4000}`);
   assert.equal(facadeStyle({ id: 5, tags: {}, style: STYLE.arcade }), STYLE.arcade);
   // 背の高い集合住宅は、白いバルコニーの帯の漆喰・白い漆喰・現代的な様式（レンガ・石の建物は除く）。旧市街では 8 階以上で 25 m 以上だけ
   const tall = [STYLE.residence, STYLE.whiteModern, STYLE.modern];
@@ -247,4 +251,18 @@ test('ファサード: 中心から 1.6 km より外の 2 階建てまでの家�
   }
   assert.ok(far / 400 > 0.75, `郊外 ${far / 400}`);
   assert.ok(near < far);
+});
+
+test('プラタナスの樹冠: 3〜5 個の葉の塊に分かれ、元の樹冠にほぼ収まり、下の端は元より高い', () => {
+  for (const [h, r] of [[20, 6], [14, 3.5], [9, 2.2]]) {
+    for (const t of shapeTrees([{ x: 3.7, z: -8.1, y: 0, h, r }])) {
+      const L = planeLobes(t);
+      assert.ok(L.length >= 3 && L.length <= 5);
+      const top = Math.max(...L.map((l) => l.y + l.ry)), bottom = Math.min(...L.map((l) => l.y - l.ry));
+      const wide = Math.max(...L.map((l) => Math.hypot(l.dx, l.dz) + Math.max(l.rx, l.rz)));
+      assert.ok(top <= t.crownY + t.crownH * 1.02 && top >= t.crownY + t.crownH * 0.85, `上 ${top}`);
+      assert.ok(bottom > t.crownY - t.crownH * 0.85, `下 ${bottom}`);
+      assert.ok(wide <= t.r * 1.15 && wide >= t.r * 0.85, `横 ${wide}`);
+    }
+  }
 });

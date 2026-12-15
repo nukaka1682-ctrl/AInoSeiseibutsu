@@ -583,9 +583,13 @@ function arcade(ctx, st, rnd) {
 
 // 1 階が全部店の建物（Rue d'Alsace-Lorraine）: 石の付け柱のあいだに背の高いショーウィンドウ、上に看板の帯と布のひさし
 const AWNINGS = ['#2f4f7a', '#24344a', '#7a2a2a', '#3a4a3a'];
+// 店の正面の枠の色（街路写真帖の Rue d'Alsace-Lorraine・Rue de Metz: 店ごとに黒・濃い緑・えんじ・紺・灰色・木の色）
+const SHOPFRONTS = ['#1f2326', '#24382f', '#4a2226', '#22303f', '#4b4f52', '#5a4130'];
 function shopRow(ctx, st, rnd) {
+  const base = st;
   for (let b = 0; b < 4; b++) {
     const x0 = b * BAYW;
+    st = b === 0 ? base : { ...base, shop: SHOPFRONTS[(b * 2 + Math.floor(rnd() * 3)) % SHOPFRONTS.length] };
     ctx.fillStyle = STONE_DARK;
     ctx.fillRect(x0, 8, 26, CELL - 8);
     ctx.fillStyle = 'rgba(0,0,0,0.12)';

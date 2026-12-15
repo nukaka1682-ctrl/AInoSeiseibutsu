@@ -315,17 +315,26 @@ export function buildTrees(points, { isPlane = () => false, isMagnolia = () => f
   const crownMat = new THREE.MeshLambertMaterial({ color: '#ffffff' });
   leafShading(crownMat);
   const trunks = new THREE.InstancedMesh(forkedTrunk(), trunkMat, n);
-  const crowns = new THREE.InstancedMesh(lumpyCrown(), crownMat, n);
+  const kinds = trees.map((t) => (isMagnolia(t.x, t.z) ? 'magnolia' : isPlane(t.x, t.z) ? 'plane' : 'other'));
+  // プラタナスは樹冠を数個の葉の塊（planeLobes）に分け、太い枝で幹とつなぐ
+  const lobes = trees.map((t, i) => (kinds[i] === 'plane' ? planeLobes(t) : null));
+  const nCrowns = lobes.reduce((a, l) => a + (l ? l.length : 1), 0);
+  const nLimbs = lobes.reduce((a, l) => a + (l ? l.length - 1 : 0), 0);
+  const crowns = new THREE.InstancedMesh(lumpyCrown(), crownMat, nCrowns);
   crowns.customDepthMaterial = lumpyDepthMaterial();
+  const limbs = nLimbs ? new THREE.InstancedMesh(limbGeometry(), trunkMat, nLimbs) : null;
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const s = new THREE.Vector3();
   const p = new THREE.Vector3();
   const col = new THREE.Color();
   const Y = new THREE.Vector3(0, 1, 0);
+  const dir = new THREE.Vector3();
+  const ql = new THREE.Quaternion();
+  let ci = 0, li = 0;
   for (let i = 0; i < n; i++) {
     const t = trees[i];
-    const kind = isMagnolia(t.x, t.z) ? 'magnolia' : isPlane(t.x, t.z) ? 'plane' : 'other';
+    const kind = kinds[i];
     if (kind === 'magnolia') {
       // 低い下枝（2.6 m）から木の高さまでの、細めの卵形の樹冠
       const top = t.crownY + t.crownH;
@@ -341,19 +350,73 @@ export function buildTrees(points, { isPlane = () => false, isMagnolia = () => f
     m.compose(p.set(t.x, t.y, t.z), q, s.set(th * thick, th, th * thick));
     trunks.setMatrixAt(i, m);
     trunks.setColorAt(i, col.set(BARK_TINT[kind]));
+    const greens = LEAF[kind];
+    if (lobes[i]) {
+      // 葉の塊（色も塊ごとに少し変える）と、幹の分かれ目（幹の高さの 6 割）から横の塊の中ほどへ延びる太い枝
+      const fork = [t.x, t.y + th * 0.6, t.z];
+      lobes[i].forEach((L, k) => {
+        m.compose(p.set(t.x + L.dx, t.y + L.y, t.z + L.dz), q.setFromAxisAngle(Y, L.rot), s.set(L.rx, L.ry, L.rz));
+        crowns.setMatrixAt(ci, m);
+        crowns.setColorAt(ci++, col.set(greens[Math.floor(hash01(t.seed, 30 + k) * greens.length)]));
+        if (k === 0) return;
+        const to = [t.x + L.dx * 0.8, t.y + L.y - L.ry * 0.15, t.z + L.dz * 0.8];
+        dir.set(to[0] - fork[0], to[1] - fork[1], to[2] - fork[2]);
+        const len = dir.length();
+        ql.setFromUnitVectors(Y, dir.normalize());
+        const rad = th * 0.014 * thick;
+        m.compose(p.set(...fork), ql, s.set(rad, len, rad));
+        limbs.setMatrixAt(li, m);
+        limbs.setColorAt(li++, col.set(BARK_TINT.plane));
+      });
+      continue;
+    }
     // 樹冠は木ごとに少し楕円に（向きは幹と同じく種で回す）
     const squash = (hash01(t.seed, 7) - 0.5) * 0.2;
     m.compose(p.set(t.x, t.y + t.crownY, t.z), q, s.set(t.r * (1 + squash), t.crownH, t.r * (1 - squash)));
-    crowns.setMatrixAt(i, m);
-    const greens = LEAF[kind];
-    crowns.setColorAt(i, col.set(greens[Math.floor(hash01(t.seed, 5) * greens.length)]));
+    crowns.setMatrixAt(ci, m);
+    crowns.setColorAt(ci++, col.set(greens[Math.floor(hash01(t.seed, 5) * greens.length)]));
   }
   trunks.castShadow = crowns.castShadow = true;
   trunks.receiveShadow = crowns.receiveShadow = true;
   trunks.computeBoundingSphere();
   crowns.computeBoundingSphere();
   group.add(trunks, crowns);
+  if (limbs) {
+    limbs.castShadow = limbs.receiveShadow = true;
+    limbs.computeBoundingSphere();
+    group.add(limbs);
+  }
   return group;
+}
+
+// プラタナスの樹冠（街路写真帖の並木: 高い幹が 3〜5 本の太い枝に分かれ、枝ごとの葉の塊が不規則に重なって、塊のあいだと下に
+// 枝と空が見える。1 つの丸い樹冠では「棒付きの飴」に見えた）: 真ん中の上の塊と、まわりに 2〜4 個の塊。全体の外形は元の樹冠
+// （半径 r・高さの半分 crownH・中心 crownY）にほぼ収まり、下の端は元より高い（下枝の高い並木）。
+// 返す塊: { dx, dz: 幹からの横のずれ, y: 中心の高さ（根元から）, rx, ry, rz: 半径, rot: 回転 }。先頭が真ん中の塊
+export function planeLobes(t) {
+  const h = (k) => hash01(t.seed, 40 + k);
+  const K = t.r > 4 ? 5 : t.r > 2.8 ? 4 : 3;
+  const out = [{ dx: (h(0) - 0.5) * 0.3 * t.r, dz: (h(1) - 0.5) * 0.3 * t.r, y: t.crownY + t.crownH * 0.35, rx: t.r * 0.62, ry: t.crownH * 0.62, rz: t.r * 0.58, rot: h(2) * 6.28 }];
+  const a0 = h(3) * Math.PI * 2;
+  for (let k = 1; k < K; k++) {
+    const a = a0 + (k * Math.PI * 2) / (K - 1) + (h(4 + k) - 0.5) * 0.7, off = t.r * (0.42 + 0.18 * h(10 + k));
+    const rr = t.r * (0.48 + 0.14 * h(16 + k));
+    out.push({
+      dx: Math.cos(a) * off, dz: Math.sin(a) * off,
+      y: t.crownY + t.crownH * (-0.12 + 0.32 * h(22 + k)),
+      rx: rr, ry: t.crownH * (0.5 + 0.12 * h(28 + k)), rz: rr * (0.85 + 0.2 * h(34 + k)), rot: h(46 + k) * 6.28,
+    });
+  }
+  return out;
+}
+
+// 太い枝: 根元が原点、+Y へ長さ 1、半径 1 から先で 0.55（行列で太さと長さを決める）。UV は幹と同じ樹皮の模様
+function limbGeometry() {
+  const g = new THREE.CylinderGeometry(0.55, 1, 1, 5, 1, true);
+  g.translate(0, 0.5, 0);
+  const uv = g.attributes.uv, pos = g.attributes.position;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 1.5, pos.getY(i) * 3);
+  return g;
 }
 
 // 車道・小道の上に立つ木を道の外へ寄せる。LiDAR の木の位置は樹冠のてっぺんで、歩道に立つ街路樹は樹冠が車道の上へ
