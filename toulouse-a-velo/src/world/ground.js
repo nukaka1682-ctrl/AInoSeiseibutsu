@@ -226,6 +226,10 @@ export function createGroundMaterials(tex) {
 // 運河の港 Port Saint-Sauveur（利用者の写真 NCM_0183・0184）: 広い水面の両岸は草の土手ではなく、垂直の石の岸壁。
 // 中心（緯度・経度）から東西 ±hx m・南北 ±hz m の中の運河の岸
 const PORT_SAUVEUR = { latlon: [43.59634, 1.4564], hx: 70, hz: 270 };
+// 港のように岸が石の壁の区間（Port Saint-Sauveur と、その北の Port Saint-Étienne。航空写真と街路写真帖 L12・K12: 両岸とも垂直の
+// 壁で、上の縁に白っぽい鉄の手すり。その北の Riquet の区間は木の茂る草の土手）
+const CANAL_PORTS = [PORT_SAUVEUR, { latlon: [43.5994, 1.4562], hx: 60, hz: 185 }];
+const RAIL_COLOR = c3('#d4d6d2');
 // 運河 Canal de Brienne（利用者の写真 NCM_0186）: 両岸とも水際から並木道まで約 3 m の草の斜面（壁はない）。この線から 30 m 以内の岸
 // （運河の芯線に沿った折れ線。閘門の上で北へ曲がってから北西へ）
 const BRIENNE = { line: [[43.604413, 1.434409], [43.604811, 1.434372], [43.605083, 1.434089], [43.605282, 1.433639], [43.606512, 1.430163]], reach: 30 };
@@ -996,8 +1000,9 @@ export function buildGroundBase(parsed, rect, mats, terrain = FLAT_TERRAIN, layo
     const stoneWalls = new MeshWriter(bankOpts);
     const bank = new MeshWriter(bankOpts);
     const quayCentre = parsed.proj ? parsed.proj.project(...QUAY_LATLON) : [-250, 0];
-    const port = parsed.proj ? parsed.proj.project(...PORT_SAUVEUR.latlon) : null;
-    const inPort = (x, z) => port && Math.abs(x - port[0]) < PORT_SAUVEUR.hx && Math.abs(z - port[1]) < PORT_SAUVEUR.hz;
+    const ports = parsed.proj ? CANAL_PORTS.map((pt) => ({ ...pt, c: parsed.proj.project(...pt.latlon) })) : [];
+    const inPort = (x, z) => ports.some((pt) => Math.abs(x - pt.c[0]) < pt.hx && Math.abs(z - pt.c[1]) < pt.hz);
+    const rails = new MeshWriter(bankOpts);
     const brienne = parsed.proj ? BRIENNE.line.map((ll) => parsed.proj.project(...ll)) : null;
     const inBrienne = (x, z) => brienne && brienne.some((p, i) => i + 1 < brienne.length && closestOnSegment(x, z, ...p, ...brienne[i + 1]).d2 < BRIENNE.reach ** 2);
     const jg = parsed.proj ? parsed.proj.project(...JGARDEN_POND) : null;
@@ -1225,6 +1230,25 @@ export function buildGroundBase(parsed, rect, mats, terrain = FLAT_TERRAIN, layo
           band(stoneWalls, -0.3, 0, 0.06, 0.06, BANK.canalCoping, false);
           flat(stoneWalls, -0.3, 0, 0.06, BANK.canalCoping, false);
           flat(stoneWalls, 0, 0, 0.06, BANK.canalCoping);
+          // 港の区間は笠石の上に鉄の手すり（高さ 1 m、上と中の横桟、2 m おきの支柱）。橋の上は橋の欄干
+          const mx = (p[0] + q[0]) / 2, mz = (p[1] + q[1]) / 2;
+          if (a.kind === 'canal' && inPort(mx, mz) && !nearBridge(mx, mz, 0.5)) {
+            const o = 0.12, t = 0.025;
+            const bar = (y0, y1, oa, ob, fa = 0, fb = 1) => {
+              // 岸に沿った細い角材（fa〜fb の区間、水側からの距離 oa〜ob）
+              const A = (f, off, y) => [p[0] + dx * f + mp[0] * off * (1 - f) + mq[0] * off * f, y, p[1] + dz * f + mp[1] * off * (1 - f) + mq[1] * off * f];
+              const T = [0, 0];
+              rails.quad(A(fa, oa, y0), A(fb, oa, y0), A(fb, oa, y1), A(fa, oa, y1), [nx, 0, nz], T, T, T, T, RAIL_COLOR);
+              rails.quad(A(fb, ob, y0), A(fa, ob, y0), A(fa, ob, y1), A(fb, ob, y1), [-nx, 0, -nz], T, T, T, T, RAIL_COLOR);
+              rails.quad(A(fa, ob, y1), A(fa, oa, y1), A(fb, oa, y1), A(fb, ob, y1), [0, 1, 0], T, T, T, T, RAIL_COLOR);
+            };
+            bar(0.97, 1.02, o - t, o + t);
+            bar(0.5, 0.54, o - t * 0.6, o + t * 0.6);
+            for (let s0 = (2 - (acc % 2)) % 2; s0 < L; s0 += 2) {
+              const f = s0 / (L || 1), fw = 0.03 / (L || 1);
+              bar(0, 1.0, o - t, o + t, Math.max(0, f - fw), Math.min(1, f + fw));
+            }
+          }
         } else if (kind === 'drop') {
           // 隣の浅い水（支流・運河の口・池）との水面の段差: 隣の水面から下の石の壁（堰のよう）
           band(stoneWalls, -d - 0.6, -nds[i], 0, 0, BANK.drop, false);
@@ -1305,6 +1329,12 @@ export function buildGroundBase(parsed, rect, mats, terrain = FLAT_TERRAIN, layo
       const m = new THREE.Mesh(walls.toGeometry(), mats.quai);
       m.renderOrder = ORDER.water;
       m.receiveShadow = true;
+      group.add(m);
+    }
+    if (!rails.empty) {
+      const m = new THREE.Mesh(rails.toGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }));
+      m.castShadow = true;
+      m.name = 'canal-rails';
       group.add(m);
     }
     if (!stoneWalls.empty) {
