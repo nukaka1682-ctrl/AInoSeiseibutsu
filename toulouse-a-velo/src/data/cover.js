@@ -196,14 +196,40 @@ const MAP_MEADOW = remap({ [COVER.public]: COVER.lawn, [COVER.private]: COVER.la
 // 広場の真ん中の庭（world/squares.js。Place Wilson の Jardin Pierre-Goudouli）: 地図に庭の外形がなく、公道（石畳）になっていた。
 // 木の下はそのまま、ほかは芝（園路と噴水・回転木馬のまわりの砂の広場は ground.js が上に描く）。通りの線の付け替えは入れない
 const MAP_GARDEN = remap({ [COVER.public]: COVER.lawn, [COVER.private]: COVER.lawn, [PAVED]: COVER.lawn });
+const MAP_GARDEN_PATH = remap({ [COVER.lawn]: COVER.public, [COVER.trees]: COVER.public, [COVER.private]: COVER.public, [PAVED]: COVER.public });
 
 // parsed（world/parse.js の結果）から、覆いに描き込む多角形と線を集める（parsed ごとに 1 回）
 // 写真で決める舗装の広場（地面の覆いの芝生・木の下・敷地の中を、舗石にする）。[緯度, 経度, 半径 m]。
 // アレーヌ（Wikimedia Commons「T1Arènes012014」「Station Arènes à Toulouse」と航空写真）: 半円の事務所の建物の中庭は、
 // メトロの駅へ下りる一段低い石の広場（植え込みの緑で芝生と見なされていた）
 const PHOTO_PLAZAS = [[43.59248, 1.41859, 16]];
+// 同じく、輪（[緯度, 経度]）で決める舗装の広場。Matabiau 駅の前（航空写真・写真帖 I12-174〜185）: 運河の両岸と運河を覆う
+// 部分の広場 Parvis Valéry Giscard-d'Estaing と駅の正面の歩道は、一面の淡い灰色の石の板に若い木の列。駅の敷地（地籍）の
+// アスファルトと砂利、芝の斑になっていた
+const PHOTO_PLAZA_RINGS = [
+  [[43.611756, 1.45221], [43.611818, 1.453064], [43.611682, 1.453354], [43.610805, 1.453473], [43.610607, 1.453541], [43.610607, 1.453064], [43.610953, 1.452859], [43.611027, 1.452347], [43.611373, 1.452176]],
+];
 // 木の下が舗装の広場（地図では林 natural=wood。街路写真帖 M11: Place du Salin はプラタナスの下の駐車場）。この点を含む林の多角形を舗石に
 const PHOTO_TREE_SQUARES = [[43.59455, 1.44458]];
+// 写真で決める庭（地図では一面の歩行者の広場。[緯度, 経度] の輪）。輪の中の公道・敷地・舗石を芝に（木の下はそのまま）し、
+// paths（線と幅 m）の上は公道（淡い石畳）に戻す。地図の通りの線の付け替えは入れない。
+// Place de la Daurade の川寄りの三角形（航空写真・写真帖 K10-083）: 芝生と木の庭で、真ん中を斜めに淡い園路が通る。
+// 赤外線写真が夏の枯れ草のときで、広場の石畳と木の下の土の斑になっていた
+const PHOTO_GARDENS = [
+  {
+    ring: [[43.601543, 1.438592], [43.601749, 1.438939], [43.601722, 1.439014], [43.601354, 1.439498], [43.60121, 1.439374], [43.601102, 1.439175], [43.6013, 1.438865], [43.60148, 1.438604]],
+    paths: [{ line: [[43.601742, 1.438975], [43.601338, 1.438902]], width: 3 }],
+  },
+  // Place Saint-Sernin の北西の、灰色の石の縁で囲んだ四角い芝生（2020 年代の広場の改修。航空写真）: 白い石の帯で
+  // 縁取りし、中に細長い四角を白い石の帯で描く（地図では広場の石畳で、夏の赤外線写真の芝の斑だった）
+  {
+    ring: [[43.608773, 1.441634], [43.608569, 1.441808], [43.608435, 1.441503], [43.608638, 1.441329]],
+    paths: [
+      { line: [[43.608773, 1.441634], [43.608569, 1.441808], [43.608435, 1.441503], [43.608638, 1.441329]], width: 1.4, closed: true },
+      { line: [[43.608664, 1.441448], [43.608709, 1.441572], [43.608565, 1.44168], [43.608514, 1.441557]], width: 1, closed: true },
+    ],
+  },
+];
 const stampCache = new WeakMap();
 export function coverStamps(parsed) {
   let s = stampCache.get(parsed);
@@ -230,9 +256,27 @@ export function coverStamps(parsed) {
         s.push({ rings: [a.outer], bounds: ringBounds(a.outer, 0), map: MAP_PHOTO_PLAZA, plaza: true });
       }
     }
+    for (const g of PHOTO_GARDENS) {
+      const ring = g.ring.map((ll) => parsed.proj.project(...ll));
+      s.push({ rings: [ring], bounds: ringBounds(ring, 0), keepOut: true }, { rings: [ring], bounds: ringBounds(ring, 0), map: MAP_GARDEN });
+      for (const p of g.paths || []) {
+        const pts = p.line.map((ll) => parsed.proj.project(...ll));
+        if (p.closed) pts.push(pts[0]);
+        for (let k = 0; k + 1 < pts.length; k++) {
+          const a = pts[k], b = pts[k + 1];
+          const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = (-(b[1] - a[1]) / l) * p.width / 2, nz = ((b[0] - a[0]) / l) * p.width / 2;
+          const band = [[a[0] + nx, a[1] + nz], [b[0] + nx, b[1] + nz], [b[0] - nx, b[1] - nz], [a[0] - nx, a[1] - nz]];
+          s.push({ rings: [band], bounds: ringBounds(band, 0), map: MAP_GARDEN_PATH });
+        }
+      }
+    }
     for (const [lat, lon, r] of PHOTO_PLAZAS) {
       const [x, z] = parsed.proj.project(lat, lon), ring = [];
       for (let k = 0; k < 20; k++) ring.push([x + Math.cos((k / 20) * Math.PI * 2) * r, z + Math.sin((k / 20) * Math.PI * 2) * r]);
+      s.push({ rings: [ring], bounds: ringBounds(ring, 0), map: MAP_PHOTO_PLAZA, plaza: true });
+    }
+    for (const ll of PHOTO_PLAZA_RINGS) {
+      const ring = ll.map(([lat, lon]) => parsed.proj.project(lat, lon));
       s.push({ rings: [ring], bounds: ringBounds(ring, 0), map: MAP_PHOTO_PLAZA, plaza: true });
     }
   }

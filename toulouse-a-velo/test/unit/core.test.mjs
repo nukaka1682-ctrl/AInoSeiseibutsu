@@ -490,3 +490,16 @@ test('駐車の帯: 旧市街の中心の外の狭い一方通行の住宅街の
   assert.equal(core.width, 4);
   assert.equal(two.width, 4);
 });
+
+test('運河を覆う広場: 水域から覆われた区間を切り取り、両側の水面だけ残す（Matabiau 駅前）', async () => {
+  const { cutCoveredWater } = await import('../../src/world/parse.js');
+  // 南北に長い 10 m 幅の水路と、真ん中の 40 m を横切る覆い
+  const canal = { outer: [[0, -100], [10, -100], [10, 100], [0, 100]], holes: [], bounds: { minX: 0, minZ: -100, maxX: 10, maxZ: 100 } };
+  const pieces = cutCoveredWater(canal, [[[-20, -20], [30, -20], [30, 20], [-20, 20]]]);
+  assert.equal(pieces.length, 2);
+  const zs = pieces.map((p) => p.outer.map(([, z]) => z));
+  assert.ok(zs.some((z) => Math.max(...z) === -20 && Math.min(...z) === -100));
+  assert.ok(zs.some((z) => Math.min(...z) === 20 && Math.max(...z) === 100));
+  // 重ならない覆いではそのまま
+  assert.deepEqual(cutCoveredWater(canal, [[[50, 0], [60, 0], [60, 10]]]), [canal]);
+});

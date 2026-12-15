@@ -84,10 +84,11 @@ export function facadeSpan(f, a, c, n, other = false) {
 // レンガ造りの歴史的な建物群（IGN のデータに壁の材料がないことが多い）。中心から半径 r m の大きな建物は
 // ばら色のレンガに白い石の窓枠の様式にする
 const BRICK_SITES = [
-  // 利用者の写真（NCM_0107・0136・0137・211104）: 背の高い 3 階（1 階 約 5 m）と屋根裏、低い勾配の暗い灰色のスレートの寄棟屋根
-  { name: 'Hôtel-Dieu Saint-Jacques', lat: 43.59935, lon: 1.43655, r: 85, floor: 5.2, roof: { material: 'slate', colour: '#55585d' } },
-  // 利用者の写真 NCM_0102・0106: ラ・グラーヴの病棟の屋根も暗い灰色のスレート
-  { name: 'Hôpital de La Grave', lat: 43.60095, lon: 1.43405, r: 110, roof: { material: 'slate', colour: '#55585d' } },
+  // 利用者の写真（NCM_0107・0136・0137・211104）: 背の高い 3 階（1 階 約 5 m）と屋根裏、低い勾配の寄棟屋根。
+  // 逆光の写真では屋根が暗く見えるが、IGN の航空写真と写真帖 L09-240（川から見た正面）では日に焼けたオレンジの丸瓦
+  { name: 'Hôtel-Dieu Saint-Jacques', lat: 43.59935, lon: 1.43655, r: 85, floor: 5.2, roof: { material: 'tile', colour: '#c07a5e' } },
+  // ラ・グラーヴの病棟の屋根も、航空写真ではオレンジの丸瓦（ドームだけが緑青の銅）
+  { name: 'Hôpital de La Grave', lat: 43.60095, lon: 1.43405, r: 110, roof: { material: 'tile', colour: '#c4805f' } },
 ];
 // 石の内陣の教会（利用者の写真 NCM_0095: サン・テティエンヌ大聖堂の東の内陣はレンガではなく、風雨にさらされた灰色がかった
 // ベージュの石灰岩）。建物の中心から east の向きに split m より先の壁を石の色にする（buildings.js の教会の壁）
@@ -115,6 +116,16 @@ const PHOTO_STYLES = [
   { at: [43.60405, 1.405277], style: 'brickGrid' },
   { at: [43.606767, 1.450911], style: 'glass' },
   { at: [43.600288, 1.451383], style: 'brickStone' },
+  // Compans-Caffarelli の Boulevard de l'Embouchure の北の大きな街区（航空写真: 白い陸屋根と真ん中の駐車場の屋上。
+  // 写真帖 H09-166・169: サーモン色の現代のレンガの壁に円い張り出し）。IGN の屋根の高低差 2.3 m で瓦の寄棟になっていた
+  { at: [43.6154, 1.43332], style: 'brickGrid' },
+  { at: [43.61581, 1.43294], style: 'brickGrid' },
+  { at: [43.61617, 1.43345], style: 'brickGrid' },
+  // Matabiau 駅（写真帖 I12-133・149・178・180）: 駅舎はクリーム色の切り石の第二帝政様式で、両端と真ん中の棟にスレートの
+  // ドーム屋根、長い屋根は淡い灰色の亜鉛（航空写真）。ホームの上屋は淡い灰色の金属と真ん中のガラスの帯。
+  // IGN の「商業・サービス」の建物で、レンガの壁と瓦屋根になっていた
+  { at: [43.611156, 1.453517], style: 'haussmann', roof: { material: 'slate', colour: '#8a8f94' } },
+  { at: [43.611476, 1.454145], style: 'modern', roof: { material: 'metal', colour: '#b5b9bc' } },
 ];
 // 屋根の材料がデータにない名所の屋根
 const SLATE_ROOFS = [{ name: 'Donjon du Capitole', lat: 43.60442, lon: 1.44478, r: 10, colour: '#5f5f61' }];

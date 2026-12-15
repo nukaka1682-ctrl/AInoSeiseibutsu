@@ -144,6 +144,28 @@ export function splitByBox(b, [x0, z0, x1, z1]) {
   return { inside: conv(polygonClipping.intersection(poly, box)), outside: conv(polygonClipping.difference(poly, box)) };
 }
 
+// 地図では水面だが、上を広場が覆っている所（[緯度, 経度] の輪）。水域からこの輪を切り取る（地面と広場になる）。
+// Matabiau 駅の前（航空写真・写真帖 I12-174〜185・I12-178）: ミディ運河は駅前の広場 Parvis Valéry Giscard-d'Estaing の
+// 下をくぐり、北の Pont Matabiau の脇から南の Espace Georges Malgouyres の先まで約 100 m は灰色の石の板の広場の下。
+// 開いた細い水路と芝の土手になっていた
+export const COVERED_WATER = [
+  [[43.611694, 1.452347], [43.611694, 1.452824], [43.61099, 1.453132], [43.610978, 1.452722]],
+];
+// 水域 a（{ outer, holes }。ローカル座標）から、覆われた所 covered（ローカル座標の輪のリスト）を切り取る。
+// 返り値: 残りの [{ outer, holes }…]（重ならなければ [a] のまま）
+export function cutCoveredWater(a, covered) {
+  const ringsMeet = covered.filter((r) => {
+    const b = ringBounds(r);
+    return b.maxX > a.bounds.minX && b.minX < a.bounds.maxX && b.maxZ > a.bounds.minZ && b.minZ < a.bounds.maxZ;
+  });
+  if (!ringsMeet.length) return [a];
+  const close = (ring) => ring.concat([ring[0]]);
+  const open = (ring) => ring.slice(0, -1);
+  const poly = [close(a.outer), ...(a.holes || []).map(close)];
+  const out = polygonClipping.difference(poly, ...ringsMeet.map((r) => [close(r)]));
+  return out.map((pg) => ({ outer: open(pg[0]), holes: pg.slice(1).map(open) })).filter((q) => q.outer.length >= 3 && Math.abs(signedArea(q.outer)) >= 2);
+}
+
 // 地図の誤りで、そこには無い道（名前のない道だけ。両端が box [南, 西, 北, 東] に入る、highway が type の道）
 const ROAD_DROPS = [
   // IGN: Pont Saint-Pierre の左岸の取り付けの高架の上の点から、5 m 下の Place Lange へ 11 m で下りる道。表面モデルと
@@ -576,11 +598,18 @@ export function parseOsm(osm, proj, rect, bdtopo = []) {
     if (!kind) continue;
     const clipped = clipPoly(p, kind === 'water' ? 0 : 50);
     if (!clipped) continue;
-    const a = { id: p.id, type: kind, name: t.name || '', tags: t, ...clipped, ...extra };
-    if (kind !== 'water' && extra.kind2) a.type = extra.kind2;
-    a.bounds = ringBounds(a.outer);
-    a.area = Math.abs(signedArea(a.outer));
-    areas.push(a);
+    let pieces = [clipped];
+    if (kind === 'water') {
+      const covered = COVERED_WATER.map((r) => r.map(([la, lo]) => proj.project(la, lo)));
+      pieces = cutCoveredWater({ ...clipped, bounds: ringBounds(clipped.outer) }, covered);
+    }
+    for (const piece of pieces) {
+      const a = { id: p.id, type: kind, name: t.name || '', tags: t, ...piece, ...extra };
+      if (kind !== 'water' && extra.kind2) a.type = extra.kind2;
+      a.bounds = ringBounds(a.outer);
+      a.area = Math.abs(signedArea(a.outer));
+      areas.push(a);
+    }
     if (t.name) {
       const ip = interiorPoint(p.outer);
       named.push({ name: t.name, tags: t, x: ip[0], z: ip[1], pts: p.outer, polygon: true });

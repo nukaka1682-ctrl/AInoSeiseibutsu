@@ -86,6 +86,7 @@ const STYLE_MIX = {
 const SUBURB_R = 1600;
 export function facadeStyle(b) {
   if (b.style != null) return b.style; // 決まった様式（landmarkfacades.js の歴史的な建物）
+  if (b.tags.building === 'grandstand') return STYLE.whiteModern; // 競技場の観客席は白い外壁（ign.js）
   const mat = b.tags['building:material'];
   // 背の高い戦後の集合住宅（レンガ・石でない。旧市街の外は 7 階以上か 20 m 以上、旧市街（サン・シプリアンを含む）は 8 階以上で
   // 25 m 以上: 歴史的な建物はそこまで高くない。IGN の階数は当てにならないことがあるので高さもみる）: 半分強はサーモン色の漆喰に

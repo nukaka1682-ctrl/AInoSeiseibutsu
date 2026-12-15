@@ -308,3 +308,24 @@ test('草地の大きな公園（Prairie・Parc の名前の leisure=park）: �
   assert.equal(at(40, 10), COVER.public); // Square は舗装のまま
   assert.equal(at(25, 25), COVER.public); // 公園の外
 });
+
+test('写真で決める庭: Place de la Daurade の川寄りの三角形は芝生（木の下はそのまま）、斜めの園路は石畳', async () => {
+  const { LocalProjection } = await import('../../src/geo.js');
+  const proj = new LocalProjection(43.6013, 1.4392);
+  const parsed = { proj, areas: [], roads: [] };
+  const [x0, z0] = proj.project(43.6017, 1.4386), [x1, z1] = proj.project(43.6009, 1.4397);
+  const rect = { minX: Math.min(x0, x1), minZ: Math.min(z0, z1), maxX: Math.max(x0, x1), maxZ: Math.max(z0, z1) };
+  const cols = Math.round(rect.maxX - rect.minX), rows = Math.round(rect.maxZ - rect.minZ);
+  const grid = { cols, rows, data: new Uint8Array(cols * rows).fill(COVER.public) };
+  const cell = (lat, lon) => {
+    const [x, z] = proj.project(lat, lon);
+    return Math.floor(z - rect.minZ) * cols + Math.floor(x - rect.minX);
+  };
+  grid.data[cell(43.60135, 1.43915)] = COVER.trees;
+  stampCover(grid, rect, coverStamps(parsed));
+  assert.equal(grid.data[cell(43.60145, 1.43875)], COVER.lawn); // 庭の西の芝生
+  assert.equal(grid.data[cell(43.6014, 1.43925)], COVER.lawn); // 庭の東の芝生
+  assert.equal(grid.data[cell(43.60135, 1.43915)], COVER.trees); // 木の下
+  assert.equal(grid.data[cell(43.60154, 1.438938)], COVER.public); // 斜めの園路
+  assert.equal(grid.data[cell(43.60105, 1.4395)], COVER.public); // 庭の外（広場の東の縁）
+});

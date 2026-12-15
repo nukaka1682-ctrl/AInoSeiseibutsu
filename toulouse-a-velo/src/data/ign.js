@@ -55,6 +55,13 @@ function buildingTags(p) {
   else if (nature === 'Tour, donjon') tags.building = 'tower';
   else if (nature === 'Industriel, agricole ou commercial') tags.building = 'commercial';
   else if (nature === 'Serre') tags.building = 'greenhouse';
+  else if (nature === 'Tribune') {
+    // 競技場の観客席（スタジアム・ド・トゥールーズの南の観客席など。航空写真と写真帖 O09-S003: 白い膜の屋根と白い外壁）。
+    // 瓦屋根の家になっていた
+    tags.building = 'grandstand';
+    tags['roof:shape'] = 'flat';
+    tags['roof:colour'] = '#e3e4e1';
+  }
   else if (p.usage_1 === 'Religieux') tags.building = 'religious';
   else if (p.usage_1 === 'Annexe') tags.building = 'shed';
   else if (p.usage_1 === 'Commercial et services') tags.building = 'commercial';
@@ -85,6 +92,7 @@ function buildingTags(p) {
   }
   const levels = Number(p.nombre_d_etages);
   if (levels > 0) tags['building:levels'] = String(levels);
+  if (tags.building === 'grandstand') delete tags['roof:material']; // 瓦の材料だと低い瓦屋根になる（roofPlan）
   return tags;
 }
 
