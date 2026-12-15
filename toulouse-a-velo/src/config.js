@@ -205,7 +205,7 @@ export const LANDMARKS = [
     id: 'grand-rond',
     name: 'Jardin du Grand-Rond',
     ja: 'グラン・ロン公園',
-    lat: 43.59470, lon: 1.45190,
+    lat: 43.59577, lon: 1.45257, // 真ん中の噴水（航空写真。前は 150 m 南西の、公園の外の家並みの上だった）
     match: /^(Jardin du )?Grand[- ]Rond$/i,
     text: '大通りが放射状に集まる円形の公園。ジャルダン・ロワイヤル、植物園へと緑がつながる。',
   },

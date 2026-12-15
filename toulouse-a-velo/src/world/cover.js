@@ -11,7 +11,8 @@
 //   灰色のコンクリートの舗石（20 × 10 cm、互い違い）。テクスチャでは R だけ半分の値にして、4 つの合計の不足分から割合を戻す
 // 地面の板（ground.js）の上、緑地・道路の下に、地面の板と同じステンシル（川の穴）で描く。
 import * as THREE from 'three';
-import { PAVED, coverStamps, decodeCover, greenVerges, paveAllees, railBanks, stampCover } from '../data/cover.js';
+import { PAVED, coverStamps, decodeCover, greenVerges, markAreas, paveAllees, railBanks, stampCover } from '../data/cover.js';
+import { sandParks } from './parks.js';
 
 const SEG = 20; // 板の分割数（頂点ごとの「旧市街か」を補間するため）
 
@@ -22,6 +23,7 @@ export const COVER_COLORS = {
   old: '#f2dcc6', public: '#c6c0b8', asphalt: '#a4a4a6', gravel: '#d6d0c6', concrete: '#f2f3f5',
   lawn: '#c9d6a6', dry: '#e6dba0', shade: '#7f8a62', earth: '#a08d78', pavers: '#d8d5cf',
   setts: '#ffeee4', // 旧市街の通りの小舗石（streets.js の頂点カラー warm と同じ）
+  sand: '#ffffff', // 公園の固めた砂（園路の砂利のテクスチャそのまま。ground.js の roadStyle）
 };
 const SETT_TILE = 2.56; // 小舗石のテクスチャ 1 枚の大きさ（m。streets.js と同じ）
 // 舗石のマスの R の値（他の 3 つは 0）。合計が 1 に足りない分 ×1/(1 − 値) が舗石の割合（線形補間・ミップマップでも成り立つ）
@@ -54,9 +56,15 @@ export function coverTexture({ cols, rows, data }) {
   return t;
 }
 
-// 広場の中の印（1 バイト / マス）のテクスチャ。旧市街にかからない板は共有の真っ黒な 1 × 1
-function maskTexture(data, cols, rows) {
-  const t = new THREE.DataTexture(data, cols, rows, THREE.RedFormat, THREE.UnsignedByteType);
+// 印のテクスチャ（2 バイト / マス）: R = 旧市街の広場の中（公道を花崗岩の石畳に）、G = 砂の地面の公園の中（parks.js。
+// 公道・敷地の中の地面を園路と同じ砂に）。どちらもない板は共有の真っ黒な 1 × 1
+function maskTexture(plaza, sand, cols, rows) {
+  const data = new Uint8Array(cols * rows * 2);
+  for (let i = 0; i < cols * rows; i++) {
+    data[2 * i] = plaza ? plaza[i] : 0;
+    data[2 * i + 1] = sand ? sand[i] : 0;
+  }
+  const t = new THREE.DataTexture(data, cols, rows, THREE.RGFormat, THREE.UnsignedByteType);
   t.unpackAlignment = 1;
   t.magFilter = THREE.LinearFilter;
   t.minFilter = THREE.LinearMipmapLinearFilter;
@@ -65,7 +73,7 @@ function maskTexture(data, cols, rows) {
   t.needsUpdate = true;
   return t;
 }
-const NO_PLAZA = maskTexture(new Uint8Array(1), 1, 1);
+const NO_PLAZA = maskTexture(null, null, 1, 1);
 
 const NOISE = /* glsl */ `
 varying vec2 vCoverPos;
@@ -73,7 +81,7 @@ varying float vOldTown;
 varying float vSlab;
 uniform sampler2D coverMap, plazaMap, tPaving, tSidewalk, tGravel, tGround, tGrass, tSetts;
 uniform vec4 coverRect;
-uniform vec3 c_old, c_public, c_asphalt, c_gravel, c_concrete, c_lawn, c_dry, c_shade, c_earth, c_pavers, c_setts;
+uniform vec3 c_old, c_public, c_asphalt, c_gravel, c_concrete, c_lawn, c_dry, c_shade, c_earth, c_pavers, c_setts, c_sand;
 float cvHash(vec2 p) {
   // sin を使わない格子点のハッシュ（大きな座標でも GPU ごとの差が出にくい）
   p = 50.0 * fract(p * 0.3183099 + vec2(0.71, 0.113));
@@ -113,7 +121,8 @@ const FRAGMENT = /* glsl */ `
   vec3 sidewalk = texture2D(tSidewalk, cp / 4.0).rgb;
   // 旧市街: 地図の広場の中は花崗岩の石畳、ほかは通りと同じ小舗石
   vec3 setts = texture2D(tSetts, cp / ${SETT_TILE.toFixed(2)}).rgb * c_setts;
-  vec3 pub = mix(sidewalk * c_public, mix(setts, paving, texture2D(plazaMap, cuv).r), vOldTown);
+  vec2 marks = texture2D(plazaMap, cuv).rg;
+  vec3 pub = mix(sidewalk * c_public, mix(setts, paving, marks.r), vOldTown);
   // 河岸の下の段・ポン・ヌフの橋のたもと: 大きな花崗岩の板（利用者の写真 NCM_0136・0137・210627）
   // 板の色は旧市街のばら色を掛けない灰色（橋の歩道の続き・Place du Pont-Neuf の灰色の花崗岩と色をそろえる。写真 211242・NCM_0136）
   vec3 slab = mix(texture2D(tPaving, cp / 4.0).rgb, vec3(1.0), 0.25) * vec3(0.8, 0.81, 0.83);
@@ -122,6 +131,10 @@ const FRAGMENT = /* glsl */ `
   vec3 priv = mix(sidewalk * c_asphalt, texture2D(tGround, cp / 6.0).rgb * c_concrete, smoothstep(0.42, 0.52, big));
   priv = mix(priv, gravel * c_gravel, smoothstep(0.64, 0.7, big));
   priv = mix(priv, paving * 0.92, vOldTown * smoothstep(0.25, 0.45, mid));
+  // 砂の地面の公園（parks.js）: 植物でない地面は園路と同じ固めた砂
+  vec3 sand = gravel * c_sand;
+  pub = mix(pub, sand, marks.g);
+  priv = mix(priv, sand, marks.g);
   vec3 lawn = grass * mix(c_lawn, c_dry, smoothstep(0.35, 0.9, cvNoise(cp * 0.05 + 7.0)) * 0.7 + mid * 0.2);
   vec3 under = mix(grass * c_shade, gravel * c_earth, smoothstep(0.3, 0.75, mid));
   // 並木道の舗石: 20 × 10 cm の互い違い。目地は遠くでは消す（細かい線のちらつきを防ぐ）、舗石ごとに少し明るさを変える
@@ -197,8 +210,15 @@ export function buildCoverMesh(cover, bounds, shared, inOldTown = () => false, p
   paveAllees(grid);
   if (parsed) railBanks(grid, bounds, (parsed.rails || []).filter((r) => r.type === 'rail' && !r.bridge), parsed.roads, parsed.areas, stationYard(parsed.proj));
   if (parsed) greenVerges(grid, bounds, parsed.roads.concat((parsed.rails || []).map((r) => ({ pts: r.pts || r, width: 5, type: r.type === 'rail' ? 'rail' : undefined }))), parsed.areas, inOldTown, 9, steep); // 道から離れた公道（盛り土・法面）は芝
+  // 砂の地面の公園の中の印（公園にかかる板だけ）
+  const parks = parsed ? sandParks(parsed.areas).filter((a) => a.bounds.maxX > bounds.minX && a.bounds.minX < bounds.maxX && a.bounds.maxZ > bounds.minZ && a.bounds.minZ < bounds.maxZ) : [];
+  let sand = null;
+  if (parks.length) {
+    sand = new Uint8Array(grid.cols * grid.rows);
+    markAreas(sand, grid, bounds, parks, 255);
+  }
   const map = coverTexture(grid);
-  const plaza = mask ? maskTexture(mask, grid.cols, grid.rows) : NO_PLAZA;
+  const plaza = mask || sand ? maskTexture(mask, sand, grid.cols, grid.rows) : NO_PLAZA;
   const uniforms = {
     ...shared.uniforms,
     coverMap: { value: map },

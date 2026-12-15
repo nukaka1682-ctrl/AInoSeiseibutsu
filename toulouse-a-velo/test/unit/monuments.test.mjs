@@ -219,6 +219,19 @@ test('ファストフード店: 近くの外形を置き換え、看板塔・砂
   assert.ok(built.colliders.some((c) => c.length === 3 && Math.hypot(c[0] - m.pylon[0], c[1] - m.pylon[1]) < 1e-6), '看板塔の当たり判定');
 });
 
+test('Grand Rond の音楽堂: 地図の円い建物を置き換え、石段は噴水を向く', () => {
+  const proj = new LocalProjection(43.5958, 1.4526);
+  const spec = MONUMENTS.find((m) => m.id === 'kiosque-grand-rond');
+  const [x, z] = proj.project(spec.lat, spec.lon);
+  const kiosk = bld(circle(x + 0.5, z, 4.6, 48));
+  const [m] = findMonuments(proj, { buildings: [kiosk] }).filter((q) => q.kind === 'bandstand');
+  assert.ok(m && m.replaced[0] === kiosk && Math.abs(m.R - 4.6) < 0.2);
+  const [fx, fz] = proj.project(...spec.face);
+  assert.ok(Math.abs(Math.atan2(m.f[1], m.f[0]) - Math.atan2(fz - z, fx - x)) < 1e-9);
+  const built = buildMonuments([m], { monument: {}, monumentMetal: {}, monumentInlay: {} }, { groundAt: () => 0 });
+  assert.ok(built.colliders.some((c) => c.length === 3 && Math.hypot(c[0] - x, c[1] - z) < 1e-6));
+});
+
 test('閘門: 閘室の両側の柵は当たり判定の線、上の面は地面の切り抜き（ステンシル）', async () => {
   const { LOCKS, lockFrame } = await import('../../src/world/locks.js');
   const proj = new LocalProjection(43.6045, 1.4345);

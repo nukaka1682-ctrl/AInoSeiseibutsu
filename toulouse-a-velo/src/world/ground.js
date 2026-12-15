@@ -12,6 +12,7 @@ import { Grid, centroid, clipPolylineToRect, clipRingToRect, closestOnSegment, f
 import { ramblasLayout } from './ramblas.js';
 import { metzBeds } from './metz.js';
 import { gardenPlazaRings, squaresLocal } from './squares.js';
+import { sandPlazaRings } from './parks.js';
 import { LOCKS, lockFrame } from './locks.js';
 import { RaisedIndex, oldTownBase, planStreets, streetSteps, writePrism } from './streets.js';
 import { CAR_ROADS } from './parse.js';
@@ -430,7 +431,8 @@ export function lockBasinWalls(T, water, proj, inWater) {
 const WATER_TILE = 6; // 波の法線マップ 1 枚の大きさ（m）
 // 利用者の写真では、晴れた日の川と運河の港は空を映して青みがかった灰色（ガロンヌ川 #3e5f86 前後、Port Saint-Sauveur
 // #5c7189〜#a0afbe）。水の色は灰緑から青灰色に寄せ、映り込みの空の青も半分ほど残す
-const WATER_COLOR = { river: c3('#4a5856'), canal: c3('#46555a'), pond: c3('#4a5548') };
+// fountain: 公園の噴水の浅い水盤（parks.js。航空写真の Grand Rond の水盤は淡い青緑 #d5e1cb）
+const WATER_COLOR = { river: c3('#4a5856'), canal: c3('#46555a'), pond: c3('#4a5548'), fountain: c3('#94a596') };
 function waterMaterial(normalMap) {
   const m = new THREE.MeshStandardMaterial({
     color: '#ffffff', vertexColors: true, roughness: 0.13, metalness: 0,
@@ -1555,6 +1557,19 @@ function* groundDetailSteps(parsed, clip, mats, waterDepthAt, opts) {
         if (outer.length >= 3) writeFlatPolygon(W(ORDER.footway - 0.2, 'gravel'), outer, [], 0, 4, c3('#ffffff'));
       }
     }
+  }
+  // ---- 公園の砂の広場（parks.js。Grand Rond の噴水のまわり）: 園路と同じ砂。園路の下に描く
+  if (parsed.proj) {
+    for (const ring of sandPlazaRings(parsed.proj)) {
+      if (!overlaps(ringBounds(ring))) continue;
+      const outer = clipRingToRect(ring, clip.minX, clip.minZ, clip.maxX, clip.maxZ);
+      if (outer.length >= 3) writeFlatPolygon(W(ORDER.footway - 0.2, 'gravel'), outer, [], 0, 4, c3('#ffffff'));
+    }
+  }
+  // 噴水の水盤の縁: 白っぽい石の縁石（航空写真の白い輪。幅 1 m。水の穴には描かないので外側の半分だけ見える）
+  for (const a of parsed.areas) {
+    if (a.type !== 'water' || a.kind !== 'fountain' || !overlaps(a.bounds)) continue;
+    for (const pts of clipPolylineToRect([...a.outer, a.outer[0]], ...clipRect)) writeRibbon(W(ORDER.footway - 0.1, 'paving'), pts, 1.0, 0, POOL_EDGE, 4);
   }
   // ---- 道路 ----
   // 車道の面・中央の破線はここで、縁石・歩道・旧市街の石畳・横断歩道は streets.js で作る

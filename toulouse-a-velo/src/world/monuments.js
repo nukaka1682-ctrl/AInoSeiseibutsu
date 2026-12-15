@@ -136,6 +136,10 @@ export const MONUMENTS = [
   // 航空写真）: アル・オー・グラン（Halle aux Grains）の西、直径約 9 m の淡い石の丸い水盤の真ん中に、四隅にブロンズのグリフォンの
   // いる白い石の台座、黄土色の石の円柱（約 15 m）と柱頭、頂に金色の名声の女神（Renommée）の像
   { id: 'colonne-dupuy', kind: 'column', lat: 43.600036, lon: 1.453725 },
+  // Grand Rond の音楽堂（kiosque à musique。航空写真: 直径約 9 m の八角形、青みがかった灰色の亜鉛の屋根）: 腰の高さの石の基壇と
+  // 噴水の側の石段、細い鋳鉄の柱 8 本と鉄の手すり、軒の飾りの帯、八角形の屋根と頂の小さな塔。地図では高さ 8.4 m の円い建物
+  // （窓の並ぶ 3 階建ての円筒になっていた）なので置き換える。face: 石段の向く先（噴水）
+  { id: 'kiosque-grand-rond', kind: 'bandstand', lat: 43.595387, lon: 1.452215, r: 6, face: [43.59577, 1.45257] },
   // Place Wilson の真ん中の庭と、グドゥリの噴水・回転木馬（squares.js の SQUARES の 'wilson'。写真と航空写真から）。
   // facing: 噴水の詩人の像が向く先（Wikimedia Commons「Alexandre Falguière - Pèire Godolin -Toulouse」: 正面から撮った写真の奥に
   // Allées Roosevelt のタイサンボクの並木が見える。像は南西の Rue Lafayette・キャピトルの方を向く）
@@ -636,6 +640,18 @@ export function findMonuments(proj, { buildings = [], areas = [], facade = null,
         }
       }
       if (fronts.length) out.push({ spec, kind: 'shopstreet', fronts, replaced: [] });
+    } else if (spec.kind === 'bandstand') {
+      if (!inB(x, z)) continue;
+      // 地図の円い建物（いちばん近い、面積 200 m² までの建物）を置き換え、その外形から半径を決める
+      let best = null;
+      for (const b of buildings) {
+        const d = Math.hypot(b.inside[0] - x, b.inside[1] - z);
+        if (d > spec.r || b.info.area > 200) continue;
+        if (!best || d < best.d) best = { b, d };
+      }
+      const R = best ? Math.min(6, Math.max(3.5, Math.sqrt(best.b.info.area / Math.PI))) : 4.5;
+      const [fx, fz] = proj.project(...spec.face), fl = Math.hypot(fx - x, fz - z) || 1;
+      out.push({ spec, kind: 'bandstand', x, z, R, f: [(fx - x) / fl, (fz - z) / fl], replaced: best ? [best.b] : [] });
     } else if (spec.kind === 'trinite' || spec.kind === 'griffoul' || spec.kind === 'column') {
       if (!inB(x, z)) continue;
       out.push({ spec, kind: spec.kind, x, z, replaced: [] });
@@ -864,6 +880,7 @@ export function monumentClearance(list, proj = null) {
     if (m.kind === 'lift') circles.push([m.x, m.z, 3]);
     if (m.kind === 'griffoul') circles.push([m.x, m.z, 5.5]);
     if (m.kind === 'column') circles.push([m.x, m.z, 5.5]);
+    if (m.kind === 'bandstand') circles.push([m.x, m.z, m.R + 2.5]);
   }
   // 木を植えない帯: 線 a → b の川の側に depth m。オテル・デューの川側の正面の前（利用者の写真 NCM_0107・0136:
   // 壁は水際から立ち、前に木はない）
@@ -2368,6 +2385,7 @@ function writeChoir(m, W, groundAt, colliders) {
 function writeRamblas(m, W, groundAt) {
   const w = W.main;
   const SHRUB = [col('#5a6026'), col('#4a5328'), col('#3f4628'), col('#66692e')], LEAF = [col('#5f7a35'), col('#6b8238'), col('#577030')];
+  const YOUNG = [col('#7a9a45'), col('#86a54c'), col('#6d8c3c')];
   const sc = m.shrubScale || 1;
   for (const [x, z, k] of m.shrubs) {
     const h = (1 + hash01(k, 64) * 1.0) * sc, r = (0.7 + hash01(k, 65) * 0.5) * (0.4 + 0.6 * sc);
@@ -2376,12 +2394,14 @@ function writeRamblas(m, W, groundAt) {
   for (const [x, z, k] of m.young) {
     const y = groundAt(x, z);
     if (m.youngSlim) {
-      // 幹 1 本、樹冠は小さな葉の塊 3 つを縦に重ねる（塊のあいだが透ける）
-      const h = 5.5 + hash01(k, 67) * 1.5, r = 0.75 + hash01(k, 68) * 0.3;
-      cylinder(w, x, z, 0.07, 0.04, y, y + h - 0.6, { seg: 5, color: col('#6a6058') });
-      for (let j = 0; j < 3; j++) {
-        const a = hash01(k, 70 + j) * 6.28, d = j === 1 ? 0 : 0.35, cy = y + h - 3.4 + j * 1.25;
-        blob(w, [x + Math.cos(a) * d, cy, z + Math.sin(a) * d], [r * (1 - j * 0.15), r * 0.85, r * (0.9 - j * 0.12)], hash01(k, 73 + j) * 6, 7, 4, (f) => LEAF[(k + f + j) % LEAF.length]);
+      // 幹 1 本、樹冠は縦長の楕円体（幅 2〜2.8 m・高さ約 3.5 m）の中に不揃いに散らした小さな明るい葉の塊 8 つ（塊のあいだが透ける）
+      const h = 5.5 + hash01(k, 67) * 1.5;
+      cylinder(w, x, z, 0.07, 0.04, y, y + h - 0.8, { seg: 5, color: col('#6a6058') });
+      for (let j = 0; j < 8; j++) {
+        const t = Math.min(1, Math.max(0, (j + 0.5 + (hash01(k, 94 + j) - 0.5) * 0.9) / 8)), a = hash01(k, 70 + j) * 6.28 + j * 2.4;
+        const wid = Math.sin(Math.PI * (0.12 + 0.8 * t)), d = (0.35 + 0.6 * hash01(k, 76 + j)) * wid, cy = y + h - 3.7 + t * 3.2;
+        const rb = 0.38 + 0.3 * hash01(k, 82 + j);
+        blob(w, [x + Math.cos(a) * d, cy, z + Math.sin(a) * d], [rb, rb * 0.85, rb * 0.9], hash01(k, 88 + j) * 6, 6, 4, (f) => YOUNG[(k + f + j) % YOUNG.length]);
       }
       continue;
     }
@@ -4196,6 +4216,69 @@ function writeColumn(m, W, groundAt, colliders, onRoad, keepOut) {
   keepOut.push([x, z, RB + 1.2]);
 }
 
+// ---- 公園の音楽堂（kiosque à musique。Grand Rond）
+function writeBandstand(m, W, groundAt, colliders, onRoad, keepOut) {
+  const { x, z, R, f } = m, w = W.main, mt = W.metal;
+  const y0 = groundAt(x, z), yF = y0 + 1.5, yE = yF + 3.9, yA = yE + 1.9;
+  const STONE = col('#cfc4ae'), STONE_D = col('#b9ad96'), FLOOR = col('#a99b86'), IRON = col('#4c5852'), FRIEZE = col('#d8d2c0');
+  const ZINC = col('#7e9095'), ZINC_D = col('#6c7d83'), CEIL = col('#bdb3a0');
+  const N = 8, a0 = Math.atan2(f[1], f[0]) + Math.PI / N; // 辺の真ん中が噴水を向く
+  const P = (k, r, y) => [x + Math.cos(a0 + (k / N) * Math.PI * 2) * r, y, z + Math.sin(a0 + (k / N) * Math.PI * 2) * r];
+  const side = (k, r, ya, yb, color, inward = false) => {
+    const p = P(k, r, ya), q = P(k + 1, r, ya), am = a0 + ((k + 0.5) / N) * Math.PI * 2, sg = inward ? -1 : 1;
+    w.quad(q, p, [p[0], yb, p[2]], [q[0], yb, q[2]], [Math.cos(am) * sg, 0, Math.sin(am) * sg], PLAIN_UV, PLAIN_UV, PLAIN_UV, PLAIN_UV, color);
+  };
+  const flat = (r, y, color, up = true) => {
+    for (let k = 0; k < N; k++) w.tri([x, y, z], up ? P(k + 1, r, y) : P(k, r, y), up ? P(k, r, y) : P(k + 1, r, y), [0, up ? 1 : -1, 0], PLAIN_UV, PLAIN_UV, PLAIN_UV, color);
+  };
+  // 石の基壇（八角形。上に少し張り出した縁）と床
+  for (let k = 0; k < N; k++) {
+    side(k, R, y0 - 0.3, yF - 0.15, STONE);
+    side(k, R + 0.12, yF - 0.15, yF, STONE_D);
+  }
+  flat(R + 0.12, yF, FLOOR);
+  // 噴水の側の石段（基壇の辺の真ん中から外へ 5 段）
+  const ux = f[0], uz = f[1], tx = -uz, tz = ux, rIn = R * Math.cos(Math.PI / N);
+  for (let j = 0; j < 5; j++) {
+    const h = yF - (j * (yF - y0)) / 5, d = rIn + 0.18 + j * 0.34;
+    box(w, [x + ux * d, (y0 - 0.1 + h) / 2, z + uz * d], [tx * 1.3, 0, tz * 1.3], [0, (h - y0 + 0.1) / 2, 0], [ux * 0.17, 0, uz * 0.17], STONE_D, { top: STONE });
+  }
+  // 鋳鉄の柱 8 本（角）と柱頭、柱のあいだの手すり（石段の辺はあける）
+  for (let k = 0; k < N; k++) {
+    const c = P(k, R - 0.25, 0);
+    cylinder(mt, c[0], c[2], 0.1, 0.08, yF, yE - 0.3, { seg: 8, color: IRON });
+    cylinder(mt, c[0], c[2], 0.08, 0.2, yE - 0.3, yE, { seg: 8, color: IRON });
+    if (k === N - 1) continue; // P(N - 1)〜P(N) の辺が噴水の側（a0 から半辺ずらしてある）
+    const p = P(k, R - 0.25, 0), q = P(k + 1, R - 0.25, 0), L = Math.hypot(q[0] - p[0], q[2] - p[2]);
+    const ex = [(q[0] - p[0]) / 2, 0, (q[2] - p[2]) / 2], mx = (p[0] + q[0]) / 2, mz = (p[2] + q[2]) / 2;
+    box(mt, [mx, yF + 0.95, mz], ex, [0, 0.04, 0], [0.03 * (-(q[2] - p[2]) / L), 0, 0.03 * ((q[0] - p[0]) / L)], IRON);
+    const nb = Math.round(L / 0.22);
+    for (let j = 1; j < nb; j++) {
+      const t = j / nb;
+      cylinder(mt, p[0] + (q[0] - p[0]) * t, p[2] + (q[2] - p[2]) * t, 0.018, 0.018, yF, yF + 0.95, { seg: 4, color: IRON });
+    }
+  }
+  // 軒の飾りの帯（淡い色の板と下の鉄の縁）と天井
+  for (let k = 0; k < N; k++) {
+    side(k, R + 0.35, yE - 0.05, yE + 0.55, FRIEZE);
+    side(k, R + 0.36, yE - 0.15, yE, IRON);
+  }
+  flat(R + 0.35, yE - 0.05, CEIL, false);
+  // 八角形の屋根（下は緩く、上は急な 2 段）と頂の小さな塔
+  const yM = yE + 1.0, rM = R * 0.55;
+  for (let k = 0; k < N; k++) {
+    const am = a0 + ((k + 0.5) / N) * Math.PI * 2;
+    const a = P(k, R + 0.55, yE + 0.55), b = P(k + 1, R + 0.55, yE + 0.55), c = P(k + 1, rM, yM), d = P(k, rM, yM);
+    w.quad(b, a, d, c, [Math.cos(am) * 0.6, 0.8, Math.sin(am) * 0.6], PLAIN_UV, PLAIN_UV, PLAIN_UV, PLAIN_UV, k % 2 ? ZINC : ZINC_D);
+    w.tri(P(k + 1, rM, yM), P(k, rM, yM), [x, yA, z], [Math.cos(am) * 0.8, 0.6, Math.sin(am) * 0.8], PLAIN_UV, PLAIN_UV, PLAIN_UV, k % 2 ? ZINC_D : ZINC);
+  }
+  cylinder(w, x, z, 0.45, 0.45, yA - 0.6, yA + 0.35, { seg: 8, color: FRIEZE });
+  cylinder(w, x, z, 0.62, 0.05, yA + 0.35, yA + 1.0, { seg: 8, color: ZINC_D });
+  cylinder(mt, x, z, 0.03, 0.03, yA + 1.0, yA + 1.6, { seg: 5, color: IRON });
+  colliders.push([x, z, R + 0.1]);
+  keepOut.push([x, z, R + 1.2]);
+}
+
 // ---- 自転車置き場: 逆 U 字の輪（高さ 0.8 m・幅 0.7 m、線に直角）と、6 割ほどの輪に止めた自転車
 const BIKE_COLORS = ['#2c2f33', '#7a1f22', '#1f4d7a', '#3d6b3a', '#d8d5cc', '#c98a1e', '#4a4f55', '#16a0a0'];
 function writeBikeracks(m, W, groundAt, colliders) {
@@ -4242,7 +4325,7 @@ function writeBikeracks(m, W, groundAt, colliders) {
   colliders.push([a[0], a[1], b[0], b[1]]);
 }
 
-const WRITERS = { halls: writeHalls, gothic: writeGothic, hall: writeHall, market: writeMarket, barracks: writeBarracks, memorial: writeMemorial, bikeracks: writeBikeracks, shopstreet: writeShopstreet, trinite: writeTrinite, bollards: writeBollards, hgate: writeHospitalGate, lift: writeLift, pavilion: writePavilion, lock: writeLock, equestrian: writeEquestrian, wallFountain: writeWallFountain, capitainerie: writeCapitainerie, moorings: writeMoorings, riverfront: writeRiverfront, arcades: writeArcades, choir: writeChoir, ramblas: writeRamblas, basilica: writeBasilica, island: writeIsland, roundabout: writeRoundabout, portico: writePortico, donjon: writeDonjon, statue: writeStatue, dome: writeDome, chateau: writeChateau, stadium: writeStadium, cabanis: writeCabanis, coq: writeCoq, cross: writeCross, fastfood: writeFastfood, jgarden: writeJgarden, parterre: writeParterre, square: writeSquare, carousel: writeCarousel, griffoul: writeGriffoul, column: writeColumn };
+const WRITERS = { halls: writeHalls, gothic: writeGothic, hall: writeHall, market: writeMarket, barracks: writeBarracks, memorial: writeMemorial, bikeracks: writeBikeracks, shopstreet: writeShopstreet, trinite: writeTrinite, bollards: writeBollards, hgate: writeHospitalGate, lift: writeLift, pavilion: writePavilion, lock: writeLock, equestrian: writeEquestrian, wallFountain: writeWallFountain, capitainerie: writeCapitainerie, moorings: writeMoorings, riverfront: writeRiverfront, arcades: writeArcades, choir: writeChoir, ramblas: writeRamblas, basilica: writeBasilica, island: writeIsland, roundabout: writeRoundabout, portico: writePortico, donjon: writeDonjon, statue: writeStatue, dome: writeDome, chateau: writeChateau, stadium: writeStadium, cabanis: writeCabanis, coq: writeCoq, cross: writeCross, fastfood: writeFastfood, jgarden: writeJgarden, parterre: writeParterre, square: writeSquare, carousel: writeCarousel, griffoul: writeGriffoul, column: writeColumn, bandstand: writeBandstand };
 
 // 名所のモデルを作る。colliders: 足す当たり判定の円 [x, z, r] か線分 [ax, az, bx, bz]、
 // keepOut: 街の小物を置かない円 [x, z, r]（像の台・シャトー・ドーの柵の内側。monumentSolid）

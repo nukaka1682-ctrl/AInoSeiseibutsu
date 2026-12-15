@@ -525,10 +525,14 @@ export async function decodePng(bytes) {
 
 // 広場・駐車場・運動場（舗装のままにする面）の中の格子に印 1 を付ける
 function markPaved(mask, grid, rect, areas) {
+  markAreas(mask, grid, rect, areas.filter((a) => a.type === 'plaza' || a.type === 'parking' || a.type === 'pitch'));
+}
+
+// 面（{ outer, bounds }）の中の格子に印 v を付ける（外形だけ。穴は見ない）
+export function markAreas(mask, grid, rect, areas, v = 1) {
   const { cols, rows } = grid;
   const sx = (rect.maxX - rect.minX) / cols, sz = (rect.maxZ - rect.minZ) / rows;
   for (const a of areas) {
-    if (a.type !== 'plaza' && a.type !== 'parking' && a.type !== 'pitch') continue;
     const b = a.bounds;
     if (!b || b.maxX < rect.minX || b.minX > rect.maxX || b.maxZ < rect.minZ || b.minZ > rect.maxZ) continue;
     const ra = Math.max(0, Math.floor((b.minZ - rect.minZ) / sz)), rb = Math.min(rows - 1, Math.floor((b.maxZ - rect.minZ) / sz));
@@ -541,7 +545,7 @@ function markPaved(mask, grid, rect, areas) {
       xs.sort((p, q) => p - q);
       for (let k = 0; k + 1 < xs.length; k += 2) {
         const c0 = Math.max(0, Math.ceil((xs[k] - rect.minX) / sx - 0.5)), c1 = Math.min(cols - 1, Math.floor((xs[k + 1] - rect.minX) / sx - 0.5));
-        for (let c = c0; c <= c1; c++) mask[rr * cols + c] = 1;
+        for (let c = c0; c <= c1; c++) mask[rr * cols + c] = v;
       }
     }
   }
