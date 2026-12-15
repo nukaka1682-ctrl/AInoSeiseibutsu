@@ -243,6 +243,51 @@ function glass(ctx, x, y, w, h, rnd, curtains) {
   ctx.fill();
 }
 
+// 店のショーウィンドウ（街路写真帖の旧市街の店: 窓は暗い鏡でなく、明かりの点いた店の中が見える。奥の壁・棚と品物・
+// 手前の陳列台、上の方だけ向かいの建物と空が映る）
+const GOODS = ['#a8553f', '#d8c7a3', '#4f6b7a', '#e9e4da', '#6d5a46', '#b08a4e', '#3d4a3f', '#c9a2a0', '#8c8f93'];
+function shopInterior(ctx, x, y, w, h, rnd) {
+  litGlass(ctx, x, y, w, h);
+  const wall = ['#c9bda8', '#bfb6a8', '#d3c6b0', '#b5a996'][Math.floor(rnd() * 4)];
+  const g = ctx.createLinearGradient(x, y, x, y + h);
+  g.addColorStop(0, shade(wall, 0.72));
+  g.addColorStop(0.5, wall);
+  g.addColorStop(1, shade(wall, 0.62));
+  ctx.fillStyle = g;
+  ctx.fillRect(x, y, w, h);
+  // 棚の段と品物
+  for (let yy = y + h * 0.22; yy < y + h * 0.78; yy += h * 0.17) {
+    ctx.fillStyle = 'rgba(70,55,40,0.45)';
+    ctx.fillRect(x + 4, yy + h * 0.12, w - 8, 3);
+    for (let xx = x + 6; xx < x + w - 8; ) {
+      const iw = 6 + rnd() * 14, ih = h * (0.05 + rnd() * 0.07);
+      ctx.fillStyle = GOODS[Math.floor(rnd() * GOODS.length)];
+      ctx.fillRect(xx, yy + h * 0.12 - ih, iw, ih);
+      xx += iw + 2 + rnd() * 6;
+    }
+  }
+  // 手前の陳列台
+  ctx.fillStyle = shade(wall, 0.5);
+  ctx.fillRect(x + w * 0.1, y + h * 0.8, w * 0.8, h * 0.2);
+  for (let i = 0; i < 4; i++) {
+    ctx.fillStyle = GOODS[Math.floor(rnd() * GOODS.length)];
+    ctx.fillRect(x + w * (0.14 + i * 0.19), y + h * 0.74, w * 0.12, h * 0.06);
+  }
+  // 映り込み: 上が少し暗く青い（向かいの建物と空）、斜めの光
+  const r = ctx.createLinearGradient(x, y, x, y + h * 0.5);
+  r.addColorStop(0, 'rgba(60,75,90,0.55)');
+  r.addColorStop(1, 'rgba(60,75,90,0)');
+  ctx.fillStyle = r;
+  ctx.fillRect(x, y, w, h * 0.5);
+  ctx.fillStyle = 'rgba(255,255,255,0.10)';
+  ctx.beginPath();
+  ctx.moveTo(x, y + h * 0.35);
+  ctx.lineTo(x + w * 0.35, y);
+  ctx.lineTo(x + w * 0.55, y);
+  ctx.lineTo(x, y + h * 0.65);
+  ctx.fill();
+}
+
 // 窓（両開きのフランス窓。小さなガラスに分かれた桟）
 function windowPanes(ctx, x, y, w, h, panes, modern) {
   ctx.fillStyle = '#f1efe9';
@@ -600,10 +645,8 @@ function shopRow(ctx, st, rnd) {
     ctx.fillStyle = 'rgba(255,255,255,0.7)';
     for (let i = 0; i < 7; i++) ctx.fillRect(x + 30 + i * 18, 30, 12, 10);
     litKind = 128;
-    glass(ctx, x + 8, 56, w - 16, CELL - 56 - 6, rnd, false);
+    shopInterior(ctx, x + 8, 56, w - 16, CELL - 56 - 6, rnd);
     litKind = 0;
-    ctx.fillStyle = 'rgba(240,225,190,0.22)';
-    ctx.fillRect(x + 14, CELL - 100, w - 28, 60);
     ctx.fillStyle = st.shop;
     ctx.fillRect(x + w * 0.62, 56, 5, CELL - 56);
     if (rnd() < 0.6) {
@@ -696,10 +739,8 @@ function drawGround(ctx, st, rnd) {
     ctx.fillStyle = 'rgba(255,255,255,0.75)';
     for (let i = 0; i < 9; i++) ctx.fillRect(x + 40 + i * 15, 38, 10, 10);
     litKind = 128;
-    glass(ctx, x + 12, 66, w - 24, CELL - 66 - 30, rnd, false);
+    shopInterior(ctx, x + 12, 66, w - 24, CELL - 66 - 30, rnd);
     litKind = 0;
-    ctx.fillStyle = 'rgba(240,220,170,0.25)';
-    ctx.fillRect(x + 20, CELL - 90, w - 40, 50);
     ctx.fillStyle = st.shop;
     ctx.fillRect(x + w / 2 - 3, 66, 6, CELL - 96);
     ctx.fillRect(x, CELL - 30, w, 30);
