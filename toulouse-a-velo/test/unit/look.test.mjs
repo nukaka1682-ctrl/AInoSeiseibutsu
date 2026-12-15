@@ -255,14 +255,15 @@ test('ファサード: 中心から 1.6 km より外の 2 階建てまでの家�
 
 test('プラタナスの樹冠: 3〜5 個の葉の塊に分かれ、元の樹冠にほぼ収まり、下の端は元より高い', () => {
   for (const [h, r] of [[20, 6], [14, 3.5], [9, 2.2]]) {
-    for (const t of shapeTrees([{ x: 3.7, z: -8.1, y: 0, h, r }])) {
+    for (const t of shapeTrees([{ x: 3.7, z: -8.1, y: 0, h, r }], undefined, null, () => true)) {
       const L = planeLobes(t);
       assert.ok(L.length >= 3 && L.length <= 5);
       const top = Math.max(...L.map((l) => l.y + l.ry)), bottom = Math.min(...L.map((l) => l.y - l.ry));
       const wide = Math.max(...L.map((l) => Math.hypot(l.dx, l.dz) + Math.max(l.rx, l.rz)));
       assert.ok(top <= t.crownY + t.crownH * 1.02 && top >= t.crownY + t.crownH * 0.85, `上 ${top}`);
-      assert.ok(bottom > t.crownY - t.crownH * 0.85, `下 ${bottom}`);
-      assert.ok(wide <= t.r * 1.15 && wide >= t.r * 0.85, `横 ${wide}`);
+      assert.ok(t.r >= t.crownH * 0.99 || t.r >= Math.min(r * 1.05, 2), '横に広い樹冠');
+      assert.ok(bottom > t.crownY - t.crownH * 0.9, `下 ${bottom}`);
+      assert.ok(wide <= t.r * 1.25 && wide >= t.r * 0.85, `横 ${wide}`);
     }
   }
 });

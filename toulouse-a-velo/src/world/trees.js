@@ -129,8 +129,16 @@ export function crownLimit(h) {
   return { bottom, rmax: Math.max(1.5, Math.min(0.45 * h + 1, (h - bottom) / (2 * CROWN_ASPECT))) };
 }
 
-// groundH(x, z): 地面の高さ（地形）。abs の付いた点（川岸の土手の木）は y がそのまま高さ
-export function shapeTrees(points, canPlace = () => true, groundH = null) {
+// プラタナスの樹冠は葉の塊に分けるので、平たい板にならない。街路写真帖の並木（Boulevard d'Arcole・Lazare Carnot）の樹冠は
+// 高さより幅が広いので、高さ（半分）が半径の PLANE_ASPECT 倍まで横に広げる
+export const PLANE_ASPECT = 0.75;
+export function planeCrownLimit(h) {
+  const { bottom } = crownLimit(h);
+  return { bottom, rmax: Math.max(1.5, Math.min(0.5 * h + 1, (h - bottom) / (2 * PLANE_ASPECT))) };
+}
+
+// groundH(x, z): 地面の高さ（地形）。abs の付いた点（川岸の土手の木）は y がそのまま高さ。isPlane(x, z): プラタナスにする場所
+export function shapeTrees(points, canPlace = () => true, groundH = null, isPlane = null) {
   const out = [];
   for (const t of points) {
     const x = t.x ?? t[0], z = t.z ?? t[1], y = t.abs ? t.y : (t.y ?? 0) + (groundH ? groundH(x, z) : 0);
@@ -144,7 +152,8 @@ export function shapeTrees(points, canPlace = () => true, groundH = null) {
       continue;
     }
     const R = t.r * 1.05;
-    const { rmax } = crownLimit(t.h);
+    const plane = !!isPlane?.(x, z), limit = plane ? planeCrownLimit : crownLimit, aspect = plane ? PLANE_ASPECT : CROWN_ASPECT;
+    const { rmax } = limit(t.h);
     const n = R > 2.2 * rmax ? 3 : R > 1.4 * rmax ? 2 : 1;
     const ang = hash01(seed, 8) * Math.PI;
     const ux = Math.cos(ang), uz = Math.sin(ang);
@@ -157,10 +166,10 @@ export function shapeTrees(points, canPlace = () => true, groundH = null) {
         [px, pz] = [x, z]; // 1 本も置けなければ元の位置に 1 本
       }
       const h = t.h * (n === 1 || off === 0 ? 1 : 0.85 + hash01(seed, 10 + k) * 0.15);
-      const lim = crownLimit(h);
+      const lim = limit(h);
       const r = Math.max(1.5, Math.min(n === 1 ? R : Math.max((R / n) * 1.3, lim.rmax * 0.75), lim.rmax));
       // 樹冠は下枝の高さより上。細長くなりすぎないように（そのぶん幹が伸びる）
-      const crownH = Math.max(CROWN_ASPECT * r, Math.min((h - lim.bottom) / 2, r * 1.3));
+      const crownH = Math.max(aspect * r, Math.min((h - lim.bottom) / 2, r * 1.3));
       const crownY = Math.max(crownH * 0.75, h - crownH);
       out.push({ x: px, z: pz, y, r, crownH, crownY, trunkH: crownY - crownH * 0.4, seed: seed + k * 7919 });
       placed++;
@@ -293,7 +302,8 @@ const LEAF = {
   magnolia: ['#46552a', '#4f5e2c', '#5a6630', '#4a5928'], // 写真 #4f5a2a〜#7e784d（日なたの上は黄緑）
 };
 // 幹の色（樹皮の模様に掛ける）: プラタナスはまだらな樹皮をそのまま、ほかの木は暗い灰褐色
-const BARK_TINT = { plane: '#ffffff', other: '#7a6c5e', magnolia: '#85837e' };
+// （プラタナスは街路写真帖の並木の幹: 灰緑とクリーム色のまだらで、白っぽすぎない）
+const BARK_TINT = { plane: '#c8c4b2', other: '#7a6c5e', magnolia: '#85837e' };
 
 let barkTexture = null;
 
@@ -302,7 +312,7 @@ let barkTexture = null;
 // group.userData.trunks に、実際に幹を立てた位置（当たり判定用）を入れる
 export function buildTrees(points, { isPlane = () => false, isMagnolia = () => false, canPlace = () => true, groundH = null } = {}) {
   const src = points.length > MAX_TREES ? points.filter((_, i) => i % Math.ceil(points.length / MAX_TREES) === 0) : points;
-  const trees = shapeTrees(src, canPlace, groundH);
+  const trees = shapeTrees(src, canPlace, groundH, isPlane);
   const n = trees.length;
   const group = new THREE.Group();
   group.name = 'trees';
@@ -346,7 +356,7 @@ export function buildTrees(points, { isPlane = () => false, isMagnolia = () => f
     q.setFromAxisAngle(Y, hash01(t.seed, 3) * Math.PI * 2);
     // 幹は分かれ目が樹冠の中に隠れる高さまで。太さは木ごとに少し変える
     const th = t.trunkH + t.crownH * 0.55;
-    const thick = (0.85 + hash01(t.seed, 6) * 0.4) * (kind === 'plane' ? 1.15 : kind === 'magnolia' ? 0.75 : 1);
+    const thick = (0.85 + hash01(t.seed, 6) * 0.4) * (kind === 'plane' ? 0.95 : kind === 'magnolia' ? 0.75 : 1);
     m.compose(p.set(t.x, t.y, t.z), q, s.set(th * thick, th, th * thick));
     trunks.setMatrixAt(i, m);
     trunks.setColorAt(i, col.set(BARK_TINT[kind]));
@@ -396,15 +406,15 @@ export function buildTrees(points, { isPlane = () => false, isMagnolia = () => f
 export function planeLobes(t) {
   const h = (k) => hash01(t.seed, 40 + k);
   const K = t.r > 4 ? 5 : t.r > 2.8 ? 4 : 3;
-  const out = [{ dx: (h(0) - 0.5) * 0.3 * t.r, dz: (h(1) - 0.5) * 0.3 * t.r, y: t.crownY + t.crownH * 0.35, rx: t.r * 0.62, ry: t.crownH * 0.62, rz: t.r * 0.58, rot: h(2) * 6.28 }];
+  const out = [{ dx: (h(0) - 0.5) * 0.3 * t.r, dz: (h(1) - 0.5) * 0.3 * t.r, y: t.crownY + t.crownH * 0.32, rx: t.r * 0.68, ry: t.crownH * 0.66, rz: t.r * 0.64, rot: h(2) * 6.28 }];
   const a0 = h(3) * Math.PI * 2;
   for (let k = 1; k < K; k++) {
-    const a = a0 + (k * Math.PI * 2) / (K - 1) + (h(4 + k) - 0.5) * 0.7, off = t.r * (0.42 + 0.18 * h(10 + k));
-    const rr = t.r * (0.48 + 0.14 * h(16 + k));
+    const a = a0 + (k * Math.PI * 2) / (K - 1) + (h(4 + k) - 0.5) * 0.7, off = t.r * (0.38 + 0.16 * h(10 + k));
+    const rr = t.r * (0.54 + 0.12 * h(16 + k));
     out.push({
       dx: Math.cos(a) * off, dz: Math.sin(a) * off,
-      y: t.crownY + t.crownH * (-0.12 + 0.32 * h(22 + k)),
-      rx: rr, ry: t.crownH * (0.5 + 0.12 * h(28 + k)), rz: rr * (0.85 + 0.2 * h(34 + k)), rot: h(46 + k) * 6.28,
+      y: t.crownY + t.crownH * (-0.15 + 0.32 * h(22 + k)),
+      rx: rr, ry: t.crownH * (0.55 + 0.12 * h(28 + k)), rz: rr * (0.85 + 0.2 * h(34 + k)), rot: h(46 + k) * 6.28,
     });
   }
   return out;
