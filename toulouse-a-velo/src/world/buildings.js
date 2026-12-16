@@ -112,7 +112,7 @@ export function facadeStyle(b) {
   const old = year > 0 && year < 1940;
   if (!old && mat !== 'brick' && mat !== 'stone' && (b.oldTown ? lv >= 8 && h >= 25 : lv >= 7 || h >= 20)) {
     const r = hash01(b.id, 21);
-    return r < 0.55 ? STYLE.residence : r < 0.85 ? STYLE.whiteModern : STYLE.modern;
+    return r < 0.55 ? STYLE.residence : r < 0.85 ? whiteStyle(b) : STYLE.modern;
   }
   // 旧市街の外の、陸屋根（IGN: コンクリートの屋根・屋根の高低差なし）の 4 階以上（11 m 以上）の建物は戦後の集合住宅・事務所
   // （利用者の Street View 225323・210635: Avenue de Grande-Bretagne の赤レンガ・白い漆喰の集合住宅が、19 世紀の家の様式
@@ -121,14 +121,14 @@ export function facadeStyle(b) {
   if (!old && !b.oldTown && flat && mat !== 'stone' && (lv >= 4 || h >= 11)) {
     if (mat === 'brick') return STYLE.brickGrid;
     const r = hash01(b.id, 21);
-    return r < 0.45 ? STYLE.residence : r < 0.8 ? STYLE.whiteModern : STYLE.modern;
+    return r < 0.45 ? STYLE.residence : r < 0.8 ? whiteStyle(b) : STYLE.modern;
   }
   // 旧市街の外の、壁がコンクリート・ブロック（IGN の 3x・5x）の 5〜6 階で、階の高さが戦後の低い階（1 階あたり 3.2 m まで）の建物は
   // 戦後の集合住宅（写真帖 30 枚: K07-281 Rue des Fontaines・N11-070・K07-314・K16-136・O08-116 などほぼ全部が漆喰とバルコニーの
   // 1950〜80 年代の棟。屋根が少し傾いていて陸屋根の規則に入らず、19 世紀の家の様式で描かれていた。4 階は 19 世紀の家も多いので除く）
   if (!old && midRisePostwar(b)) {
     const r = hash01(b.id, 21);
-    return r < 0.4 ? STYLE.residence : r < 0.8 ? STYLE.modern : STYLE.whiteModern;
+    return r < 0.4 ? STYLE.residence : r < 0.8 ? STYLE.modern : whiteStyle(b);
   }
   // 中心から SUBURB_R m より外の、2 階建てまで（8 m まで）の家は郊外の様式（材料がレンガ・石と分かっている家は除く）
   if (!b.oldTown && mat !== 'brick' && mat !== 'stone' && b.inside && Math.hypot(b.inside[0], b.inside[1]) > SUBURB_R && (lv || 1) <= 2 && (h || 6) <= 8) {
@@ -167,8 +167,12 @@ function postwarStyle(b, mat, lv, h) {
   // レンガ造り（IGN の壁の構造）も写真帖の 15 枚では 4 分の 3 が漆喰塗り（K07-292 の 1975 年の棟、L08-464・H13-147・K06-123）。
   // むき出しのレンガ（I12-263 の 1991 年の棟など）は 4 分の 1
   if (mat === 'brick' && hash01(b.id, 26) < 0.25) return STYLE.brickGrid;
-  if (b.oldTown ? lv >= 8 && h >= 25 : lv >= 7 || h >= 20) return r < 0.55 ? STYLE.residence : r < 0.85 ? STYLE.whiteModern : STYLE.modern;
-  return r < 0.4 ? STYLE.residence : r < 0.8 ? STYLE.modern : STYLE.whiteModern;
+  if (b.oldTown ? lv >= 8 && h >= 25 : lv >= 7 || h >= 20) return r < 0.55 ? STYLE.residence : r < 0.85 ? whiteStyle(b) : STYLE.modern;
+  return r < 0.4 ? STYLE.residence : r < 0.8 ? STYLE.modern : whiteStyle(b);
+}
+// 白い漆喰の戦後・現代の集合住宅: 4 割は 1 階が店（大通りの棟。写真帖 K07-281）、6 割は店のない住宅の棟（K06-105・H15-122）
+function whiteStyle(b) {
+  return hash01(b.id, 27) < 0.4 ? STYLE.whiteModern : STYLE.whiteHome;
 }
 export function midRisePostwar(b) {
   if (b.oldTown || b.tags['building:material'] !== 'concrete') return false;
@@ -214,7 +218,7 @@ function roofColor(b, material) {
 // 灰色の陸屋根は、コンクリートの屋根・IGN が平らとする屋根・大きな工場や商業施設だけにする
 const BIG_FLAT_KINDS = /^(industrial|warehouse|retail|supermarket|parking|hangar|garages|greenhouse|service|office)$/;
 const POINTY = new Set(['pyramidal', 'dome', 'onion', 'cone', 'round']);
-const MODERN_STYLES = new Set([STYLE.residence, STYLE.whiteModern, STYLE.modern, STYLE.glass, STYLE.brickGrid]);
+const MODERN_STYLES = new Set([STYLE.residence, STYLE.whiteModern, STYLE.whiteHome, STYLE.modern, STYLE.glass, STYLE.brickGrid]);
 export function roofPlan(b) {
   const info = b.info, t = b.tags;
   const mat = t['roof:material'];
@@ -608,7 +612,7 @@ export function traditionalHouse(b, plan) {
   if (BIG_FLAT_KINDS.test(info.kind) || NOT_HOUSE.test(info.kind)) return false;
   if (info.kind === 'commercial' && info.area > 800) return false; // 大きな商業施設
   const st = facadeStyle(b);
-  return st !== STYLE.modern && st !== STYLE.whiteModern && st !== STYLE.glass && st !== STYLE.brickGrid;
+  return st !== STYLE.modern && st !== STYLE.whiteModern && st !== STYLE.whiteHome && st !== STYLE.glass && st !== STYLE.brickGrid;
 }
 
 // 頂点の座標の鍵（屋根の三角形の頂点と外形の頂点を突き合わせる）

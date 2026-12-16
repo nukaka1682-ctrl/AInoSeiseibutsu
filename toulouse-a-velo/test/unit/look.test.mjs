@@ -142,7 +142,7 @@ test('ファサード: 旧市街のレンガ・材料不明の建物は半分が
   assert.ok(nb / 4000 > 0.42 && nb / 4000 < 0.58, `旧市街のむき出しのレンガ ${nb / 4000}`);
   assert.equal(facadeStyle({ id: 5, tags: {}, style: STYLE.arcade }), STYLE.arcade);
   // 背の高い集合住宅は、白いバルコニーの帯の漆喰・白い漆喰・現代的な様式（レンガ・石の建物は除く）。旧市街では 8 階以上で 25 m 以上だけ
-  const tall = [STYLE.residence, STYLE.whiteModern, STYLE.modern];
+  const tall = [STYLE.residence, STYLE.whiteModern, STYLE.whiteHome, STYLE.modern];
   const seen = new Set();
   for (let id = 1; id <= 50; id++) {
     const st = facadeStyle({ id, tags: {}, oldTown: false, info: { levels: 9, height: 28 } });
@@ -151,7 +151,7 @@ test('ファサード: 旧市街のレンガ・材料不明の建物は半分が
     assert.ok(tall.includes(facadeStyle({ id, tags: {}, oldTown: true, info: { levels: 9, height: 28 } })));
     assert.ok(!tall.includes(facadeStyle({ id, tags: {}, oldTown: true, info: { levels: 8, height: 16 } })), '旧市街の階数だけ多い建物は古い様式');
   }
-  assert.equal(seen.size, 3);
+  assert.equal(seen.size, 4);
   assert.ok(![STYLE.residence].includes(facadeStyle({ id: 3, tags: { 'building:material': 'brick' }, oldTown: false, info: { levels: 9, height: 28 } })));
   // 旧市街の外の陸屋根の 4 階以上は戦後の建物（Avenue de Grande-Bretagne。レンガは現代のレンガの様式）。勾配屋根・旧市街・3 階は今まで
   const old = new Set([STYLE.brickStone, STYLE.brickShutters, STYLE.rose, STYLE.faubourg]);
@@ -318,7 +318,7 @@ test('戦後の集合住宅の 1 階は車庫のシャッター・横長の窓�
 
 test('IGN の建てられた年: 1950 年以降は戦後の様式、1940 年より前は高さ・陸屋根の規則で戦後にしない', async () => {
   const { plainGroundFloor, buildYear } = await import('../../src/world/buildings.js');
-  const MOD = new Set([STYLE.modern, STYLE.residence, STYLE.whiteModern, STYLE.brickGrid]);
+  const MOD = new Set([STYLE.modern, STYLE.residence, STYLE.whiteModern, STYLE.whiteHome, STYLE.brickGrid]);
   const PLAIN = new Set([STYLE.cream, STYLE.ochre, STYLE.salmon, STYLE.taupe, STYLE.modern]);
   const mk = (id, year, mat, levels, height, extra = {}) => ({ id, tags: { 'building:material': mat, ...(year ? { start_date: String(year) } : {}), ...extra }, oldTown: false, inside: [900, 300], info: { levels, height } });
   assert.equal(buildYear(mk(1, 1960, 'concrete', 6, 15)), 1960);
@@ -350,4 +350,16 @@ test('IGN の建てられた年: 1950 年以降は戦後の様式、1940 年よ�
   assert.ok(MOD.has(facadeStyle({ ...mk(3, 1972, 'concrete', 5, 16), oldTown: true })), '旧市街のコンクリートの 1972 年の棟');
   assert.equal(plainGroundFloor(mk(1, 1880, 'concrete', 2, 6)), false, '19 世紀のフォーブールの家は店・馬車門のまま');
   assert.equal(plainGroundFloor(mk(1, 1968, 'concrete', 2, 6, { building: 'commercial' })), false);
+});
+
+test('白い漆喰の戦後の集合住宅は、4 割が 1 階に店の並び、6 割は店のない住宅の棟（1 階は戦後の玄関・車庫・窓）', () => {
+  let shops = 0, home = 0;
+  for (let id = 1; id <= 2000; id++) {
+    const st = facadeStyle({ id, tags: {}, oldTown: false, info: { levels: 9, height: 28 } });
+    if (st === STYLE.whiteModern) shops++;
+    if (st === STYLE.whiteHome) home++;
+  }
+  const share = shops / (shops + home);
+  assert.ok(share > 0.32 && share < 0.48, `店のある白い棟 ${share}`);
+  assert.equal(STYLE.whiteHome, 16);
 });

@@ -12,10 +12,10 @@
 import * as THREE from 'three';
 import { mulberry32 } from '../geo.js';
 
-export const FACADE_STYLES = 16;
+export const FACADE_STYLES = 17;
 // haussmann: 19 世紀末の切り石の建物（Rue d'Alsace-Lorraine・Rue de Metz）。2 階と 5 階（上の階の 2 段目と 5 段目）は
 // 通しのバルコニーのセル（haussmannFilant。シェーダーで差し替える。様式としては選ばない）
-export const STYLE = { brickStone: 0, brickShutters: 1, ochre: 2, taupe: 3, salmon: 4, cream: 5, modern: 6, rose: 7, arcade: 8, haussmann: 9, haussmannFilant: 10, residence: 11, whiteModern: 12, glass: 13, brickGrid: 14, faubourg: 15 };
+export const STYLE = { brickStone: 0, brickShutters: 1, ochre: 2, taupe: 3, salmon: 4, cream: 5, modern: 6, rose: 7, arcade: 8, haussmann: 9, haussmannFilant: 10, residence: 11, whiteModern: 12, glass: 13, brickGrid: 14, faubourg: 15, whiteHome: 16 };
 
 const W = 1024, CELL = 256, BAYW = 256;
 
@@ -45,6 +45,9 @@ const STYLES = [
   // サン・シプリアンの通りの家（利用者の Street View 210954: Rue de la République）: クリーム色〜淡い黄色の漆喰に、弓形のアーチの
   // レンガの窓枠、灰色〜灰茶色の板の鎧戸（開いて両脇に）、1 階は全部が店（鉄の手すりは monuments.js の shopstreet で立体に）
   { wall: 'plaster', plaster: '#d9c39c', trim: 'brick', shutters: ['#8b857a', '#7c7970', '#968e81', '#717b80'], panes: 3, balcony: [0, 0, 0, 0], band: 'brick', shops: true, door: '#3a3530', shop: '#2c2a28' },
+  // 白い漆喰の戦後・現代の集合住宅で、1 階が店でないもの（写真帖 K06-105・H15-122・K15-185・F10-123: 住宅街の白い棟の 1 階は
+  // 玄関・車庫・窓で、店の並びは大通りの棟だけ）。1 階は modernGround
+  { wall: 'plaster', plaster: '#e6e4de', trim: 'none', shutters: null, panes: 1, balcony: [0, 0, 0, 0], band: 'none', modern: true, glassRail: true, door: '#3c4246', shop: '#353b3f' },
 ];
 
 function canvas(w, h) {
