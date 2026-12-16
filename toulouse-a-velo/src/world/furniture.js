@@ -272,6 +272,15 @@ function contextOf(parsed, plan) {
   return c;
 }
 
+// 縁石の外の帯が、上り・下りの 2 本の車道のあいだ（中央分離帯）か: 帯の外の縁から p.e + 1 m 以内に、向こう側の平行な車道の縁がある。
+// 分離帯には車止めを立てない（写真帖 N10-091・航空写真: Boulevard du Maréchal Juin の 2 本の車道のあいだの帯の両縁に、歩道と
+// 同じ黒い車止めの列が立っていた）
+export function betweenCarriageways(ctx, p) {
+  const mx = p.cx + p.nx * p.e, mz = p.cz + p.nz * p.e;
+  const o = ctx.nearestCar(mx, mz, p.e + 8, (qx, qz) => (qx - p.cx) * p.nx + (qz - p.cz) * p.nz > p.e);
+  return !!o && o.edge < p.e + 1 && Math.abs(o.ux * p.ux + o.uz * p.uz) > 0.85;
+}
+
 // 範囲 clip の小物の位置を決める。curbs: このタイルが書いた縁石の区間（streets.js の stats.curbs）。
 // inOldTown: 旧市街の小物にする所か（右岸の歴史的な中心。config.js の historicCoreTest）。
 // heightAt: 一段高い歩道の高さ、onRoad(x, z, margin): 道路の上か、solid(x, z): 建物・水の中か、trunks: 木の幹 [x, z]。
@@ -371,7 +380,7 @@ export function planFurniture({ parsed, plan, clip, curbs = [], inOldTown = () =
         const x = p.cx + p.nx * 0.3, z = p.cz + p.nz * 0.3;
         const narrow = p.e >= 1.2 && p.e < 6.5;
         if (narrow ? Math.hypot(x, z) > NARROW_BOLLARD_R || s - lastNarrow < NARROW_BOLLARD_STEP || road.width >= 9 || parkMode(road, p.e) === 'kerb' : !wideSide || p.e < 6.5 || Math.hypot(x, z) > CENTRE_R) continue;
-        if (ctx.plazaAt(x, z)) continue;
+        if (ctx.plazaAt(x, z) || betweenCarriageways(ctx, p)) continue;
         if (ctx.crossingZone(road, x, z, 2.3) || ctx.nearJunction(x, z, road.width / 2 + 1) || !clear(x, z, 0.14)) continue;
         const granite = GRANITE_STREETS.test(road.name || '');
         // 黒い細い車止めは一続きにせず、約 7 m の組ごとに 3 割ほど抜く（写真: 横断歩道の近く・切れ目ごとの組）

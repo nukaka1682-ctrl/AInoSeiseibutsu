@@ -300,3 +300,28 @@ test('車道の上に立つ木は縁石の外へ寄せる（curbTrees）', async
   assert.ok(Math.abs(at(80)[0].z + 4.1) < 1e-6);
   for (const p of out) assert.ok(!net.onRoad(p.x, p.z, 0.3, (s) => s.road.type !== 'pedestrian'), `(${p.x}, ${p.z}) は道の上`);
 });
+
+test('上り・下りの車道のあいだの帯（中央分離帯）には車止めを立てない', async () => {
+  const { betweenCarriageways } = await import('../../src/world/furniture.js');
+  const stub = (segs) => ({
+    nearestCar: (x, z, r, accept = () => true) => {
+      let best = null;
+      for (const q of segs) {
+        const dx = q[2] - q[0], dz = q[3] - q[1], L2 = dx * dx + dz * dz;
+        const t = Math.max(0, Math.min(1, ((x - q[0]) * dx + (z - q[1]) * dz) / L2));
+        const qx = q[0] + dx * t, qz = q[1] + dz * t, d = Math.hypot(x - qx, z - qz);
+        if (d - q[4] > r || !accept(qx, qz)) continue;
+        if (!best || d - q[4] < best.edge) best = { edge: d - q[4], ux: dx / Math.sqrt(L2), uz: dz / Math.sqrt(L2) };
+      }
+      return best;
+    },
+  });
+  // 北向きの車道（x = 0、幅 6）の東の縁石（x = 3）。帯は東へ（n = +x）
+  const p = (e) => ({ cx: 3, cz: 0, nx: 1, nz: 0, ux: 0, uz: -1, e });
+  const self = [0, 50, 0, -50, 3];
+  assert.equal(betweenCarriageways(stub([self, [11, 50, 11, -50, 3]]), p(2.5)), true, '5 m のすき間の向こうに下りの車道');
+  assert.equal(betweenCarriageways(stub([self, [11, -50, 11, 50, 3]]), p(2.5)), true, '向きが逆でも平行');
+  assert.equal(betweenCarriageways(stub([self]), p(2.5)), false, '向こうに車道がない歩道');
+  assert.equal(betweenCarriageways(stub([self, [30, 50, 30, -50, 3]]), p(2.5)), false, '建物の向こうの車道');
+  assert.equal(betweenCarriageways(stub([self, [-20, 8, 20, 8, 3]]), p(2.5)), false, '交わる脇の道');
+});
