@@ -15,7 +15,7 @@ export const PIC_SIZE = { bike: [1.8, 1.0], arrow: [3, 0.7], bus: [3.6, 1.5], n3
 // 線の種類 [線, すき間]: T1（中央線・車線、3 m と 10 m）、T3（自転車レーン・路側線、3 m と 3.5 m）、実線（バスレーン）
 export const DASH = { t1: [3, 10], t3: [3, 3.5], solid: [6, 0], fill: [6, 0] };
 export const RED_LANE = [0.5, 0.21, 0.17]; // 赤い舗装の自転車レーン（kind: 'fill' の線の色）
-export const GREEN_LANE = [0.2, 0.42, 0.3]; // 緑に塗った自転車レーン（写真帖 G13-143〜157: Rue du Faubourg Bonnefoy）
+export const GREEN_LANE = [0.1, 0.25, 0.16]; // 緑に塗った自転車レーン（写真帖 G13-143〜157: Rue du Faubourg Bonnefoy）
 
 // バスレーン・自転車レーンのある通り（IGN のデータに車線の種類がないので名前で。OSM の cycleway=lane も使う）
 export const LANE_LIST = [
