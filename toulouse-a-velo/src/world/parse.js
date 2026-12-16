@@ -103,6 +103,13 @@ const ROAD_FIXES = [
   // 写真帖 K07-081〜121（2026 年 4 月）: Boulevard Richard Wagner の川側（北）は堤防の裾の壁が車道の縁まで来て、駐車はない。
   // 車は南（建物の側）にだけ止まる。データは幅 7 m で、両側に駐車していた。park: 駐車する側 [緯度, 経度] の向き（way の向きによらない）
   { name: /^Boulevard Richard Wagner$/i, box: [43.6026, 1.4200, 43.6040, 1.4252], park: [-1, 0], fix: {} },
+  // 写真帖 H09-111〜161（2026 年 4 月）: Compans の Boulevard de l'Embouchure（運河の北西の車道、北東へ 2 車線）は、建物の側
+  // （北西）にだけ縦列駐車があり、運河の側は生け垣と並木。運河の側に止まっていた
+  { name: /^Boulevard de l'Embouchure$/i, box: [43.6138, 1.4312, 43.6150, 1.4331], park: [1, -1], fix: {} },
+  // 写真帖 G09・F09（2026 年 3〜4 月）・航空写真: Avenue des Minimes（Pont des Minimes の北から Barrière de Paris の手前まで）は、
+  // 片側 2 車線の 4 車線に、両側の縁石沿いの縦列駐車（並木のあいだ）。建物から建物まで約 23 m。IGN は 9 m・3 車線で、
+  // 両側の駐車が車線をふさぎ、住宅街の細い通りに見えていた。parkLane: 縁石から車線の標示までの駐車の帯の幅（m）
+  { name: /^Avenue des Minimes$/i, box: [43.6180, 1.4330, 43.6256, 1.4370], when: (t) => !t.oneway && +t.width === 9, fix: { width: '15', lanes: '4', parkLane: 2.1 } },
 ];
 // tags: 道のタグ、a・b: 道の両端 [緯度, 経度]（一方通行は進む向きの順）
 export function roadFix(tags, a, b) {
@@ -118,7 +125,7 @@ export function roadFix(tags, a, b) {
   }
   return null;
 }
-const FIX_NAMES = /Grande[- ]Bretagne|^Rue Laganne$|Pont Saint[- ]Pierre|^Boulevard Richard Wagner$/i; // 補正のある通り（両端の緯度・経度を求めるのはこの通りだけ）
+const FIX_NAMES = /Grande[- ]Bretagne|^Rue Laganne$|Pont Saint[- ]Pierre|^Boulevard Richard Wagner$|^Boulevard de l'Embouchure$|^Avenue des Minimes$/i; // 補正のある通り（両端の緯度・経度を求めるのはこの通りだけ）
 
 // 地図の建物の一部を別の建物に分けて高さを直す（表面モデル・航空写真で確かめた）。at [緯度, 経度] を含む建物の、
 // box [南, 西, 北, 東] に入る部分を tags の建物にする（残りは元のまま）
@@ -577,6 +584,7 @@ export function parseOsm(osm, proj, rect, bdtopo = []) {
         cycleway: t.cycleway || '', // OSM の自転車レーン（lane など）
         parkSide: fix?.parkSide || '', // 路上駐車する側（写真で決めた道だけ）
         bare: !!fix?.bare, // 路面の標示を描かない（写真で決めた道だけ）
+        parkLane: +fix?.parkLane || 0, // 縁石沿いの駐車の帯の幅（m）。車線の標示はその内側だけ（写真で決めた道だけ）
       });
       if (t.name) named.push({ name: t.name, tags: t, x: pts[0][0], z: pts[0][1], pts, line: true });
     } else if (t.railway && !(t.tunnel && t.tunnel !== 'no')) {

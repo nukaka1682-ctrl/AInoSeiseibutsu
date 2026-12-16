@@ -50,6 +50,13 @@ export function laneLayout(road, { x = 0, z = 0, old = false } = {}) {
   if (road.bare || !CAR_ROADS.has(road.type) || road.type === 'service' || road.width < (cur.bike ? 3.5 : 4)) return out;
   const W = road.width, h = W / 2, two = !road.oneway;
   let lo = -h, hi = h;
+  // 縁石沿いの駐車の帯（parkLane m）は車線に数えず、その内側の縁に路側線（T3 の破線）を引く（写真帖 G09-043・F09-026）
+  const pl = road.parkLane > 0 && W - 2 * road.parkLane >= 6 ? road.parkLane : 0;
+  if (pl) {
+    lo += pl;
+    hi -= pl;
+    lines.push({ off: lo, kind: 't3', w: 0.15 }, { off: hi, kind: 't3', w: 0.15 });
+  }
   // 名前の一覧にある通りは、そのレーンを優先する（ユーザーの写真の Rue de Metz の BUS レーン・Billières の自転車レーン）:
   // 一般の車線は 1 本 LANE_MIN m まで狭めてよい（足りなければ中央線は引かない）。一覧にない通りは車線 1 本 2.8〜3 m を残す
   const need = (cur.bus || cur.bike ? LANE_MIN : 3) * (two ? 2 : 1);
@@ -110,7 +117,7 @@ export function laneLayout(road, { x = 0, z = 0, old = false } = {}) {
     } else if (span / n >= LANE_MIN) lines.push({ off, kind: 't1', w: MARK_W });
   }
   // 広い道の路側線（T3 の破線）。バス・自転車レーンのある所はその線が縁になる
-  if (W > 9 && !old && !cur.bus && !out.bike) {
+  if (W > 9 && !old && !cur.bus && !out.bike && !pl) {
     lines.push({ off: -h + 0.3, kind: 't3', w: 0.15 }, { off: h - 0.3, kind: 't3', w: 0.15 });
   }
   if (SPEED_TYPES.has(road.type) && Math.hypot(x, z) < SPEED_R) out.speed = zone20(x, z) ? 'n20' : 'n30';

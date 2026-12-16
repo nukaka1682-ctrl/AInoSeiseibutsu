@@ -399,6 +399,15 @@ test('写真で決めた道の補正: 通りの名前・場所・データの値
   assert.equal(roadFix(wag, [43.603357, 1.423113], [43.60373, 1.421082]).parkSide, 'left', '西向きの way の左が南');
   assert.equal(roadFix(wag, [43.603011, 1.424438], [43.60255, 1.425094]).parkSide, 'right', '南東へ曲がる区間: 進む向きの右が南西');
   assert.equal(roadFix(wag, [43.6066, 1.4141], [43.6068, 1.4139]), null, 'Amidonniers の側の区間は直さない');
+  // Boulevard de l'Embouchure（Compans の運河の北西の車道。北東へ進む）: 建物の側（北西＝進む向きの左）だけに止める
+  const emb = { highway: 'secondary', name: "Boulevard de l'Embouchure", width: '7', lanes: '2', oneway: '-1' };
+  assert.equal(roadFix(emb, [43.61424, 1.432104], [43.61491, 1.433073]).parkSide, 'left', '北東へ進む車道の左が北西');
+  assert.equal(roadFix(emb, [43.6125, 1.4265], [43.6128, 1.4277]), null, 'Ponts-Jumeaux の側の区間は直さない');
+  // Avenue des Minimes: 両方向 9 m の区間は 4 車線と両側の駐車の帯
+  const min = { highway: 'secondary', name: 'Avenue des Minimes', width: '9', lanes: '3' };
+  assert.deepEqual(roadFix(min, [43.623379, 1.434394], [43.624446, 1.434176]), { width: '15', lanes: '4', parkLane: 2.1 });
+  assert.equal(roadFix({ ...min, oneway: '-1' }, [43.625157, 1.434094], [43.625555, 1.433995]), null, 'Barrière de Paris の一方通行は直さない');
+  assert.equal(roadFix({ ...min, width: '5', lanes: '2', oneway: 'yes' }, [43.617261, 1.436823], [43.61694, 1.43693]), null);
   // 高架の上から Place Lange へ下りる、そこには無い道（IGN）だけを捨てる
   const { dropRoad } = await import('../../src/world/parse.js');
   assert.equal(dropRoad({ highway: 'residential' }, [43.600942, 1.433904], [43.600887, 1.434023]), true);

@@ -32,6 +32,12 @@ test('車線の並び: 中央線・住宅街・バスレーン・自転車レー
   assert.ok(wide.lines.some((l) => l.off === 0 && l.kind === 'solid'), '4 車線は中央が実線');
   assert.equal(wide.lines.filter((l) => l.kind === 't1').length, 2);
   assert.equal(wide.lines.filter((l) => Math.abs(Math.abs(l.off) - 6.2) < 1e-9).length, 2, '路側線');
+  // 縁石沿いの駐車の帯（Avenue des Minimes）: 車線は帯の内側だけ、帯の縁に路側線、外の縁の路側線は引かない
+  const park = laneLayout(road({ type: 'secondary', width: 15, lanes: 4, parkLane: 2.1 }));
+  const offs = park.lines.map((l) => +l.off.toFixed(2)).sort((a, b) => a - b);
+  assert.deepEqual(offs, [-5.4, -2.7, 0, 2.7, 5.4]);
+  assert.equal(park.lines.find((l) => l.off === 0).kind, 'solid');
+  assert.equal(laneLayout(road({ width: 8, parkLane: 2.1 })).lines.length, 1, '狭すぎる道は帯を取らない（中央線だけ）');
   assert.equal(laneLayout(road({ type: 'residential', width: 5 }), { x: -400, z: 130 }).speed, 'n20', 'サン・シプリアンは 20');
   assert.equal(laneLayout(road({ type: 'residential', width: 5 }), { x: 400, z: -300 }).speed, 'n30');
   assert.equal(laneLayout(road({ type: 'footway' })).lines.length, 0);
