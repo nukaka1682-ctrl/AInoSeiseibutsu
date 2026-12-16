@@ -676,6 +676,10 @@ function drawGround(ctx, st, rnd) {
     shopRow(ctx, st, rnd);
     return;
   }
+  if (st.modern) {
+    modernGround(ctx, st, rnd);
+    return;
+  }
 
   // ベイ 0: 半円アーチの馬車門（porte cochère）
   {
@@ -796,6 +800,82 @@ function drawGround(ctx, st, rnd) {
     ctx.fillRect(x + 28, 34, 12, 18);
     ctx.fillStyle = '#1e1e1e';
     ctx.fillRect(x + 26, 52, 16, 3);
+  }
+}
+
+// 戦後の集合住宅の 1 階（街路写真帖の郊外の団地・residence: 半円アーチの馬車門や木の扉はなく、
+// 金属の巻き上げシャッターの車庫・アルミ枠の横長の窓・ガラスの両開きの玄関）
+export const MODERN_GROUND = ['garage', 'window', 'entrance', 'window'];
+function modernGround(ctx, st, rnd) {
+  const frame = '#b9bcbd', dark = '#5d6366';
+  for (let b = 0; b < 4; b++) {
+    const x0 = b * BAYW, kind = MODERN_GROUND[b];
+    if (kind === 'garage') {
+      // 金属の巻き上げシャッター（細い横の溝）と上の箱
+      const x = x0 + 28, w = BAYW - 56, y = 92;
+      ctx.fillStyle = CONCRETE;
+      ctx.fillRect(x - 6, y - 22, w + 12, 22);
+      ctx.fillStyle = 'rgba(0,0,0,0.2)';
+      ctx.fillRect(x - 6, y - 2, w + 12, 2);
+      const g = ctx.createLinearGradient(0, y, 0, CELL);
+      g.addColorStop(0, '#a9adae');
+      g.addColorStop(1, '#8f9496');
+      ctx.fillStyle = g;
+      ctx.fillRect(x, y, w, CELL - y);
+      for (let yy = y + 6; yy < CELL; yy += 9) {
+        ctx.fillStyle = 'rgba(0,0,0,0.22)';
+        ctx.fillRect(x, yy, w, 2);
+        ctx.fillStyle = 'rgba(255,255,255,0.12)';
+        ctx.fillRect(x, yy + 2, w, 1);
+      }
+      ctx.fillStyle = dark;
+      ctx.fillRect(x - 6, y, 6, CELL - y);
+      ctx.fillRect(x + w, y, 6, CELL - y);
+      // 汚れ（下の方が少し暗い）
+      ctx.fillStyle = `rgba(40,40,35,${0.08 + 0.08 * rnd()})`;
+      ctx.fillRect(x, CELL - 40, w, 40);
+    } else if (kind === 'window') {
+      // 腰壁の上の横長の窓（アルミ枠・上に巻き上げシャッターの箱）
+      const w = 168, x = x0 + (BAYW - w) / 2, y = 78, h = 104;
+      ctx.fillStyle = '#c9c6bf';
+      ctx.fillRect(x - 4, y - 16, w + 8, 14);
+      glass(ctx, x, y, w, h, rnd, rnd() < 0.5);
+      windowPanes(ctx, x, y, w, h, 1, true);
+      ctx.fillStyle = frame;
+      ctx.fillRect(x + w / 3 - 1, y, 3, h);
+      ctx.fillRect(x + (2 * w) / 3 - 1, y, 3, h);
+      ctx.fillStyle = STONE;
+      ctx.fillRect(x - 10, y + h, w + 20, 6);
+      ctx.fillStyle = 'rgba(0,0,0,0.25)';
+      ctx.fillRect(x - 10, y + h + 6, w + 20, 2);
+    } else {
+      // ガラスの両開きの玄関（アルミ枠・上に明かり取り、横にインターホンと郵便受けの板）
+      const w = 128, x = x0 + (BAYW - w) / 2 - 20, y = 62;
+      ctx.fillStyle = CONCRETE;
+      ctx.fillRect(x - 14, y - 14, w + 28, CELL - y + 14);
+      ctx.fillStyle = dark;
+      ctx.fillRect(x - 4, y - 4, w + 8, CELL - y + 4);
+      litKind = 255;
+      glass(ctx, x, y, w, 36, rnd, false);
+      glass(ctx, x, y + 40, w, CELL - y - 46, rnd, false);
+      litKind = 0;
+      ctx.fillStyle = dark;
+      ctx.fillRect(x, y + 36, w, 4);
+      ctx.fillRect(x + w / 2 - 2, y + 40, 4, CELL - y - 40);
+      ctx.fillRect(x, CELL - 26, w, 20);
+      ctx.fillStyle = '#d8d8d4';
+      ctx.fillRect(x + w / 2 - 14, y + 120, 3, 40);
+      ctx.fillRect(x + w / 2 + 11, y + 120, 3, 40);
+      ctx.fillStyle = '#8a8f92';
+      ctx.fillRect(x + w + 26, y + 70, 30, 48);
+      ctx.fillStyle = '#c7cacb';
+      for (let i = 0; i < 4; i++) ctx.fillRect(x + w + 30, y + 76 + i * 10, 22, 6);
+      // 庇（コンクリートの薄い板）
+      ctx.fillStyle = '#e3e0da';
+      ctx.fillRect(x - 30, y - 30, w + 60, 12);
+      ctx.fillStyle = 'rgba(0,0,0,0.25)';
+      ctx.fillRect(x - 30, y - 18, w + 60, 3);
+    }
   }
 }
 

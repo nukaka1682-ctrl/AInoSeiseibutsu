@@ -8,7 +8,7 @@ import {
   shadowLook, sunDirection, toneMap,
 } from '../../src/world/light.js';
 import { facadeStyle } from '../../src/world/buildings.js';
-import { STYLE, stylePlainColor } from '../../src/world/facades.js';
+import { MODERN_GROUND, STYLE, stylePlainColor } from '../../src/world/facades.js';
 import { facingSquare } from '../../src/world/landmarkfacades.js';
 import {
   FurnitureSet, LAMP_HEADS, binGeometry, candelabraGeometry, capitoleLampGeometry, discLampGeometry, furnitureMaterial, lampGeometry,
@@ -305,4 +305,13 @@ test('旧市街の外の漆喰のレンガの家は、窓のない壁も漆喰�
     assert.ok(o[0] / o[2] > 3.2, `旧市街はレンガの色 ${o}`);
   }
   assert.ok(n > 200 && m > 20);
+});
+
+test('戦後の集合住宅の 1 階は車庫のシャッター・横長の窓・ガラスの玄関（19 世紀の馬車門や木の扉ではない）', () => {
+  assert.equal(MODERN_GROUND.length, 4);
+  assert.ok(MODERN_GROUND.includes('garage'));
+  assert.ok(MODERN_GROUND.includes('entrance'));
+  assert.ok(MODERN_GROUND.every((k) => ['garage', 'window', 'entrance'].includes(k)));
+  assert.equal(STYLE.modern, 6);
+  assert.equal(STYLE.residence, 11);
 });
