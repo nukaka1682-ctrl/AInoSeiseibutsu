@@ -267,3 +267,42 @@ test('プラタナスの樹冠: 3〜5 個の葉の塊に分かれ、元の樹冠
     }
   }
 });
+
+test('旧市街の外の低いレンガの家は大半が漆喰（むき出しのレンガは内側で 4 分の 1、郊外で 6 分の 1）、郊外の家の 1 階は窓の並び', async () => {
+  const { plainGroundFloor } = await import('../../src/world/buildings.js');
+  const bare = new Set([STYLE.brickStone, STYLE.brickShutters]);
+  const share = (inside, info) => {
+    let n = 0;
+    for (let id = 1; id <= 4000; id++) if (bare.has(facadeStyle({ id, tags: { 'building:material': 'brick' }, oldTown: false, inside, info }))) n++;
+    return n / 4000;
+  };
+  const inner = share([900, 300], { levels: 2, height: 7 }), outer = share([1800, 900], { levels: 2, height: 7 });
+  assert.ok(inner > 0.18 && inner < 0.3, `環状の大通りの近く ${inner}`);
+  assert.ok(outer > 0.11 && outer < 0.21, `郊外 ${outer}`);
+  assert.ok(share([900, 300], { levels: 5, height: 16 }) > 0.5, '5 階建てのレンガの建物は今まで');
+  assert.ok(share(undefined, { levels: 2, height: 7 }) > 0.18);
+  const inOld = { id: 3, tags: { 'building:material': 'brick' }, oldTown: true, info: { levels: 2, height: 7 } };
+  assert.ok([STYLE.brickStone, STYLE.brickShutters, STYLE.rose, STYLE.salmon, STYLE.ochre, STYLE.cream, STYLE.faubourg].includes(facadeStyle(inOld)));
+  // 1 階
+  const house = { id: 1, tags: { building: 'yes' }, oldTown: false, inside: [1800, 900], info: { levels: 2, height: 7 } };
+  assert.equal(plainGroundFloor(house), true);
+  assert.equal(plainGroundFloor({ ...house, tags: { building: 'commercial' } }), false, '店');
+  assert.equal(plainGroundFloor({ ...house, inside: [900, 300] }), false, 'フォーブールの通りの家は店・馬車門のまま');
+  assert.equal(plainGroundFloor({ ...house, info: { levels: 4, height: 13 } }), false);
+  assert.equal(plainGroundFloor({ ...house, oldTown: true }), false);
+  assert.equal(plainGroundFloor({ ...house, inside: [900, 300], plainGround: true }), true);
+});
+
+test('旧市街の外の漆喰のレンガの家は、窓のない壁も漆喰の色', async () => {
+  const { wallColor } = await import('../../src/world/buildings.js');
+  let n = 0, m = 0;
+  for (let id = 1; id <= 300; id++) {
+    const b = { id, tags: { 'building:material': 'brick' }, oldTown: false, inside: [1800, 900], info: { levels: 2, height: 7 } };
+    const pc = stylePlainColor(facadeStyle(b));
+    const c = wallColor(b);
+    if (pc) { n++; assert.ok(c[0] / c[2] < 3, `漆喰の色 ${c}`); } else m++;
+    const o = wallColor({ ...b, oldTown: true });
+    assert.ok(o[0] / o[2] > 3.2, `旧市街はレンガの色 ${o}`);
+  }
+  assert.ok(n > 200 && m > 20);
+});

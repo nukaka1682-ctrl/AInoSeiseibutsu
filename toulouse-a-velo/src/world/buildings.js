@@ -57,7 +57,11 @@ export function wallColor(b) {
   if (tag) return tag;
   if (b.style === STYLE.glass) return paletteColor([stylePlainColor(STYLE.glass)], b.id, 1); // ガラスの塔の細い壁もガラスの色
   const mat = t['building:material'];
-  if (mat === 'brick') return paletteColor(BRICK, b.id, 1);
+  if (mat === 'brick') {
+    // 旧市街の外の漆喰を塗ったレンガの家（STYLE_MIX.brickHouse）は、窓のない壁も漆喰の色（旧市街は境の壁がむき出しのレンガのことが多い）
+    const plaster = b.oldTown ? null : stylePlainColor(facadeStyle(b));
+    return paletteColor(plaster ? [plaster] : BRICK, b.id, 1);
+  }
   if (mat === 'stone' || mat === 'concrete' || mat === 'sandstone' || mat === 'limestone') return paletteColor(STONE, b.id, 1);
   if (mat === 'plaster' || mat === 'render') return paletteColor(STUCCO, b.id, 1);
   if (mat === 'glass') return paletteColor(GLASS, b.id, 1);
@@ -78,6 +82,12 @@ const STYLE_MIX = {
   // 街路写真帖 K14・N12・O12（Côte Pavée・Busca・Saint-Agne）のフォーブールの低い家（toulousaine）は、漆喰にレンガの弓形の窓枠と
   // 灰色の板の鎧戸が多い（STYLE.faubourg）
   suburb: [[STYLE.cream, 0.25], [STYLE.faubourg, 0.25], [STYLE.ochre, 0.15], [STYLE.salmon, 0.1], [STYLE.taupe, 0.1], [STYLE.brickShutters, 0.15]],
+  // 旧市街の外の 3 階建てまでのレンガの家（IGN の壁の材料はファイル・フォンシエの構造で、レンガに漆喰を塗った家もレンガ）:
+  // 街路写真帖の 60 枚（F〜P の 08〜16 の区画。近くの家がみな IGN のレンガ）では、むき出しのレンガは環状の大通りの近くで 4 分の 1、
+  // 郊外では 6 分の 1 ほどで、残りはクリーム色・白・ベージュ・サーモン色・黄土色の漆喰（レンガの窓枠のものも）。以前は 3 分の 2 が
+  // むき出しのレンガで、Minimes・Barrière de Paris の漆喰の家並み（写真帖 H10-257・G10-158）がレンガの家並みになっていた
+  brickHouse: [[STYLE.brickStone, 0.1], [STYLE.brickShutters, 0.14], [STYLE.faubourg, 0.16], [STYLE.rose, 0.14], [STYLE.salmon, 0.12], [STYLE.ochre, 0.1], [STYLE.cream, 0.14], [STYLE.taupe, 0.1]],
+  brickSuburb: [[STYLE.brickStone, 0.06], [STYLE.brickShutters, 0.1], [STYLE.cream, 0.28], [STYLE.faubourg, 0.16], [STYLE.salmon, 0.12], [STYLE.ochre, 0.1], [STYLE.rose, 0.08], [STYLE.taupe, 0.1]],
   // 旧市街のレンガ造り・材料の分からない建物: 街路写真帖の旧市街の細い通り（大通り・広場・19 世紀の切り石の通りを除く）の 80 枚では、
   // むき出しのレンガは半分ほどで、残りはばら色・サーモン色の漆喰（レンガの窓枠）と、黄土色・クリーム色の漆喰（灰色の鎧戸）
   oldTown: [[STYLE.brickStone, 0.24], [STYLE.brickShutters, 0.26], [STYLE.rose, 0.16], [STYLE.salmon, 0.1], [STYLE.ochre, 0.1], [STYLE.cream, 0.08], [STYLE.faubourg, 0.06]],
@@ -112,12 +122,22 @@ export function facadeStyle(b) {
     return STYLE.cream;
   }
   const key = mat === 'sandstone' || mat === 'limestone' ? 'stone' : mat === 'plaster' || mat === 'render' ? 'other' : mat;
-  const mix = (b.oldTown && (key === 'brick' || !STYLE_MIX[key]) ? STYLE_MIX.oldTown : STYLE_MIX[key]) || STYLE_MIX.other;
+  let mix = (b.oldTown && (key === 'brick' || !STYLE_MIX[key]) ? STYLE_MIX.oldTown : STYLE_MIX[key]) || STYLE_MIX.other;
+  if (!b.oldTown && mat === 'brick' && (lv || 1) <= 3 && (h || 7) <= 10) mix = b.inside && Math.hypot(b.inside[0], b.inside[1]) > SUBURB_R ? STYLE_MIX.brickSuburb : STYLE_MIX.brickHouse;
   let r = hash01(b.id, 21);
   for (const [style, p] of mix) {
     if ((r -= p) < 0) return style;
   }
   return mix[0][0];
+}
+// 1 階を上の階と同じ窓の並びにする建物: 病院などの大きな建物（landmarkfacades.js）と、中心から SUBURB_R m より外の 2 階建てまで
+// （8 m まで）の店でない家（写真帖 G10-158・H10-257・G08-199: 郊外の家の 1 階は窓と玄関・車庫の扉で、半円アーチの大きな馬車門や
+// 店のガラスの列はない）
+export function plainGroundFloor(b) {
+  if (b.plainGround) return true;
+  if (b.oldTown || b.tags.building === 'commercial' || !b.inside || Math.hypot(b.inside[0], b.inside[1]) <= SUBURB_R) return false;
+  const lv = b.info?.levels || 0, h = b.info?.height || 0;
+  return (lv || 1) <= 2 && (h || 6) <= 8;
 }
 // ファサードの色はテクスチャに描いてあるので、頂点カラーは建物ごとのわずかな明るさの違いだけ
 export function facadeTint(b) {
@@ -291,6 +311,7 @@ function writeWalls(W, ring, sign, b, plainColor, facade, covers = null) {
   const groundH = Math.max(3.4, floorH * 1.15);
   const bayShift = Math.floor(hash01(b.id, 9) * 4);
   const sv = facadeStyle(b) * 1000; // v に様式の番号を入れる（facades.js）
+  const plainGround = plainGroundFloor(b); // 1 階も上の階と同じ窓の並び（大きな建物・郊外の家）
   const curtain = facadeStyle(b) === STYLE.glass;
   // 隣より 2 階分以上上に出た壁を窓のある正面にする建物（旧市街の外か、戦後・現代の様式の建物。旧市街の古い家並みの高い家の
   // 横の壁は、窓のない境の壁のまま）
@@ -364,7 +385,7 @@ function writeWalls(W, ring, sign, b, plainColor, facade, covers = null) {
         const gt = Math.min(y1, y0 + groundH);
         const v1 = (gt - y0) / groundH;
         // 病院などの大きな建物（landmarkfacades.js の BRICK_SITES）の 1 階は、店や馬車門でなく上の階と同じ窓の並び
-        (b.plainGround ? W.upper : W.ground).quad(P(t0, y0), P(t1, y0), P(t1, gt), P(t0, gt), nrm, [u0, sv], [u1, sv], [u1, sv + v1], [u0, sv + v1], fc);
+        (plainGround ? W.upper : W.ground).quad(P(t0, y0), P(t1, y0), P(t1, gt), P(t0, gt), nrm, [u0, sv], [u1, sv], [u1, sv + v1], [u0, sv + v1], fc);
         yb = gt;
       }
       if (y1 > yb + 0.05) {
