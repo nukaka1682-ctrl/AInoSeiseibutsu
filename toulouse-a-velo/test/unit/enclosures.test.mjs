@@ -128,3 +128,22 @@ test('庭の塀の上の格子柵: 塀の上端から高さ gh の 1 枚の面�
   assert.ok(gm && !gm.castShadow, '格子柵のメッシュ（影なし）');
   assert.ok(grp.children.some((m) => m.material === mats.hedge), '生け垣のメッシュ');
 });
+
+test('塀のない生け垣（kind hedge: Embouchure の運河の側）: 地面から h、厚さ約 0.9 m、葉の材質だけで作る（平らな地面でも）', async () => {
+  const { fixedWalls } = await import('../../src/world/enclosures.js');
+  const { LocalProjection } = await import('../../src/geo.js');
+  const proj = new LocalProjection(43.6142, 1.4321);
+  const hedge = fixedWalls(proj).filter((w) => w[5] === 'hedge');
+  assert.ok(hedge.length >= 5 && hedge.every((w) => w[4] > 0.9 && w[4] < 1.2));
+  const mats = { enclosureBrick: {}, enclosureRender: {}, roof: {}, hedge: { leaf: true } };
+  for (const terrain of [{ flat: false, h: (x) => x * 0.05 }, null]) {
+    const grp = buildEnclosures([[0, 0, 10, 0, 1.05, 'hedge']], mats, null, terrain);
+    assert.equal(grp.children.length, 1);
+    const m = grp.children[0], pos = m.geometry.getAttribute('position');
+    assert.equal(m.material, mats.hedge);
+    let zmin = Infinity, zmax = -Infinity, ytop = -Infinity;
+    for (let i = 0; i < pos.count; i++) { zmin = Math.min(zmin, pos.getZ(i)); zmax = Math.max(zmax, pos.getZ(i)); if (pos.getX(i) < 0.2) ytop = Math.max(ytop, pos.getY(i)); }
+    assert.ok(Math.abs(zmax - zmin - 0.9) < 0.15, `厚さ ${zmax - zmin}`);
+    assert.ok(ytop > 0.9 && ytop < 1.2, `始点の上端 ${ytop}`);
+  }
+});

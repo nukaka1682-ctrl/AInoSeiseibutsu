@@ -6,6 +6,8 @@ import { MeshWriter } from './meshwriter.js';
 import { Grid, closestOnSegment, hash01, pointInRing } from '../geo.js';
 
 const THICK = 0.4;
+const HEDGE_OVER = 1.06; // 生け垣の上の面の張り出し（塀の笠木の 1.4 倍だと上だけ厚い茸の形になる）
+const HEDGE_HALF = 0.45; // 塀のない生け垣（kind 'hedge'）の厚さの半分（写真帖 H09-124: 約 0.9 m）
 const CAP = [0.78, 0.45, 0.32]; // 笠木の瓦（瓦のテクスチャに掛ける色）
 const FILL = [0.8, 0.78, 0.74]; // 土留めの上の平らな面（漆喰のテクスチャに掛ける、歩道の淡い花崗岩の板のような色。写真の D124 の歩道）
 
@@ -138,6 +140,9 @@ const FIXED_WALLS = [
   { pts: [[43.603445, 1.4229], [43.603397, 1.423129], [43.603293, 1.423625], [43.603276, 1.4237]], h: 2.2, kind: 'render', tint: [0.42, 0.58, 0.3], low: true, concrete: true },
   { pts: [[43.603276, 1.4237], [43.603171, 1.424162], [43.603124, 1.4243]], h: 3.2, kind: 'render', tint: WAGNER_CONCRETE, rail: 0.3, concrete: true },
   { pts: [[43.603124, 1.4243], [43.603107, 1.424348], [43.603045, 1.42447]], h: 2.4, kind: 'render', tint: WAGNER_CONCRETE, low: true, fence: 1.0, concrete: true },
+  // Compans の Boulevard de l'Embouchure の運河の側（写真帖 H09-111〜161、2026 年 4 月）: 縁石のすぐ外に、刈り込んだ高さ約 1 m・
+  // 厚さ約 0.9 m の生け垣が、運河へ下りる横断歩道の先から北東の工事の柵まで途切れずに続く（kind 'hedge': 塀のない生け垣だけ）
+  { pts: [[43.613941, 1.43165], [43.613955, 1.431678], [43.614178, 1.432078], [43.614211, 1.432136], [43.614271, 1.432242], [43.614491, 1.432571], [43.6146, 1.43272]], h: 1.05, kind: 'hedge' },
 ];
 // 写真で決めた塀に沿う LiDAR の塀（同じ塀の測りの切れ端。レンガの短い高い塀になって、漆喰の塀の先に立っていた）は除く:
 // 中点が写真の塀の線から FIXED_NEAR m 以内で、向きが 30° 以内（Purpan の塀の脇の 6.8 m の切れ端は線から 4 m）
@@ -197,11 +202,22 @@ export function buildEnclosures(segs, materials, collision = null, terrain = nul
   const hedgeTint = (seed) => (materials.hedge ? [0.9 + hash01(seed, 9) * 0.2, 0.92 + hash01(seed, 10) * 0.16, 0.85 + hash01(seed, 11) * 0.2] : [0.3, 0.46, 0.22]);
   const plain = sloped ? { brick: new MeshWriter(), render: new MeshWriter(), cap: new MeshWriter(), fill: new MeshWriter(), hedge: new MeshWriter(), concrete: new MeshWriter(), grille: new MeshWriter() } : null;
   const metal = new MeshWriter(); // 壁の上の鉄の手すり（写真で決めた塀の fence）
+  const hedges = new MeshWriter(o); // 平らな地面の生け垣（kind 'hedge'。地形の上は plain.hedge）
   for (const [ax, az, bx, bz, h, kind, { tint, rail, low, fence, concrete } = {}] of segs) {
     const L = Math.hypot(bx - ax, bz - az);
     if (L < 0.5) continue;
     // 塀の面: kind（'render' | 'brick'）が決まっていなければ 4 本に 3 本はレンガ
     const pick = (seed) => (kind ? kind === 'render' : hash01(seed, 1) >= 0.75);
+    if (kind === 'hedge') {
+      // 塀のない生け垣（写真で決めた線）: 地面から h、上端は刈り込みのゆるいでこぼこ、厚さ HEDGE_HALF × 2
+      const seed = Math.floor(ax * 3.1) * 7919 + Math.floor(az * 2.3);
+      const P = sloped
+        ? wallProfile(terrain, ax, az, bx, bz, h, { rail: h, retain: Infinity, half: HEDGE_HALF, win: 1 })
+        : [{ x: ax, z: az, base: -0.1, top: h }, { x: bx, z: bz, base: -0.1, top: h }];
+      writeSlopedWall(sloped ? plain.hedge : hedges, sloped ? plain.hedge : hedges, hedgeProfile(P, seed), seed, null, undefined, hedgeTint(seed), hedgeTint(seed + 1).map((v) => v * 1.12), HEDGE_HALF, HEDGE_OVER);
+      if (collision) collision.addSegment(ax, az, bx, bz);
+      continue;
+    }
     if (sloped && kind === 'garden') {
       // 旧市街の外の庭の塀（街路写真帖 E08・F08・G07 など: 郊外の家の前は高さ約 1 m のクリーム色・白の漆喰の低い塀で、
       // 上は生け垣か鉄の格子柵か何もない。LiDAR の高さ 2 m 前後は生け垣ごとの高さ）: 漆喰の低い塀（1 m まで）と、高い塀の半分は
@@ -216,7 +232,7 @@ export function buildEnclosures(segs, materials, collision = null, terrain = nul
         if (top < 0.5) {
           // 生け垣: 厚さ約 0.7 m（塀からはみ出す）、上端は刈り込みのゆるいでこぼこ（0.5 m ごとに ±7 cm）、上の面も葉で覆う
           const hedge = hedgeProfile(low.map((p, i) => ({ x: p.x, z: p.z, base: p.top - 0.05, top: Math.max(p.top + 0.3, full[i].top + 0.1) })), seed);
-          writeSlopedWall(plain.hedge, plain.hedge, hedge, seed, null, undefined, hedgeTint(seed), hedgeTint(seed + 1).map((v) => v * 1.12), 0.35);
+          writeSlopedWall(plain.hedge, plain.hedge, hedge, seed, null, undefined, hedgeTint(seed), hedgeTint(seed + 1).map((v) => v * 1.12), 0.35, HEDGE_OVER);
         } else if (top < 0.85) {
           // 鉄の格子柵（写真帖 F08-031・F08-163: 黒・濃い灰色が多く、ときどき濃い緑・白）。高さは LiDAR の塀の高さまで（0.6〜1.2 m）
           const gh = Math.min(1.2, Math.max(0.6, h - 1.0));
@@ -278,6 +294,7 @@ export function buildEnclosures(segs, materials, collision = null, terrain = nul
   if (plain) list.push([plain.concrete, materials.enclosureConcrete || materials.enclosureRender]);
   if (plain && materials.grille) list.push([plain.grille, materials.grille]);
   if (materials.monumentMetal) list.push([metal, materials.monumentMetal]);
+  list.push([hedges, materials.hedge || materials.enclosureRender]);
   for (const [w, material] of list) {
     if (w.empty) continue;
     const m = new THREE.Mesh(w.toGeometry(), material);
@@ -388,7 +405,8 @@ export function hedgeProfile(P, seed) {
   return out;
 }
 
-function writeSlopedWall(w, cap, P, seed, fillW = null, reach = 5.5, tint = null, capColor = CAP, half = THICK / 2) {
+// over: 笠木の張り出し（壁の厚さの何倍。生け垣は上が張り出さない）
+function writeSlopedWall(w, cap, P, seed, fillW = null, reach = 5.5, tint = null, capColor = CAP, half = THICK / 2, over = 1.4) {
   const color = wallColor(seed, tint);
   const u0 = hash01(seed, 5) * 4;
   const A = P[0], Z = P[P.length - 1], L = Math.hypot(Z.x - A.x, Z.z - A.z);
@@ -403,7 +421,7 @@ function writeSlopedWall(w, cap, P, seed, fillW = null, reach = 5.5, tint = null
         [u0 + s0 / 4, p.base / 4], [u0 + s1 / 4, q.base / 4], [u0 + s1 / 4, ft(q) / 4], [u0 + s0 / 4, ft(p) / 4], color);
     }
     // 笠木（少し張り出した瓦。端だけ 5 cm 延ばす）
-    const cx = nx * 1.4, cz = nz * 1.4, ea = i === 0 ? 0.05 : 0, eb = i + 2 === P.length ? 0.05 : 0;
+    const cx = nx * over, cz = nz * over, ea = i === 0 ? 0.05 : 0, eb = i + 2 === P.length ? 0.05 : 0;
     const c = [[p.x - ux * ea + cx, p.z - uz * ea + cz, p.top], [q.x + ux * eb + cx, q.z + uz * eb + cz, q.top], [q.x + ux * eb - cx, q.z + uz * eb - cz, q.top], [p.x - ux * ea - cx, p.z - uz * ea - cz, p.top]];
     const at = (j, dy = 0) => [c[j][0], c[j][2] + dy, c[j][1]];
     cap.quad(at(0), at(1), at(2), at(3), [0, 1, 0], [s0 / 1.6, 0], [s1 / 1.6, 0], [s1 / 1.6, 0.35], [s0 / 1.6, 0.35], capColor);
@@ -427,7 +445,7 @@ function writeSlopedWall(w, cap, P, seed, fillW = null, reach = 5.5, tint = null
   for (const [p, s, j0, j1] of [[A, -1, 3, 0], [Z, 1, 1, 2]]) {
     w.quad([p.x + nx, p.base, p.z + nz], [p.x - nx, p.base, p.z - nz], [p.x - nx, ft(p), p.z - nz], [p.x + nx, ft(p), p.z + nz], [ux * s, 0, uz * s],
       [0, 0], [THICK / 4, 0], [THICK / 4, (ft(p) - p.base) / 4], [0, (ft(p) - p.base) / 4], color);
-    const e = 0.05 * s, cx = nx * 1.4, cz = nz * 1.4;
+    const e = 0.05 * s, cx = nx * over, cz = nz * over;
     const c = j0 === 3 ? [[p.x + e * ux - cx, p.z + e * uz - cz], [p.x + e * ux + cx, p.z + e * uz + cz]] : [[p.x + e * ux + cx, p.z + e * uz + cz], [p.x + e * ux - cx, p.z + e * uz - cz]];
     cap.quad([c[0][0], p.top - 0.12, c[0][1]], [c[1][0], p.top - 0.12, c[1][1]], [c[1][0], p.top, c[1][1]], [c[0][0], p.top, c[0][1]], [ux * s, 0, uz * s],
       [0, 0], [0.5, 0], [0.5, 0.06], [0, 0.06], capColor);

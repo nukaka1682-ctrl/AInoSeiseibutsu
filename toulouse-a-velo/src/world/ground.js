@@ -597,6 +597,8 @@ export function roadStyle(road) {
   const loose = /^(gravel|fine_gravel|compacted|dirt|ground|earth|grass|sand|pebblestone|unpaved)$/.test(s);
   // 自転車道: トゥールーズは赤茶色の舗装（ユーザーの写真 6・33。灰色のアスファルトのテクスチャに掛けて赤茶に見える色）
   if (t === 'cycleway') return { order: ORDER.cycleway, tex: 'asphalt', color: [2.05, 0.8, 0.6] };
+  // 旧市街の外の名前のない歩行者の道（parse.js の markPlainPedestrian）: 歩道と同じアスファルトか、砂利
+  if (t === 'pedestrian' && road.plainPed) return loose ? { order: ORDER.pedestrian, tex: 'gravel', color: c3('#ffffff') } : { order: ORDER.pedestrian, tex: 'sidewalk', color: c3('#efebe5') };
   if (t === 'pedestrian' || t === 'living_street') return { order: ORDER.pedestrian, tex: 'paving', color: c3('#ffffff') };
   if (t === 'footway' || t === 'path' || t === 'bridleway' || t === 'track' || t === 'steps') {
     if (loose) return { order: ORDER.footway, tex: 'gravel', color: c3('#ffffff') };

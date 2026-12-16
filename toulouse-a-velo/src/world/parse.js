@@ -7,7 +7,7 @@ import {
 import { reshapeRoads } from './ramblas.js';
 import { gardenPaths } from './squares.js';
 import { paleBasins, parkPaths } from './parks.js';
-import { historicCoreTest } from '../config.js';
+import { historicCoreTest, oldTownTest } from '../config.js';
 import polygonClipping from 'polygon-clipping';
 
 export const FLOOR_HEIGHT = 3.1;
@@ -672,6 +672,7 @@ export function parseOsm(osm, proj, rect, bdtopo = []) {
   parkPaths(roads, areas); // 公園の中の小道は砂の園路（parks.js）
   addParkingLanes(roads, proj); // フォーブールの狭い一方通行の通りの駐車の帯
   markNoParking(roads, proj); // 写真で駐車のない通り
+  markPlainPedestrian(roads, proj); // 旧市街の外の名前のない歩行者の道はアスファルト（ground.js の roadStyle）
   unifyWaterLevels(areas);
   paleBasins(areas, proj); // Grand Rond の噴水の浅い淡い水（parks.js）
   fillWaterUnderBridges(areas, roads);
@@ -722,6 +723,24 @@ export function markNoParking(roads, proj) {
       if (z.shared) r.sharedStreet = true;
       n++;
     }
+  }
+  return n;
+}
+
+// 旧市街の外の名前のない歩行者専用の道（IGN の「車の通れない道」の多く: 運河の曳舟道・公園や団地の中の通路。約 1200 本・120 km）は
+// 模様の石畳ではなく、歩道と同じアスファルト（ground.js の roadStyle）。写真帖 H10-044・H11-052（Boulevard des Minimes の運河の
+// 曳舟道）、G09・K07・N10 の団地の通路など 24 枚: どれもアスファルトの歩道・自転車道か砂利の小道で、石畳の模様はない。
+// 名前のある歩行者の通り・旧市街の中（石畳の通り）・橋はそのまま
+export function markPlainPedestrian(roads, proj) {
+  if (!proj) return 0;
+  const old = oldTownTest(proj);
+  let n = 0;
+  for (const r of roads) {
+    if (r.type !== 'pedestrian' || r.name || r.bridge || r.pts.length < 2) continue;
+    const m = r.pts[r.pts.length >> 1];
+    if (old(m[0], m[1])) continue;
+    r.plainPed = true;
+    n++;
   }
   return n;
 }
