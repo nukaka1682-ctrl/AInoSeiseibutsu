@@ -315,3 +315,30 @@ test('戦後の集合住宅の 1 階は車庫のシャッター・横長の窓�
   assert.equal(STYLE.modern, 6);
   assert.equal(STYLE.residence, 11);
 });
+
+test('IGN の建てられた年: 1950 年以降は戦後の様式、1940 年より前は高さ・陸屋根の規則で戦後にしない', async () => {
+  const { plainGroundFloor, buildYear } = await import('../../src/world/buildings.js');
+  const MOD = new Set([STYLE.modern, STYLE.residence, STYLE.whiteModern, STYLE.brickGrid]);
+  const PLAIN = new Set([STYLE.cream, STYLE.ochre, STYLE.salmon, STYLE.taupe, STYLE.modern]);
+  const mk = (id, year, mat, levels, height, extra = {}) => ({ id, tags: { 'building:material': mat, ...(year ? { start_date: String(year) } : {}), ...extra }, oldTown: false, inside: [900, 300], info: { levels, height } });
+  assert.equal(buildYear(mk(1, 1960, 'concrete', 6, 15)), 1960);
+  assert.equal(buildYear({ tags: { start_date: '1965-05' } }), 1965);
+  assert.equal(buildYear({ tags: {} }), 0);
+  for (let id = 1; id <= 200; id++) {
+    // Rue des Fontaines の 1960 年の 6 階の棟（屋根が少し傾いていて、高さ・陸屋根の規則に入らない）
+    assert.ok(MOD.has(facadeStyle(mk(id, 1960, 'concrete', 6, 15.3))), '1960 年の集合住宅');
+    assert.equal(facadeStyle(mk(id, 1972, 'brick', 5, 16)), STYLE.brickGrid, '1972 年のレンガの集合住宅');
+    // 1950 年以降の家: 漆喰の平らな壁（レンガの窓枠・むき出しのレンガはない）
+    assert.ok(PLAIN.has(facadeStyle(mk(id, 1965, 'brick', 2, 6))), '1965 年の家');
+    // 1940 年より前: 7 階・陸屋根でも 19 世紀の様式
+    assert.ok(!MOD.has(facadeStyle(mk(id, 1880, 'concrete', 7, 21))), '1880 年の 7 階');
+    assert.ok(!MOD.has(facadeStyle(mk(id, 1890, 'concrete', 5, 16, { 'roof:shape': 'flat' }))), '1890 年の陸屋根');
+  }
+  // 年の分からない建物は今までの規則（7 階以上は戦後）
+  assert.ok(MOD.has(facadeStyle(mk(5, 0, 'concrete', 9, 27))));
+  // 1950 年以降の家の 1 階は窓の並び（旧市街・環状の大通りの近くも）
+  assert.equal(plainGroundFloor(mk(1, 1968, 'concrete', 2, 6)), true);
+  assert.equal(plainGroundFloor({ ...mk(1, 1968, 'concrete', 2, 6), oldTown: true }), true);
+  assert.equal(plainGroundFloor(mk(1, 1880, 'concrete', 2, 6)), false, '19 世紀のフォーブールの家は店・馬車門のまま');
+  assert.equal(plainGroundFloor(mk(1, 1968, 'concrete', 2, 6, { building: 'commercial' })), false);
+});

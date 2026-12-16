@@ -156,7 +156,7 @@ test('IGN: 建物・道路・水域・広場を OSM 形式に変換する', () =
   const layers = {
     batiment: [
       { geometry: { type: 'MultiPolygon', coordinates: [[sq(1.44, 43.60, 0.0002), sq(1.44005, 43.60005, 0.00005)]] },
-        properties: { hauteur: 12.3, nombre_d_etages: 4, nature: 'Indifférenciée', usage_1: 'Résidentiel', materiaux_des_murs: '40', materiaux_de_la_toiture: '10', altitude_minimale_toit: 160, altitude_maximale_toit: 162 } },
+        properties: { hauteur: 12.3, nombre_d_etages: 4, nature: 'Indifférenciée', usage_1: 'Résidentiel', materiaux_des_murs: '40', materiaux_de_la_toiture: '10', altitude_minimale_toit: 160, altitude_maximale_toit: 162, date_d_apparition: '1872-01-01Z' } },
       { geometry: { type: 'MultiPolygon', coordinates: [[sq(1.45, 43.60, 0.0002)]] },
         properties: { hauteur: 20, nature: 'Eglise', materiaux_de_la_toiture: '40', altitude_minimale_toit: 170, altitude_maximale_toit: 175 } },
     ],
@@ -185,10 +185,12 @@ test('IGN: 建物・道路・水域・広場を OSM 形式に変換する', () =
   assert.equal(rel.tags.height, '14.3');
   assert.equal(rel.tags['roof:height'], '2');
   assert.equal(rel.members.filter((m) => m.role === 'inner').length, 1);
+  assert.equal(rel.tags.start_date, '1872', '建てられた年');
   // コンクリート屋根の教会は陸屋根
   const church = ways.find((w) => w.tags.building === 'church');
   assert.equal(church.tags['roof:shape'], 'flat');
   assert.equal(church.tags.height, '20');
+  assert.equal(church.tags.start_date, undefined);
   // 歩行者専用の通りと橋
   assert.equal(ways.find((w) => w.tags.name === "Rue d'Alsace-Lorraine").tags.highway, 'pedestrian');
   const bridge = ways.find((w) => w.tags.name === 'Pont Neuf');

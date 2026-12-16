@@ -7,7 +7,7 @@
 import { fetchWfsLayer, normalizeCoords, polygonsOf } from './bdtopo.js';
 
 export const IGN_LAYERS = {
-  batiment: ['geometrie', 'hauteur', 'nombre_d_etages', 'nature', 'usage_1', 'materiaux_des_murs', 'materiaux_de_la_toiture', 'altitude_minimale_toit', 'altitude_maximale_toit'],
+  batiment: ['geometrie', 'hauteur', 'nombre_d_etages', 'nature', 'usage_1', 'materiaux_des_murs', 'materiaux_de_la_toiture', 'altitude_minimale_toit', 'altitude_maximale_toit', 'date_d_apparition'],
   troncon_de_route: ['geometrie', 'nature', 'importance', 'largeur_de_chaussee', 'nombre_de_voies', 'position_par_rapport_au_sol', 'sens_de_circulation', 'acces_vehicule_leger', 'nom_voie_ban_gauche', 'nom_voie_ban_droite', 'nom_collaboratif_gauche', 'fictif'],
   surface_hydrographique: ['geometrie', 'nature', 'position_par_rapport_au_sol'],
   troncon_hydrographique: ['geometrie', 'nature', 'cpx_toponyme_de_cours_d_eau', 'position_par_rapport_au_sol'],
@@ -92,6 +92,9 @@ function buildingTags(p) {
   }
   const levels = Number(p.nombre_d_etages);
   if (levels > 0) tags['building:levels'] = String(levels);
+  // 建てられた年（ファイル・フォンシエ由来。小さな付属の建物などは空）: 19 世紀の家と戦後の建物の様式を分けるのに使う
+  const year = parseInt(String(p.date_d_apparition || '').slice(0, 4), 10);
+  if (year > 1000 && year < 2100) tags.start_date = String(year);
   if (tags.building === 'grandstand') delete tags['roof:material']; // 瓦の材料だと低い瓦屋根になる（roofPlan）
   return tags;
 }

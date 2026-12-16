@@ -91,6 +91,8 @@ const STYLE_MIX = {
   // 旧市街のレンガ造り・材料の分からない建物: 街路写真帖の旧市街の細い通り（大通り・広場・19 世紀の切り石の通りを除く）の 80 枚では、
   // むき出しのレンガは半分ほどで、残りはばら色・サーモン色の漆喰（レンガの窓枠）と、黄土色・クリーム色の漆喰（灰色の鎧戸）
   oldTown: [[STYLE.brickStone, 0.24], [STYLE.brickShutters, 0.26], [STYLE.rose, 0.16], [STYLE.salmon, 0.1], [STYLE.ochre, 0.1], [STYLE.cream, 0.08], [STYLE.faubourg, 0.06]],
+  // 1950 年以降の 2 階建てまでの家（写真帖 N06-151・M14-233・E12-055: 漆喰の平らな壁に巻き上げシャッター。レンガの窓枠はない）
+  postwarHouse: [[STYLE.cream, 0.3], [STYLE.ochre, 0.15], [STYLE.salmon, 0.15], [STYLE.taupe, 0.1], [STYLE.modern, 0.3]],
 };
 // 郊外の様式にする、エリアの原点（ポン・ヌフのあたり）からの距離（m）。内側（環状の大通りのすぐ外まで）はレンガの家並み
 const SUBURB_R = 1600;
@@ -102,7 +104,13 @@ export function facadeStyle(b) {
   // 25 m 以上: 歴史的な建物はそこまで高くない。IGN の階数は当てにならないことがあるので高さもみる）: 半分強はサーモン色の漆喰に
   // 白いバルコニーの帯、3 割は白い漆喰に暗いガラスの手すり（利用者の写真 225056・225323）、残りは現代的な様式
   const lv = b.info?.levels || 0, h = b.info?.height || 0;
-  if (mat !== 'brick' && mat !== 'stone' && (b.oldTown ? lv >= 8 && h >= 25 : lv >= 7 || h >= 20)) {
+  // IGN の建てられた年（ファイル・フォンシエ。建物の約半分、住宅はほぼすべてにある）が分かれば、それで 19 世紀の家と戦後の建物を
+  // 分ける（写真帖: Rue des Fontaines の 1960 年の 6 階の棟、迷った J11-193 の 1972 年の棟。旧市街は 1870 年代が最も多く、北の
+  // 郊外は 1950〜60 年代が多い）。1950 年以降は戦後の様式、1940 年より前は高さ・陸屋根の規則で戦後にしない
+  const year = buildYear(b);
+  if (year >= 1950) return postwarStyle(b, mat, lv, h);
+  const old = year > 0 && year < 1940;
+  if (!old && mat !== 'brick' && mat !== 'stone' && (b.oldTown ? lv >= 8 && h >= 25 : lv >= 7 || h >= 20)) {
     const r = hash01(b.id, 21);
     return r < 0.55 ? STYLE.residence : r < 0.85 ? STYLE.whiteModern : STYLE.modern;
   }
@@ -110,10 +118,17 @@ export function facadeStyle(b) {
   // （利用者の Street View 225323・210635: Avenue de Grande-Bretagne の赤レンガ・白い漆喰の集合住宅が、19 世紀の家の様式
   // 〔レンガの壁に半円アーチの扉と鎧戸〕で描かれていた）。レンガは現代のレンガの様式、ほかは集合住宅の様式
   const flat = b.tags['roof:shape'] === 'flat' || b.tags['roof:material'] === 'concrete';
-  if (!b.oldTown && flat && mat !== 'stone' && (lv >= 4 || h >= 11)) {
+  if (!old && !b.oldTown && flat && mat !== 'stone' && (lv >= 4 || h >= 11)) {
     if (mat === 'brick') return STYLE.brickGrid;
     const r = hash01(b.id, 21);
     return r < 0.45 ? STYLE.residence : r < 0.8 ? STYLE.whiteModern : STYLE.modern;
+  }
+  // 旧市街の外の、壁がコンクリート・ブロック（IGN の 3x・5x）の 5〜6 階で、階の高さが戦後の低い階（1 階あたり 3.2 m まで）の建物は
+  // 戦後の集合住宅（写真帖 30 枚: K07-281 Rue des Fontaines・N11-070・K07-314・K16-136・O08-116 などほぼ全部が漆喰とバルコニーの
+  // 1950〜80 年代の棟。屋根が少し傾いていて陸屋根の規則に入らず、19 世紀の家の様式で描かれていた。4 階は 19 世紀の家も多いので除く）
+  if (!old && midRisePostwar(b)) {
+    const r = hash01(b.id, 21);
+    return r < 0.4 ? STYLE.residence : r < 0.8 ? STYLE.modern : STYLE.whiteModern;
   }
   // 中心から SUBURB_R m より外の、2 階建てまで（8 m まで）の家は郊外の様式（材料がレンガ・石と分かっている家は除く）
   if (!b.oldTown && mat !== 'brick' && mat !== 'stone' && b.inside && Math.hypot(b.inside[0], b.inside[1]) > SUBURB_R && (lv || 1) <= 2 && (h || 6) <= 8) {
@@ -121,7 +136,8 @@ export function facadeStyle(b) {
     for (const [style, p] of STYLE_MIX.suburb) if ((r -= p) < 0) return style;
     return STYLE.cream;
   }
-  const key = mat === 'sandstone' || mat === 'limestone' ? 'stone' : mat === 'plaster' || mat === 'render' ? 'other' : mat;
+  // 1940 年より前のコンクリート・ブロックの壁（ファイル・フォンシエの記入の誤りか、後の改修）は、材料の分からない建物の扱い
+  const key = mat === 'sandstone' || mat === 'limestone' ? 'stone' : mat === 'plaster' || mat === 'render' || (old && mat === 'concrete') ? 'other' : mat;
   let mix = (b.oldTown && (key === 'brick' || !STYLE_MIX[key]) ? STYLE_MIX.oldTown : STYLE_MIX[key]) || STYLE_MIX.other;
   if (!b.oldTown && mat === 'brick' && (lv || 1) <= 3 && (h || 7) <= 10) mix = b.inside && Math.hypot(b.inside[0], b.inside[1]) > SUBURB_R ? STYLE_MIX.brickSuburb : STYLE_MIX.brickHouse;
   let r = hash01(b.id, 21);
@@ -130,14 +146,39 @@ export function facadeStyle(b) {
   }
   return mix[0][0];
 }
+// 建てられた年（IGN の date_d_apparition → ign.js の start_date。OSM の start_date も "1965" や "1965-05" の形）。分からなければ 0
+export function buildYear(b) {
+  const y = parseInt(String(b.tags?.start_date || ''), 10);
+  return y > 1000 && y < 2100 ? y : 0;
+}
+// 1950 年以降の建物の様式: 3 階以上（9 m 以上）は集合住宅・事務所（レンガは現代のレンガの様式。背の高い棟は半分強がサーモン色の
+// 漆喰と白いバルコニーの帯）、2 階建てまでの家は漆喰（crépi）のクリーム色・黄土色・サーモン色・灰褐色と、巻き上げシャッターの現代の家
+function postwarStyle(b, mat, lv, h) {
+  let r = hash01(b.id, 21);
+  if ((lv || 1) <= 2 && (h || 6) < 9) {
+    for (const [style, p] of STYLE_MIX.postwarHouse) if ((r -= p) < 0) return style;
+    return STYLE.cream;
+  }
+  if (mat === 'brick') return STYLE.brickGrid;
+  if (b.oldTown ? lv >= 8 && h >= 25 : lv >= 7 || h >= 20) return r < 0.55 ? STYLE.residence : r < 0.85 ? STYLE.whiteModern : STYLE.modern;
+  return r < 0.4 ? STYLE.residence : r < 0.8 ? STYLE.modern : STYLE.whiteModern;
+}
+export function midRisePostwar(b) {
+  if (b.oldTown || b.tags['building:material'] !== 'concrete') return false;
+  const lv = b.info?.levels || 0, h = b.info?.height || 0;
+  return lv >= 5 && lv <= 6 && h >= 12 && h / lv <= 3.2;
+}
 // 1 階を上の階と同じ窓の並びにする建物: 病院などの大きな建物（landmarkfacades.js）と、中心から SUBURB_R m より外の 2 階建てまで
 // （8 m まで）の店でない家（写真帖 G10-158・H10-257・G08-199: 郊外の家の 1 階は窓と玄関・車庫の扉で、半円アーチの大きな馬車門や
 // 店のガラスの列はない）
 export function plainGroundFloor(b) {
   if (b.plainGround) return true;
-  if (b.oldTown || b.tags.building === 'commercial' || !b.inside || Math.hypot(b.inside[0], b.inside[1]) <= SUBURB_R) return false;
+  if (b.tags.building === 'commercial') return false;
   const lv = b.info?.levels || 0, h = b.info?.height || 0;
-  return (lv || 1) <= 2 && (h || 6) <= 8;
+  const house = (lv || 1) <= 2 && (h || 6) <= 8;
+  if (house && buildYear(b) >= 1950) return true; // 1950 年以降の家（旧市街の中も）
+  if (b.oldTown || !b.inside || Math.hypot(b.inside[0], b.inside[1]) <= SUBURB_R) return false;
+  return house;
 }
 // ファサードの色はテクスチャに描いてあるので、頂点カラーは建物ごとのわずかな明るさの違いだけ
 export function facadeTint(b) {
