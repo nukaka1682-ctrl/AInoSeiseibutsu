@@ -201,6 +201,22 @@ export function slicePolyline(pts, cum, a, b) {
   return out;
 }
 
+// トラムの軌道敷が芝でなく舗装の区間 [南, 西, 北, 東]: 写真帖 O08-060〜M09-168（Croix de Pierre から Rond-Point de Catalogne まで）の
+// Avenue de Muret は、全線が淡い灰色のコンクリートと砕石の軌道敷（芝の軌道は Déodat de Séverac・Koenigs・Ella Maillart など）
+export const TRAM_PAVED = [[43.5853, 1.4283, 43.5927, 1.4346]];
+// 折れ線 pts（cum: 始点からの距離）を、舗装の区間とそうでない区間に分ける: [[a, b, 舗装か], ...]。
+// paved(x, z): 区間の中点が舗装の軌道敷か
+export function tramPavedRuns(pts, cum, paved) {
+  const runs = [];
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const v = !!paved((pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2);
+    const last = runs[runs.length - 1];
+    if (last && last[2] === v) last[1] = cum[i + 1];
+    else runs.push([cum[i], cum[i + 1], v]);
+  }
+  return runs;
+}
+
 // トラムの芝の軌道を止める区間（折れ線 pts の始点からの距離）: 車道を横切る所（交差点。車道の帯＋1 m）と横断歩道。
 // トゥールーズのトラムは交差点をアスファルト・石畳の上で渡る。roads: 近くの車道、crossings: 横断歩道（planStreets）
 export function tramCrossCuts(pts, roads, crossings = []) {

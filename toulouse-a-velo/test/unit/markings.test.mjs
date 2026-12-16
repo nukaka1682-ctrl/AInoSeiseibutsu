@@ -183,3 +183,15 @@ test('赤い舗装の自転車レーン: Route de Bayonne は自転車レーン�
   }
   assert.equal(laneLayout(road({ name: 'Avenue Étienne Billières', type: 'primary', width: 12 })).lines.filter((l) => l.kind === 'fill').length, 0, 'ほかの通りは白線だけ');
 });
+
+test('トラムの軌道敷: Avenue de Muret の区間は舗装、ほかは芝（区間に分ける）', async () => {
+  const { TRAM_PAVED, tramPavedRuns } = await import('../../src/world/markings.js');
+  const pts = [[0, 0], [10, 0], [20, 0], [30, 0], [40, 0]];
+  const cum = [0, 10, 20, 30, 40];
+  assert.deepEqual(tramPavedRuns(pts, cum, (x) => x > 10 && x < 30), [[0, 10, false], [10, 30, true], [30, 40, false]]);
+  assert.deepEqual(tramPavedRuns(pts, cum, () => false), [[0, 40, false]]);
+  const inBox = (la, lo) => TRAM_PAVED.some((b) => la > b[0] && lo > b[1] && la < b[2] && lo < b[3]);
+  assert.ok(inBox(43.5891, 1.4316), 'Avenue de Muret（写真帖 N09-126）');
+  assert.ok(!inBox(43.5873, 1.4252), 'Boulevard Déodat de Séverac は芝（N08-032）');
+  assert.ok(!inBox(43.5920, 1.4191), 'Boulevard Gabriel Koenigs は芝（M07-041）');
+});

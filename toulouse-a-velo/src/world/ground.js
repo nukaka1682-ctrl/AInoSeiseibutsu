@@ -16,7 +16,7 @@ import { sandPlazaRings } from './parks.js';
 import { LOCKS, lockFrame } from './locks.js';
 import { RaisedIndex, oldTownBase, planStreets, streetSteps, writePrism } from './streets.js';
 import { CAR_ROADS } from './parse.js';
-import { catenaryStations, mergeIntervals, slicePolyline, subtract, tramCrossCuts } from './markings.js';
+import { TRAM_PAVED, catenaryStations, mergeIntervals, slicePolyline, subtract, tramCrossCuts, tramPavedRuns } from './markings.js';
 import { PONT_NEUF_HALF, bridgeGroups, buildAbutments, buildBridges, conditionUnderpasses, pontNeufApproaches, raiseBridgeEnds, setupDecks } from './bridges.js';
 import { DRAPE_LIFT, FLAT_TERRAIN } from './terrain.js';
 import { pitchKind, pitchLines, photoSurfaceFor, trackParts } from './pitches.js';
@@ -1630,6 +1630,12 @@ function* groundDetailSteps(parsed, clip, mats, waterDepthAt, opts) {
   // 架線柱は車道・横断歩道を横切る所（芝を切る所と同じ区間）と高架の車道の下に立てない
   const tramPts = writeCatenary(parsed.rails, clip, W(ORDER.raised + 0.2, 'post', 'raised'), (t) => mergeIntervals(tramCrossCuts(t.pts, carRoads(), nearXs).concat(tramCrossCuts(t.pts, deckRoads()))));
   streetStats.postPts.push(...tramPts);
+  // 舗装の軌道敷（TRAM_PAVED）か
+  const pavedTram = (x, z) => {
+    if (!parsed.proj) return false;
+    const [la, lo] = parsed.proj.unproject(x, z);
+    return TRAM_PAVED.some((b) => la > b[0] && lo > b[1] && la < b[2] && lo < b[3]);
+  };
   for (const r of parsed.rails) {
     if (r.bridge) continue;
     for (const pts of clipPolylineToRect(r.pts, ...clipRect)) {
@@ -1647,8 +1653,15 @@ function* groundDetailSteps(parsed, clip, mats, waterDepthAt, opts) {
         // 高架の車道の下は芝でなくコンクリートの軌道敷（利用者の Street View 225619: A620 の下）
         const under = tramCrossCuts(pts, deckRoads());
         const cuts = mergeIntervals(tramCrossCuts(pts, carRoads(), nearXs).concat(under));
+        const runs = tramPavedRuns(pts, cum, pavedTram);
         for (const [a, b] of subtract(0, cum[cum.length - 1], cuts)) {
-          if (b - a > 0.3) writeRibbon(W(ORDER.marking + 0.7, 'grass'), slicePolyline(pts, cum, a, b), 1.75, 0, GREEN_COLOR.grass, 6);
+          for (const [r0, r1, paved] of runs) {
+            const lo = Math.max(a, r0), hi = Math.min(b, r1);
+            if (hi - lo <= 0.3) continue;
+            // 舗装の軌道敷は淡い灰色のコンクリート（歩道の舗装の模様に灰色を掛ける）
+            if (paved) writeRibbon(W(ORDER.marking + 0.7, 'sidewalk'), slicePolyline(pts, cum, lo, hi), 1.75, 0, c3('#cfc8bc'));
+            else writeRibbon(W(ORDER.marking + 0.7, 'grass'), slicePolyline(pts, cum, lo, hi), 1.75, 0, GREEN_COLOR.grass, 6);
+          }
         }
         for (const [a, b] of under) {
           const lo = Math.max(0, a), hi = Math.min(cum[cum.length - 1], b);
