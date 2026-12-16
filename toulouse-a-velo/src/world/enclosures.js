@@ -113,6 +113,8 @@ export function projectTrees(trees, proj) {
 // （北の端の建物から南の集合住宅まで。parse.js の ROAD_FIXES で通りの線も実際の位置へずらす）。tint: 面の色に掛ける色
 // （擁壁は写真では灰色の粗い漆喰）。rail: 高い側の地面からの高さ（既定は低い側から h、高い側から 1 m の胸壁）
 const LAGANNE_GREY = [0.6, 0.72, 1]; // 漆喰のテクスチャ（ベージュ）を灰色に
+const WAGNER_CONCRETE = [0.97, 0.95, 0.9]; // 打ち放しのコンクリートのテクスチャを、少し黄みの灰色に
+const FENCE = [0.44, 0.47, 0.46]; // 壁の上の鉄の手すり（亜鉛めっきの灰色）
 const FIXED_WALLS = [
   { pts: [[43.595281, 1.435751], [43.5945, 1.435416], [43.594186, 1.43528], [43.593359, 1.434932], [43.593153, 1.434846]], h: 3.2, kind: 'render', tint: LAGANNE_GREY },
   { pts: [[43.595281, 1.435751], [43.595441, 1.435768], [43.596323, 1.436135], [43.59672, 1.436308]], h: 3.2, kind: 'render', tint: LAGANNE_GREY },
@@ -122,6 +124,18 @@ const FIXED_WALLS = [
   // 写真では信号の先まで続く: 航空写真 2024 の塀の影で、病院へ入る脇道（信号）の手前まで延ばし、脇道の先にもう 1 区間
   { pts: [[43.606275, 1.401358], [43.605966, 1.402092], [43.605769, 1.402484], [43.605545, 1.402931], [43.60551, 1.403]], h: 2.5, kind: 'render', tint: [0.95, 0.72, 0.62], rail: 2.5 },
   { pts: [[43.60659, 1.400639], [43.606415, 1.401048]], h: 2.5, kind: 'render', tint: [0.95, 0.72, 0.62], rail: 2.5 },
+  // 写真帖 K07-078〜123（2026 年 4 月）: Boulevard Richard Wagner の川側（北）は、上に並木のある堤防（LiDAR の地形で道より
+  // 3〜4.5 m 高い）。西の端は草の斜面のままで、東経 1.4212 から堤防の裾の、車道の縁から約 1 m の所に灰色がかった
+  // ベージュのコンクリートの壁（上に鉄の手すり）: 初めは低く（K07-093・096）、すぐ約 2 m（K07-081・084・099）。
+  // その先はツタと生け垣で緑の壁（K07-102・116・119・088）、東の端は堤防の上の遊歩道を支える高さ約 3.5 m の擁壁
+  // （K07-103・121）と、曲がり角の手前の手すりの壁（K07-104）。線は車道の中心線から川の側へ 4.6 m（航空写真）。
+  // low: 高さ h を壁の足元の地面から測る（堤防の裾の壁は、後ろの高い地面に胸壁をのせた高さにしない）。fence: 上の鉄の手すりの高さ、
+  // concrete: 笠木も瓦でなくコンクリート
+  { pts: [[43.603753, 1.4212], [43.603688, 1.421586], [43.603669, 1.4217]], h: 1.3, kind: 'render', tint: WAGNER_CONCRETE, low: true, fence: 1.0, concrete: true },
+  { pts: [[43.603669, 1.4217], [43.603573, 1.422254], [43.603462, 1.422817], [43.603445, 1.4229]], h: 2.1, kind: 'render', tint: WAGNER_CONCRETE, low: true, fence: 1.0, concrete: true },
+  { pts: [[43.603445, 1.4229], [43.603397, 1.423129], [43.603293, 1.423625], [43.603276, 1.4237]], h: 2.2, kind: 'render', tint: [0.42, 0.58, 0.3], low: true, concrete: true },
+  { pts: [[43.603276, 1.4237], [43.603171, 1.424162], [43.603124, 1.4243]], h: 3.2, kind: 'render', tint: WAGNER_CONCRETE, rail: 0.3, concrete: true },
+  { pts: [[43.603124, 1.4243], [43.603107, 1.424348], [43.603045, 1.42447]], h: 2.4, kind: 'render', tint: WAGNER_CONCRETE, low: true, fence: 1.0, concrete: true },
 ];
 // 写真で決めた塀に沿う LiDAR の塀（同じ塀の測りの切れ端。レンガの短い高い塀になって、漆喰の塀の先に立っていた）は除く:
 // 中点が写真の塀の線から FIXED_NEAR m 以内で、向きが 30° 以内（Purpan の塀の脇の 6.8 m の切れ端は線から 4 m）
@@ -165,7 +179,7 @@ export function fixedWalls(proj, bounds = null) {
     for (let i = 0; i + 1 < p.length; i++) {
       const mx = (p[i][0] + p[i + 1][0]) / 2, mz = (p[i][1] + p[i + 1][1]) / 2;
       if (bounds && !(mx >= bounds.minX && mx < bounds.maxX && mz >= bounds.minZ && mz < bounds.maxZ)) continue;
-      out.push([p[i][0], p[i][1], p[i + 1][0], p[i + 1][1], w.h, w.kind, { tint: w.tint, rail: w.rail }]);
+      out.push([p[i][0], p[i][1], p[i + 1][0], p[i + 1][1], w.h, w.kind, { tint: w.tint, rail: w.rail, low: w.low, fence: w.fence, concrete: w.concrete }]);
     }
   }
   return out;
@@ -177,8 +191,9 @@ export function buildEnclosures(segs, materials, collision = null, terrain = nul
   const o = { drape: terrain, lift: -0.05 }; // 少し地面に埋める（地面の細かい凹凸で浮かないように）
   const brick = new MeshWriter(o), render = new MeshWriter(o), cap = new MeshWriter(o);
   const sloped = terrain && !terrain.flat;
-  const plain = sloped ? { brick: new MeshWriter(), render: new MeshWriter(), cap: new MeshWriter(), fill: new MeshWriter(), hedge: new MeshWriter(), nocap: new MeshWriter() } : null;
-  for (const [ax, az, bx, bz, h, kind, { tint, rail } = {}] of segs) {
+  const plain = sloped ? { brick: new MeshWriter(), render: new MeshWriter(), cap: new MeshWriter(), fill: new MeshWriter(), hedge: new MeshWriter(), nocap: new MeshWriter(), concrete: new MeshWriter() } : null;
+  const metal = new MeshWriter(); // 壁の上の鉄の手すり（写真で決めた塀の fence）
+  for (const [ax, az, bx, bz, h, kind, { tint, rail, low, fence, concrete } = {}] of segs) {
     const L = Math.hypot(bx - ax, bz - az);
     if (L < 0.5) continue;
     // 塀の面: kind（'render' | 'brick'）が決まっていなければ 4 本に 3 本はレンガ
@@ -205,7 +220,12 @@ export function buildEnclosures(segs, materials, collision = null, terrain = nul
       // 地形の上: 地面にそのまま沿わせると、段差（河岸・土手）を斜めに横切る塀の上端が 5 m の格子ごとにのこぎりの歯になる。
       // 上端はなめらかな線（wallProfile）、下端は地面より下まで（地面に隠れる）の普通の面で作る
       const seed = Math.floor(ax * 3.1) * 7919 + Math.floor(az * 2.3);
-      writeSlopedWall(pick(seed) ? plain.render : plain.brick, plain.cap, wallProfile(terrain, ax, az, bx, bz, h, rail ? { rail } : undefined), seed, plain.fill, undefined, tint);
+      // low: 高さは足元の地面から h（土留めとみなさず、高い側に胸壁をのせた高さにしない）
+      const P = wallProfile(terrain, ax, az, bx, bz, h, low ? { rail: h, retain: Infinity } : rail ? { rail } : undefined);
+      // concrete: 打ち放しのコンクリートの壁で、笠木も瓦でなく同じコンクリート（写真帖 K07-084・099）
+      const face = concrete ? plain.concrete : pick(seed) ? plain.render : plain.brick;
+      writeSlopedWall(face, concrete ? plain.concrete : plain.cap, P, seed, plain.fill, undefined, tint, concrete ? (tint || [1, 1, 1]).map((v) => v * 0.94) : CAP);
+      if (fence) writeFence(metal, P, fence);
       if (collision) collision.addSegment(ax, az, bx, bz);
       continue;
     }
@@ -238,12 +258,15 @@ export function buildEnclosures(segs, materials, collision = null, terrain = nul
       const l = Math.hypot(ex2, ez2) || 1;
       cap.quad(at(i, top), at(j, top), at(j, h), at(i, h), [ez2 / l, 0, -ex2 / l], [0, 0], [l / 1.6, 0], [l / 1.6, 0.06], [0, 0.06], CAP);
     }
+    if (fence) writeFence(metal, [{ x: ax, z: az, top: h }, { x: bx, z: bz, top: h }], fence);
     if (collision) collision.addSegment(ax, az, bx, bz);
   }
   const group = new THREE.Group();
   group.name = 'enclosure-walls';
   const list = [[brick, materials.enclosureBrick], [render, materials.enclosureRender], [cap, materials.roof]];
   if (plain) list.push([plain.brick, materials.enclosureBrick], [plain.render, materials.enclosureRender], [plain.cap, materials.roof], [plain.fill, materials.enclosureRender], [plain.hedge, materials.enclosureRender]);
+  if (plain) list.push([plain.concrete, materials.enclosureConcrete || materials.enclosureRender]);
+  if (materials.monumentMetal) list.push([metal, materials.monumentMetal]);
   for (const [w, material] of list) {
     if (w.empty) continue;
     const m = new THREE.Mesh(w.toGeometry(), material);
@@ -289,6 +312,36 @@ export function wallProfile(terrain, ax, az, bx, bz, h, { step = 2, win = 4, rai
   return pts;
 }
 
+// 壁の上の鉄の手すり（写真帖 K07-084・099: 笠木の上に高さ約 1 m の、縦の細い桟の並ぶ亜鉛めっきの手すり）。
+// P: wallProfile の点（top: 笠木の上端の y）、height: 手すりの高さ。桟は 0.16 m おき、支柱は 2 m おき、上と下に横の棒
+export function writeFence(w, P, height) {
+  const box = (x0, z0, x1, z1, y0a, y0b, y1a, y1b, t) => {
+    // a→b の線に沿う、幅 t の角材（y0: 下端、y1: 上端。a 側と b 側で違ってよい）。上と両側の面
+    const L = Math.hypot(x1 - x0, z1 - z0) || 1, nx = (-(z1 - z0) / L) * t / 2, nz = ((x1 - x0) / L) * t / 2;
+    for (const s of [1, -1]) {
+      w.quad([x0 + nx * s, y0a, z0 + nz * s], [x1 + nx * s, y0b, z1 + nz * s], [x1 + nx * s, y1b, z1 + nz * s], [x0 + nx * s, y1a, z0 + nz * s],
+        [nx * s, 0, nz * s], [0, 0], [1, 0], [1, 1], [0, 1], FENCE);
+    }
+    w.quad([x0 + nx, y1a, z0 + nz], [x1 + nx, y1b, z1 + nz], [x1 - nx, y1b, z1 - nz], [x0 - nx, y1a, z0 - nz], [0, 1, 0], [0, 0], [1, 0], [1, 1], [0, 1], FENCE);
+  };
+  let carry = 0;
+  for (let i = 0; i + 1 < P.length; i++) {
+    const p = P[i], q = P[i + 1], d = Math.hypot(q.x - p.x, q.z - p.z);
+    if (d < 1e-6) continue;
+    const ux = (q.x - p.x) / d, uz = (q.z - p.z) / d;
+    // 上の棒・下の棒（笠木の 8 cm 上）
+    box(p.x, p.z, q.x, q.z, p.top + height - 0.05, q.top + height - 0.05, p.top + height, q.top + height, 0.05);
+    box(p.x, p.z, q.x, q.z, p.top + 0.08, q.top + 0.08, p.top + 0.12, q.top + 0.12, 0.03);
+    for (let s = carry; s < d; s += 0.16) {
+      const t = s / d, x = p.x + (q.x - p.x) * t, z = p.z + (q.z - p.z) * t, y = p.top + (q.top - p.top) * t;
+      const post = Math.abs(((s + i * 0.37) % 2) - 1) > 0.92; // おおよそ 2 m おきに太い支柱
+      const r = post ? 0.03 : 0.009;
+      box(x - ux * r, z - uz * r, x + ux * r, z + uz * r, y, y, y + height - 0.05, y + height - 0.05, post ? 0.05 : 0.018);
+    }
+    carry = (carry + Math.ceil((d - carry) / 0.16) * 0.16) - d;
+  }
+}
+
 // wallProfile の点で塀を書く（地形の上。w: 壁の面、cap: 笠木）
 // 塀の面の色（塀ごとに少し変える）。tint があれば掛ける
 function wallColor(seed, tint) {
@@ -297,7 +350,7 @@ function wallColor(seed, tint) {
   return tint ? c.map((v, i) => v * tint[i]) : c;
 }
 
-function writeSlopedWall(w, cap, P, seed, fillW = null, reach = 5.5, tint = null) {
+function writeSlopedWall(w, cap, P, seed, fillW = null, reach = 5.5, tint = null, capColor = CAP) {
   const color = wallColor(seed, tint);
   const u0 = hash01(seed, 5) * 4;
   const A = P[0], Z = P[P.length - 1], L = Math.hypot(Z.x - A.x, Z.z - A.z);
@@ -315,10 +368,10 @@ function writeSlopedWall(w, cap, P, seed, fillW = null, reach = 5.5, tint = null
     const cx = nx * 1.4, cz = nz * 1.4, ea = i === 0 ? 0.05 : 0, eb = i + 2 === P.length ? 0.05 : 0;
     const c = [[p.x - ux * ea + cx, p.z - uz * ea + cz, p.top], [q.x + ux * eb + cx, q.z + uz * eb + cz, q.top], [q.x + ux * eb - cx, q.z + uz * eb - cz, q.top], [p.x - ux * ea - cx, p.z - uz * ea - cz, p.top]];
     const at = (j, dy = 0) => [c[j][0], c[j][2] + dy, c[j][1]];
-    cap.quad(at(0), at(1), at(2), at(3), [0, 1, 0], [s0 / 1.6, 0], [s1 / 1.6, 0], [s1 / 1.6, 0.35], [s0 / 1.6, 0.35], CAP);
+    cap.quad(at(0), at(1), at(2), at(3), [0, 1, 0], [s0 / 1.6, 0], [s1 / 1.6, 0], [s1 / 1.6, 0.35], [s0 / 1.6, 0.35], capColor);
     for (const [j0, j1] of [[0, 1], [2, 3]]) {
       const ex2 = c[j1][0] - c[j0][0], ez2 = c[j1][1] - c[j0][1], l = Math.hypot(ex2, ez2) || 1;
-      cap.quad(at(j0, -0.12), at(j1, -0.12), at(j1), at(j0), [ez2 / l, 0, -ex2 / l], [0, 0], [l / 1.6, 0], [l / 1.6, 0.06], [0, 0.06], CAP);
+      cap.quad(at(j0, -0.12), at(j1, -0.12), at(j1), at(j0), [ez2 / l, 0, -ex2 / l], [0, 0], [l / 1.6, 0], [l / 1.6, 0.06], [0, 0.06], capColor);
     }
     // 土留めの上の平らな面（盛り土の側。地面より 2 cm 下なので、平らな所では地面・歩道に隠れる）
     if (fillW && p.fill && q.fill && p.fill.s === q.fill.s) {
@@ -339,6 +392,6 @@ function writeSlopedWall(w, cap, P, seed, fillW = null, reach = 5.5, tint = null
     const e = 0.05 * s, cx = nx * 1.4, cz = nz * 1.4;
     const c = j0 === 3 ? [[p.x + e * ux - cx, p.z + e * uz - cz], [p.x + e * ux + cx, p.z + e * uz + cz]] : [[p.x + e * ux + cx, p.z + e * uz + cz], [p.x + e * ux - cx, p.z + e * uz - cz]];
     cap.quad([c[0][0], p.top - 0.12, c[0][1]], [c[1][0], p.top - 0.12, c[1][1]], [c[1][0], p.top, c[1][1]], [c[0][0], p.top, c[0][1]], [ux * s, 0, uz * s],
-      [0, 0], [0.5, 0], [0.5, 0.06], [0, 0.06], CAP);
+      [0, 0], [0.5, 0], [0.5, 0.06], [0, 0.06], capColor);
   }
 }

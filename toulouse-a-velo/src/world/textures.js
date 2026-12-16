@@ -93,7 +93,39 @@ export function makePlainWallTexture() {
 export function makeEnclosureTexture(kind) {
   const S = 512, ppm = S / 4;
   const [c, ctx] = canvas(S, S);
-  const rnd = mulberry32(kind === 'brick' ? 21 : 22);
+  const rnd = mulberry32(kind === 'brick' ? 21 : kind === 'concrete' ? 23 : 22);
+  if (kind === 'concrete') {
+    // 打ち放しのコンクリート（写真帖 K07-084・099・103: Boulevard Richard Wagner の堤防の壁。明るい灰色がかったベージュで、
+    // 型枠の横の継ぎ目、ところどころの染み、上からの黒い雨だれ）。色は頂点カラーで掛ける
+    ctx.fillStyle = '#d9d5cb';
+    ctx.fillRect(0, 0, S, S);
+    for (let i = 0; i < 50; i++) {
+      const r = 30 + rnd() * 110, x = rnd() * S, y = rnd() * S;
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, rnd() < 0.55 ? 'rgba(110,105,95,0.13)' : 'rgba(250,248,240,0.12)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+    for (let i = 0; i < S * 10; i++) {
+      ctx.fillStyle = rnd() < 0.5 ? 'rgba(70,65,60,0.1)' : 'rgba(255,255,250,0.12)';
+      ctx.fillRect(rnd() * S, rnd() * S, 1, 1);
+    }
+    // 型枠の継ぎ目（約 1 m おきの横の線と、2 m おきの縦の線）
+    ctx.fillStyle = 'rgba(90,85,78,0.22)';
+    for (let y = ppm; y < S; y += ppm) ctx.fillRect(0, y, S, 2);
+    for (let x = 0; x < S; x += ppm * 2) ctx.fillRect(x, 0, 2, S);
+    // 上からの雨だれ（黒く長い筋）
+    for (let i = 0; i < 26; i++) {
+      const x = rnd() * S, len = (0.6 + rnd() * 2.2) * ppm, top = rnd() * S * 0.5;
+      const sg = ctx.createLinearGradient(0, top, 0, top + len);
+      sg.addColorStop(0, 'rgba(45,42,38,0.26)');
+      sg.addColorStop(1, 'rgba(45,42,38,0)');
+      ctx.fillStyle = sg;
+      ctx.fillRect(x, top, 2 + rnd() * 14, len);
+    }
+    return toTexture(c);
+  }
   brickWall(ctx, S, S, ppm, rnd, {
     bricks: ['#c58a68', '#cc9471', '#b97c5a', '#d29e7e', '#bf835f', '#b27556', '#cd9374', '#bd8463'],
     mortar: '#cdb99b',
@@ -906,6 +938,7 @@ export function makeTextures() {
     plain: makePlainWallTexture(),
     enclosureBrick: makeEnclosureTexture('brick'),
     enclosureRender: makeEnclosureTexture('render'),
+    enclosureConcrete: makeEnclosureTexture('concrete'),
     roof: makeRoofTileTexture(),
     genoise: makeGenoiseTexture(),
     flatRoof: makeNoiseTexture({ base: '#ffffff', spots: ['#777', '#999', '#555'], seed: 4, count: 3000, alpha: 0.3 }),

@@ -68,3 +68,29 @@ test('写真で決めた塀に沿う LiDAR の塀の切れ端は除く（Purpan 
   assert.ok(!out.includes(piece));
   assert.ok(out.includes(far) && out.includes(across));
 });
+
+test('堤防の裾の壁（Boulevard Richard Wagner）: low は足元の地面から h（後ろの堤防の上に胸壁をのせない）、fence は上に鉄の手すり', async () => {
+  const { fixedWalls, writeFence } = await import('../../src/world/enclosures.js');
+  const { MeshWriter } = await import('../../src/world/meshwriter.js');
+  const { LocalProjection } = await import('../../src/geo.js');
+  // 北（z < 0）の 6 m 先は 4 m 高い堤防。低い壁にしないと、土留めとみなして堤防 + 胸壁の高さ（5 m）になる
+  const levee = { flat: false, h: (x, z) => (z <= -6 ? 4 : z >= -1 ? 0 : (4 * (-1 - z)) / 5) };
+  for (const p of wallProfile(levee, -20, 0, 20, 0, 2.1, { rail: 2.1, retain: Infinity })) assert.ok(Math.abs(p.top - 2.1) < 1e-9, `上端 ${p.top}`);
+  assert.ok(wallProfile(levee, -20, 0, 20, 0, 2.1).every((p) => p.top > 4), '既定は土留め');
+  // 写真で決めた壁に low・fence が付く
+  const proj = new LocalProjection(43.6035, 1.4225);
+  const wag = fixedWalls(proj).filter((w) => w[6].fence);
+  assert.ok(wag.length >= 4 && wag.every((w) => w[6].low && w[6].concrete && w[5] === 'render'));
+  // 手すり: 上の棒と 0.16 m おきの桟（10 m で約 63 本）。手すりの上端は笠木 + 高さ
+  const w = new MeshWriter();
+  writeFence(w, [{ x: 0, z: 0, top: 2 }, { x: 10, z: 0, top: 2.5 }], 1);
+  const g = w.toGeometry(), pos = g.getAttribute('position');
+  let top = -Infinity;
+  for (let i = 0; i < pos.count; i++) top = Math.max(top, pos.getY(i));
+  assert.ok(Math.abs(top - 3.5) < 1e-6, `手すりの上端 ${top}`);
+  assert.ok(pos.count / 18 > 60 && pos.count / 18 < 70, `桟の数 ${pos.count / 18}`);
+  // メッシュ: 手すりは金属の材質で
+  const mats = { enclosureBrick: {}, enclosureRender: {}, roof: {}, monumentMetal: { metal: true } };
+  const grp = buildEnclosures([[-20, 0, 20, 0, 2.1, 'render', { low: true, fence: 1 }]], mats, null, levee);
+  assert.ok(grp.children.some((m) => m.material === mats.monumentMetal));
+});

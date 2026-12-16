@@ -393,6 +393,12 @@ test('写真で決めた道の補正: 通りの名前・場所・データの値
   assert.equal(roadFix(psp, [43.6009418, 1.4339044], [43.6007063, 1.4337362]).oneway, '-1');
   assert.equal(roadFix({ ...psp, name: 'Pont Saint-Pierre', bridge: 'yes' }, [43.6012428, 1.4341203], [43.6031534, 1.4354973]).lanes, '1');
   assert.equal(roadFix({ ...psp, name: 'Place Saint-Pierre' }, [43.6012428, 1.4341203], [43.6031534, 1.4354973]), null);
+  // Boulevard Richard Wagner: 川（北）の側には止めない。way の向きによらず南の側
+  const wag = { highway: 'tertiary', name: 'Boulevard Richard Wagner', width: '7', lanes: '2' };
+  assert.equal(roadFix(wag, [43.60373, 1.421082], [43.603357, 1.423113]).parkSide, 'right', '東向きの way の右が南');
+  assert.equal(roadFix(wag, [43.603357, 1.423113], [43.60373, 1.421082]).parkSide, 'left', '西向きの way の左が南');
+  assert.equal(roadFix(wag, [43.603011, 1.424438], [43.60255, 1.425094]).parkSide, 'right', '南東へ曲がる区間: 進む向きの右が南西');
+  assert.equal(roadFix(wag, [43.6066, 1.4141], [43.6068, 1.4139]), null, 'Amidonniers の側の区間は直さない');
   // 高架の上から Place Lange へ下りる、そこには無い道（IGN）だけを捨てる
   const { dropRoad } = await import('../../src/world/parse.js');
   assert.equal(dropRoad({ highway: 'residential' }, [43.600942, 1.433904], [43.600887, 1.434023]), true);

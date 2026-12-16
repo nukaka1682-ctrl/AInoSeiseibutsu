@@ -633,6 +633,7 @@ export function createBuildingMaterials(tex) {
     church: useFloodlight(useContactShade(std(tex.church)), 'mix(1.0, 0.35, smoothstep(0.0, 1.6, v))'),
     enclosureBrick: std(tex.enclosureBrick, { roughness: 0.95 }), // 敷地の塀（レンガ）
     enclosureRender: std(tex.enclosureRender, { roughness: 0.95 }), // 敷地の塀（漆喰）
+    enclosureConcrete: std(tex.enclosureConcrete, { roughness: 0.95 }), // 堤防の壁（打ち放しのコンクリート）
     roof: std(tex.roof, { roughness: 0.85 }),
     genoise: std(tex.genoise, { roughness: 0.9 }), // 軒の génoise（漆喰に丸瓦の端の列）
     flat: std(tex.flatRoof),

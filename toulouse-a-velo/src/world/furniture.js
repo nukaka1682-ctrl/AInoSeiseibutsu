@@ -392,7 +392,8 @@ export function planFurniture({ parsed, plan, clip, curbs = [], inOldTown = () =
     const lane = lay && (right ? lay.right : lay.left);
     const mode = lane ? null : parkMode(road, curbAt(rows, (s0 + s1) / 2).e);
     if (mode && !road.bridge) {
-      if (mode === 'both' || (road.parkSide ? road.parkSide === 'right' : hash01(id, 60) < 0.5) === right) {
+      // 駐車する側が写真で決まっている道（parkSide）は、両側に止められる幅でもその側だけ
+      if (road.parkSide ? (road.parkSide === 'right') === right : mode === 'both' || (hash01(id, 60) < 0.5) === right) {
         const kerb = mode === 'kerb', walk = mode === 'walk';
         // 縁石の車道側の縁から車の中心まで（車道の側へ。walk は縁石の外の舗装の上なので負）
         const off = walk ? -(CURB_W + CURB_GAP + CAR_W / 2) : kerb ? -KERB_OVER + CAR_W / 2 : CURB_GAP + CAR_W / 2;

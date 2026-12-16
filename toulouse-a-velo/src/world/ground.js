@@ -21,7 +21,7 @@ import { PONT_NEUF_HALF, bridgeGroups, buildAbutments, buildBridges, conditionUn
 import { DRAPE_LIFT, FLAT_TERRAIN } from './terrain.js';
 import { pitchKind, pitchLines, photoSurfaceFor, trackParts } from './pitches.js';
 import { buildFarTerrain, createTerrainMaterials, splitGeometry, TERRAIN_ORDER } from './terrainmesh.js';
-import { conditionRoads, despike, sharpenQuays, SMOOTH_ZONES, smoothZones, WALK_DEF } from './terraincond.js';
+import { conditionRoads, despike, sharpenQuays, sinkRiverBeds, SMOOTH_ZONES, smoothZones, WALK_DEF } from './terraincond.js';
 import { fillManualHeights, flattenManualQuays, manualChains, manualLawns, nearManualQuay, quayChains, quaySegments } from './quays.js';
 import { buildMetroEntrances, chooseEntrances, createMetroMaterials, fillMetroPits, orientRamps, projectEntrances, writeEntranceMasks } from './metro.js';
 
@@ -973,6 +973,8 @@ export function buildGroundBase(parsed, rect, mats, terrain = FLAT_TERRAIN, layo
     }
     despike(T);
     conditionUnderpasses(T, parsed.roads, inWater); // 高架の下の擁壁の足元を道の高さに（bridges.js）
+    // 水の中の、岸から延ばした地面の尾根（水面に芝の細い三角形が見えた）を水面のすぐ上まで下げる。噴水の水盤は小さいので触らない
+    sinkRiverBeds(T, water.filter((a) => a.kind !== 'fountain'));
   }
   if (!T.flat && T.quayWalls.length) group.add(buildQuayWalls(T.quayWalls, mats, parsed.proj));
   if (!T.flat && (T.metro.length || T.voids?.length)) {

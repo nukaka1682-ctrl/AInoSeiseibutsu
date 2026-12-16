@@ -549,6 +549,77 @@ export function segmentsCross(ax, az, bx, bz, cx, cz, dx, dz) {
 // 距離の走査（前向き）の近傍 [dr, dc, 重み]。後ろ向きは符号を反対に
 const CHAMFER_A = [[0, -1, 1], [-1, -1, Math.SQRT2], [-1, 0, 1], [-1, 1, Math.SQRT2]];
 
+// 川・運河・池の底: 地形モデルの水面の格子点は「岸から延ばした」高さ（data/terrainbake.js）で、岸のこぶ（堤防の坂道・橋の端）が
+// 水の中まで尾根のように延びる。尾根は水の穴（ground.js の water-mask: 地面 + 0.5 m を辺 4〜15 m の三角形で張る）を突き抜け、
+// 水面に芝の細い三角形が並んで見えた（Boulevard Richard Wagner の前のガロンヌ川。幅 6 m・高さ 3.5 m の尾根が岸から川の中まで）。
+// 水の中の地面は穴の下で見えないので、岸（水の外の格子点）から keep マスより内側の格子点を水面 + lift m まで下げる（上げはしない）。
+// 岸の際の点は残す（岸壁の上端を延ばした高さ。岸の格子のマスの中で地面が岸の高さのまま水の縁まで届くように）。
+// areas: 水域（outer・holes は [x, z] の輪）、levelAt(x, z): 水面の y。戻り値: 下げた格子点の数
+export function sinkRiverBeds(terrain, areas, { keep = 1.5, lift = 0.3, levelAt = (x, z) => terrain.waterLevel(x, z) } = {}) {
+  if (!terrain || terrain.flat || !areas?.length) return 0;
+  const g = terrain.near, D = g.data, cols = g.cols, rows = g.rows, DAT = terrain.datum;
+  let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+  for (const a of areas) {
+    for (const [x, z] of a.outer) {
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+      minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+    }
+  }
+  const c0 = Math.max(0, Math.floor(g.ax * minX + g.bx) - 2), c1 = Math.min(cols - 1, Math.ceil(g.ax * maxX + g.bx) + 2);
+  const r0 = Math.max(0, Math.floor(g.az * minZ + g.bz) - 2), r1 = Math.min(rows - 1, Math.ceil(g.az * maxZ + g.bz) + 2);
+  if (c1 - c0 < 2 || r1 - r0 < 2) return 0;
+  const W = c1 - c0 + 1, H = r1 - r0 + 1;
+  const wet = new Uint8Array(W * H);
+  // 水域ごとに偶奇の規則で塗る（橋の下を埋めたパッチなど、重なる水域どうしで打ち消さないように）。行ごとに輪の辺と横線の交点
+  for (const a of areas) {
+    const cross = new Map();
+    for (const ring of [a.outer, ...(a.holes || [])]) {
+      for (let i = 0; i < ring.length; i++) {
+        const p = ring[i], q = ring[(i + 1) % ring.length];
+        const pc = g.ax * p[0] + g.bx - c0, pr = g.az * p[1] + g.bz - r0, qc = g.ax * q[0] + g.bx - c0, qr = g.az * q[1] + g.bz - r0;
+        if (pr === qr) continue;
+        for (let r = Math.max(0, Math.ceil(Math.min(pr, qr))); r <= Math.min(H - 1, Math.floor(Math.max(pr, qr))); r++) {
+          if ((pr <= r) === (qr <= r)) continue; // 半開区間（頂点を 2 度数えない）
+          const c = pc + ((r - pr) * (qc - pc)) / (qr - pr);
+          if (!cross.has(r)) cross.set(r, []);
+          cross.get(r).push(c);
+        }
+      }
+    }
+    for (const [r, xs] of cross) {
+      xs.sort((u, v) => u - v);
+      for (let i = 0; i + 1 < xs.length; i += 2) {
+        for (let c = Math.max(0, Math.ceil(xs[i])); c <= Math.min(W - 1, Math.floor(xs[i + 1])); c++) wet[r * W + c] = 1;
+      }
+    }
+  }
+  // 岸（乾いた格子点）からの距離（マス。8 近傍の 2 回の走査）
+  const dist = new Float32Array(W * H);
+  for (let k = 0; k < W * H; k++) dist[k] = wet[k] ? 1e9 : 0;
+  const relax = (r, c, dr, dc, w) => {
+    const rr = r + dr, cc = c + dc;
+    if (rr < 0 || cc < 0 || rr >= H || cc >= W) return;
+    const v = dist[rr * W + cc] + w;
+    if (v < dist[r * W + c]) dist[r * W + c] = v;
+  };
+  for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) if (wet[r * W + c]) for (const [dr, dc, w] of CHAMFER_A) relax(r, c, dr, dc, w);
+  for (let r = H - 1; r >= 0; r--) for (let c = W - 1; c >= 0; c--) if (wet[r * W + c]) for (const [dr, dc, w] of CHAMFER_A) relax(r, c, -dr, -dc, w);
+  let n = 0;
+  for (let r = 0; r < H; r++) {
+    for (let c = 0; c < W; c++) {
+      if (dist[r * W + c] < keep) continue;
+      const k = (r + r0) * cols + c + c0, v = D[k];
+      if (Number.isNaN(v)) continue;
+      const y = levelAt(nodeX(g, c + c0), nodeZ(g, r + r0)) + DAT + lift;
+      if (Number.isFinite(y) && v > y) {
+        D[k] = y;
+        n++;
+      }
+    }
+  }
+  return n;
+}
+
 // 1 点だけの穴・とげ: 4 近傍のどれよりも min m 以上低い（高い）格子点を 8 近傍の中央値に戻す。車道（roadW）と岸壁（quayMask）は触らない。
 // 戻り値: 直した点の数
 export function despike(terrain, { min = 1, roadMax = 0.3 } = {}) {

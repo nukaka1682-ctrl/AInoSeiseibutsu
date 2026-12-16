@@ -100,6 +100,9 @@ const ROAD_FIXES = [
   // 一方通行（Le Journal Toulousain「le pont Saint-Pierre définitivement à sens unique」。夏は車を止めて歩行者・自転車だけ）。
   // データは両方向 2 車線（IGN）・向きなし（OSM の橋と斜路）。along: 車の進む向き [緯度, 経度] の符号（逆向きの way は oneway=-1）
   { name: /Pont Saint[- ]Pierre/i, box: [43.5978, 1.4316, 43.6034, 1.4358], along: [1, 1], fix: { oneway: 'yes', lanes: '1' } },
+  // 写真帖 K07-081〜121（2026 年 4 月）: Boulevard Richard Wagner の川側（北）は堤防の裾の壁が車道の縁まで来て、駐車はない。
+  // 車は南（建物の側）にだけ止まる。データは幅 7 m で、両側に駐車していた。park: 駐車する側 [緯度, 経度] の向き（way の向きによらない）
+  { name: /^Boulevard Richard Wagner$/i, box: [43.6026, 1.4200, 43.6040, 1.4252], park: [-1, 0], fix: {} },
 ];
 // tags: 道のタグ、a・b: 道の両端 [緯度, 経度]（一方通行は進む向きの順）
 export function roadFix(tags, a, b) {
@@ -109,11 +112,13 @@ export function roadFix(tags, a, b) {
     if (!f.name.test(tags.name) || lat < f.box[0] || lon < f.box[1] || lat > f.box[2] || lon > f.box[3]) continue;
     if ((f.when && !f.when(tags)) || (f.west && !(b[1] < a[1]))) continue;
     if (f.along) return (b[0] - a[0]) * f.along[0] + (b[1] - a[1]) * f.along[1] * 0.72 >= 0 ? f.fix : { ...f.fix, oneway: '-1' };
+    // 進む向き (東, 北) = (dx, dy) の右は (dy, -dx)。駐車する側の向きとの内積が正なら右
+    if (f.park) return { ...f.fix, parkSide: (b[0] - a[0]) * f.park[1] - (b[1] - a[1]) * 0.72 * f.park[0] >= 0 ? 'right' : 'left' };
     return f.fix;
   }
   return null;
 }
-const FIX_NAMES = /Grande[- ]Bretagne|^Rue Laganne$|Pont Saint[- ]Pierre/i; // 補正のある通り（両端の緯度・経度を求めるのはこの通りだけ）
+const FIX_NAMES = /Grande[- ]Bretagne|^Rue Laganne$|Pont Saint[- ]Pierre|^Boulevard Richard Wagner$/i; // 補正のある通り（両端の緯度・経度を求めるのはこの通りだけ）
 
 // 地図の建物の一部を別の建物に分けて高さを直す（表面モデル・航空写真で確かめた）。at [緯度, 経度] を含む建物の、
 // box [南, 西, 北, 東] に入る部分を tags の建物にする（残りは元のまま）

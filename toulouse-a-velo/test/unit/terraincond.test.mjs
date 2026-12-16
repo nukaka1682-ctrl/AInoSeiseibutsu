@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DATUM, LATTICE, Terrain } from '../../src/world/terrain.js';
-import { cleanProfile, conditionRoads, despike, extendHeights, fitDeckEnds, segmentsCross, sharpenQuays, WALK_DEF } from '../../src/world/terraincond.js';
+import { cleanProfile, conditionRoads, despike, extendHeights, fitDeckEnds, segmentsCross, sharpenQuays, sinkRiverBeds, WALK_DEF } from '../../src/world/terraincond.js';
 import { DECK_TOP, deckEdgeBlocked, surfaceFns } from '../../src/world/terrain.js';
 import { abutmentWalls, setupDecks } from '../../src/world/bridges.js';
 import { latticeFor } from '../../src/data/terrainbake.js';
@@ -278,4 +278,22 @@ test('でこぼこをならす所（SMOOTH_ZONES）: 5 m の格子の穴と山�
   const S = synth((x) => 140 + 0.02 * x);
   smoothZones(S, [{ c: P.unproject(0, 0), r: 50 }], P);
   for (const x of [-30, 0, 30]) assert.ok(Math.abs(S.h(x, 0) - (140 + 0.02 * x - DATUM)) < 0.02);
+});
+
+test('水の中の地面: 岸から延ばした尾根を水面のすぐ上まで下げ、岸の際の格子点は残す', () => {
+  // 川（z > 0、東西 600 m）: 岸は y = −5、川の中は岸から延ばした −5 に、x = 0 の幅 6 m・高さ 3.5 m の尾根
+  const T = synth((x, z) => DATUM - 5 + (z > 0 ? 3.5 * Math.max(0, 1 - Math.abs(x) / 6) : 0));
+  const river = { kind: 'river', outer: [[-300, 0.5], [300, 0.5], [300, 200], [-300, 200]], holes: [] };
+  const n = sinkRiverBeds(T, [river], { levelAt: () => -6.5 });
+  assert.ok(n > 100, `下げた点 ${n}`);
+  for (const z of [30, 100, 170]) {
+    assert.ok(Math.abs(T.h(0, z) - -6.2) < 1e-3, `尾根 ${z}: ${T.h(0, z)}`);
+    assert.ok(Math.abs(T.h(50, z) - -6.2) < 1e-3, `川の中 ${z}`);
+  }
+  assert.ok(Math.abs(T.h(50, 2) - -5) < 1e-6, '岸の際は残す');
+  assert.ok(Math.abs(T.h(0, -20) - -5) < 1e-6, '陸は触らない');
+  // 水面が地面より上なら上げない
+  const U = synth(() => DATUM - 5);
+  sinkRiverBeds(U, [river], { levelAt: () => -3 });
+  assert.ok(Math.abs(U.h(0, 100) - -5) < 1e-6, '上げない');
 });
