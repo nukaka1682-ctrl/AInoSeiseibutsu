@@ -94,3 +94,37 @@ test('堤防の裾の壁（Boulevard Richard Wagner）: low は足元の地面�
   const grp = buildEnclosures([[-20, 0, 20, 0, 2.1, 'render', { low: true, fence: 1 }]], mats, null, levee);
   assert.ok(grp.children.some((m) => m.material === mats.monumentMetal));
 });
+
+test('生け垣の縦断面: 0.5 m ごとに分け、上端は刈り込みのゆるいでこぼこ（±7 cm）、端の位置は変えない', async () => {
+  const { hedgeProfile } = await import('../../src/world/enclosures.js');
+  const P = [{ x: 0, z: 0, base: 1, top: 2 }, { x: 2, z: 0, base: 1, top: 2.2 }, { x: 4, z: 0, base: 1, top: 2 }];
+  const H = hedgeProfile(P, 5);
+  assert.equal(H.length, 9);
+  assert.deepEqual([H[0].x, H.at(-1).x], [0, 4]);
+  for (const p of H) {
+    const lin = p.x <= 2 ? 2 + 0.1 * p.x : 2.2 - 0.1 * (p.x - 2);
+    assert.ok(Math.abs(p.top - lin) <= 0.07 + 1e-9 && p.base === 1, `${p.x}: ${p.top}`);
+  }
+  assert.ok(new Set(H.map((p) => (p.top - (p.x <= 2 ? 2 + 0.1 * p.x : 2.2 - 0.1 * (p.x - 2))).toFixed(3))).size > 4, 'でこぼこ');
+});
+
+test('庭の塀の上の格子柵: 塀の上端から高さ gh の 1 枚の面（u は 1 m で 1 周）。格子柵の材質があれば庭の塀の一部に付く', async () => {
+  const { writeGrille } = await import('../../src/world/enclosures.js');
+  const { MeshWriter } = await import('../../src/world/meshwriter.js');
+  const w = new MeshWriter();
+  writeGrille(w, [{ x: 0, z: 0, top: 1 }, { x: 3, z: 0, top: 1.2 }, { x: 5, z: 0, top: 1.2 }], 0.9, [0.1, 0.1, 0.1]);
+  const g = w.toGeometry(), pos = g.getAttribute('position'), uv = g.getAttribute('uv');
+  assert.equal(pos.count, 12);
+  let ymax = -Infinity, umax = -Infinity;
+  for (let i = 0; i < pos.count; i++) { ymax = Math.max(ymax, pos.getY(i)); umax = Math.max(umax, uv.getX(i)); }
+  assert.ok(Math.abs(ymax - 2.1) < 1e-6 && Math.abs(umax - 5) < 1e-6);
+  // 庭の塀（kind 'garden'、高さ 2 m）をたくさん作ると、格子柵の材質のメッシュができる
+  const plane = { flat: false, h: () => 0 };
+  const mats = { enclosureBrick: {}, enclosureRender: {}, roof: {}, hedge: {}, grille: { alphaTest: 0.5 } };
+  const segs = [];
+  for (let i = 0; i < 40; i++) segs.push([i * 13.7, i * 7.3, i * 13.7 + 8, i * 7.3, 2, 'garden']);
+  const grp = buildEnclosures(segs, mats, null, plane);
+  const gm = grp.children.find((m) => m.material === mats.grille);
+  assert.ok(gm && !gm.castShadow, '格子柵のメッシュ（影なし）');
+  assert.ok(grp.children.some((m) => m.material === mats.hedge), '生け垣のメッシュ');
+});

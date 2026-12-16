@@ -115,6 +115,8 @@ export function projectTrees(trees, proj) {
 const LAGANNE_GREY = [0.6, 0.72, 1]; // 漆喰のテクスチャ（ベージュ）を灰色に
 const WAGNER_CONCRETE = [0.97, 0.95, 0.9]; // 打ち放しのコンクリートのテクスチャを、少し黄みの灰色に
 const FENCE = [0.44, 0.47, 0.46]; // 壁の上の鉄の手すり（亜鉛めっきの灰色）
+// 庭の塀の上の格子柵の色（黒が多い。濃い灰色・濃い緑・白）
+const GRILLE = [[0.12, 0.12, 0.13], [0.12, 0.12, 0.13], [0.14, 0.14, 0.15], [0.3, 0.32, 0.34], [0.3, 0.32, 0.34], [0.15, 0.25, 0.18], [0.85, 0.86, 0.84]];
 const FIXED_WALLS = [
   { pts: [[43.595281, 1.435751], [43.5945, 1.435416], [43.594186, 1.43528], [43.593359, 1.434932], [43.593153, 1.434846]], h: 3.2, kind: 'render', tint: LAGANNE_GREY },
   { pts: [[43.595281, 1.435751], [43.595441, 1.435768], [43.596323, 1.436135], [43.59672, 1.436308]], h: 3.2, kind: 'render', tint: LAGANNE_GREY },
@@ -191,7 +193,9 @@ export function buildEnclosures(segs, materials, collision = null, terrain = nul
   const o = { drape: terrain, lift: -0.05 }; // 少し地面に埋める（地面の細かい凹凸で浮かないように）
   const brick = new MeshWriter(o), render = new MeshWriter(o), cap = new MeshWriter(o);
   const sloped = terrain && !terrain.flat;
-  const plain = sloped ? { brick: new MeshWriter(), render: new MeshWriter(), cap: new MeshWriter(), fill: new MeshWriter(), hedge: new MeshWriter(), nocap: new MeshWriter(), concrete: new MeshWriter() } : null;
+  // 生け垣の色: 葉のテクスチャ（materials.hedge）があれば少しずつ違う緑に、なければ漆喰の面を緑に
+  const hedgeTint = (seed) => (materials.hedge ? [0.9 + hash01(seed, 9) * 0.2, 0.92 + hash01(seed, 10) * 0.16, 0.85 + hash01(seed, 11) * 0.2] : [0.3, 0.46, 0.22]);
+  const plain = sloped ? { brick: new MeshWriter(), render: new MeshWriter(), cap: new MeshWriter(), fill: new MeshWriter(), hedge: new MeshWriter(), concrete: new MeshWriter(), grille: new MeshWriter() } : null;
   const metal = new MeshWriter(); // 壁の上の鉄の手すり（写真で決めた塀の fence）
   for (const [ax, az, bx, bz, h, kind, { tint, rail, low, fence, concrete } = {}] of segs) {
     const L = Math.hypot(bx - ax, bz - az);
@@ -200,17 +204,23 @@ export function buildEnclosures(segs, materials, collision = null, terrain = nul
     const pick = (seed) => (kind ? kind === 'render' : hash01(seed, 1) >= 0.75);
     if (sloped && kind === 'garden') {
       // 旧市街の外の庭の塀（街路写真帖 E08・F08・G07 など: 郊外の家の前は高さ約 1 m のクリーム色・白の漆喰の低い塀で、
-      // 上は生け垣か何もない。LiDAR の高さ 2 m 前後は生け垣ごとの高さ）: 漆喰の低い塀（1 m まで）と、高い塀の 3 分の 2 は
-      // その上に生け垣（塀の高さまで）。土留めの塀（両側の地面の高さが違う）は普通の塀のまま
+      // 上は生け垣か鉄の格子柵か何もない。LiDAR の高さ 2 m 前後は生け垣ごとの高さ）: 漆喰の低い塀（1 m まで）と、高い塀の半分は
+      // その上に生け垣（塀の高さまで）、3 分の 1 強は鉄の格子柵。土留めの塀（両側の地面の高さが違う）は普通の塀のまま
       const seed = Math.floor(ax * 3.1) * 7919 + Math.floor(az * 2.3);
       const full = wallProfile(terrain, ax, az, bx, bz, h, rail ? { rail } : undefined);
       if (!full.some((p) => p.fill)) {
         const low = wallProfile(terrain, ax, az, bx, bz, Math.min(h, 1.0), { rail: Math.min(h, 1.0) });
         const cream = [[1.06, 1.03, 0.95], [1.1, 1.08, 1.04], [1.04, 0.95, 0.84]][Math.floor(hash01(seed, 7) * 3)];
         writeSlopedWall(plain.render, plain.cap, low, seed, null, undefined, cream);
-        if (h > 1.3 && hash01(seed, 8) < 0.67) {
-          const hedge = low.map((p, i) => ({ x: p.x, z: p.z, base: p.top - 0.05, top: Math.max(p.top + 0.3, full[i].top + 0.1) }));
-          writeSlopedWall(plain.hedge, plain.nocap, hedge, seed, null, undefined, [0.3, 0.46, 0.22]);
+        const top = h > 1.3 ? hash01(seed, 8) : 1;
+        if (top < 0.5) {
+          // 生け垣: 厚さ約 0.7 m（塀からはみ出す）、上端は刈り込みのゆるいでこぼこ（0.5 m ごとに ±7 cm）、上の面も葉で覆う
+          const hedge = hedgeProfile(low.map((p, i) => ({ x: p.x, z: p.z, base: p.top - 0.05, top: Math.max(p.top + 0.3, full[i].top + 0.1) })), seed);
+          writeSlopedWall(plain.hedge, plain.hedge, hedge, seed, null, undefined, hedgeTint(seed), hedgeTint(seed + 1).map((v) => v * 1.12), 0.35);
+        } else if (top < 0.85) {
+          // 鉄の格子柵（写真帖 F08-031・F08-163: 黒・濃い灰色が多く、ときどき濃い緑・白）。高さは LiDAR の塀の高さまで（0.6〜1.2 m）
+          const gh = Math.min(1.2, Math.max(0.6, h - 1.0));
+          writeGrille(plain.grille, low, gh, GRILLE[Math.floor(hash01(seed, 13) * GRILLE.length)]);
         }
         if (collision) collision.addSegment(ax, az, bx, bz);
         continue;
@@ -264,17 +274,31 @@ export function buildEnclosures(segs, materials, collision = null, terrain = nul
   const group = new THREE.Group();
   group.name = 'enclosure-walls';
   const list = [[brick, materials.enclosureBrick], [render, materials.enclosureRender], [cap, materials.roof]];
-  if (plain) list.push([plain.brick, materials.enclosureBrick], [plain.render, materials.enclosureRender], [plain.cap, materials.roof], [plain.fill, materials.enclosureRender], [plain.hedge, materials.enclosureRender]);
+  if (plain) list.push([plain.brick, materials.enclosureBrick], [plain.render, materials.enclosureRender], [plain.cap, materials.roof], [plain.fill, materials.enclosureRender], [plain.hedge, materials.hedge || materials.enclosureRender]);
   if (plain) list.push([plain.concrete, materials.enclosureConcrete || materials.enclosureRender]);
+  if (plain && materials.grille) list.push([plain.grille, materials.grille]);
   if (materials.monumentMetal) list.push([metal, materials.monumentMetal]);
   for (const [w, material] of list) {
     if (w.empty) continue;
     const m = new THREE.Mesh(w.toGeometry(), material);
-    m.castShadow = m.receiveShadow = true;
+    m.castShadow = !material.alphaTest; // 透過の格子柵は影を落とさない（板の影になる）
+    m.receiveShadow = true;
     m.matrixAutoUpdate = false;
     group.add(m);
   }
   return group;
+}
+
+// 低い塀の上の格子柵: 塀の点 P（top: 笠木の上端）から高さ gh の 1 枚の面（透過のテクスチャ、両面）。u: 1 m で 1 周、v: 下 0 → 上 1
+export function writeGrille(w, P, gh, color) {
+  let s0 = 0;
+  for (let i = 0; i + 1 < P.length; i++) {
+    const p = P[i], q = P[i + 1], d = Math.hypot(q.x - p.x, q.z - p.z);
+    if (d < 1e-6) continue;
+    const n = [-(q.z - p.z) / d, 0, (q.x - p.x) / d];
+    w.quad([p.x, p.top, p.z], [q.x, q.top, q.z], [q.x, q.top + gh, q.z], [p.x, p.top + gh, p.z], n, [s0, 0], [s0 + d, 0], [s0 + d, 1], [s0, 1], color);
+    s0 += d;
+  }
 }
 
 // 地形の上の塀の縦断面。step m ごとの点 { x, z, base, top }（y。base: 塀の足＝両側の地面の低い方より bury m 下、
@@ -350,11 +374,25 @@ function wallColor(seed, tint) {
   return tint ? c.map((v, i) => v * tint[i]) : c;
 }
 
-function writeSlopedWall(w, cap, P, seed, fillW = null, reach = 5.5, tint = null, capColor = CAP) {
+// 生け垣の縦断面: 塀の点（2 m ごと）を 0.5 m ごとに分け、上端に刈り込みのゆるいでこぼこを足す
+export function hedgeProfile(P, seed) {
+  const out = [];
+  for (let i = 0; i + 1 < P.length; i++) {
+    const p = P[i], q = P[i + 1], n = Math.max(1, Math.round(Math.hypot(q.x - p.x, q.z - p.z) / 0.5));
+    for (let k = i ? 1 : 0; k <= n; k++) {
+      const t = k / n, j = out.length;
+      const bump = (hash01(seed + j * 7919, 12) - 0.5) * 0.14;
+      out.push({ x: p.x + (q.x - p.x) * t, z: p.z + (q.z - p.z) * t, base: p.base + (q.base - p.base) * t, top: p.top + (q.top - p.top) * t + bump });
+    }
+  }
+  return out;
+}
+
+function writeSlopedWall(w, cap, P, seed, fillW = null, reach = 5.5, tint = null, capColor = CAP, half = THICK / 2) {
   const color = wallColor(seed, tint);
   const u0 = hash01(seed, 5) * 4;
   const A = P[0], Z = P[P.length - 1], L = Math.hypot(Z.x - A.x, Z.z - A.z);
-  const ux = (Z.x - A.x) / L, uz = (Z.z - A.z) / L, nx = -uz * (THICK / 2), nz = ux * (THICK / 2);
+  const ux = (Z.x - A.x) / L, uz = (Z.z - A.z) / L, nx = -uz * half, nz = ux * half;
   const ft = (p) => p.top - 0.12; // 壁の面の上端（その上に笠木）
   let s0 = 0;
   for (let i = 0; i + 1 < P.length; i++) {

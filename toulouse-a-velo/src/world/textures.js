@@ -179,6 +179,58 @@ export function makeEnclosureTexture(kind) {
   return toTexture(c);
 }
 
+// 生け垣（街路写真帖 E08・F08・G07: 郊外の家の前の、刈り込んだトキワサンザシ・ゲッケイジュ・イボタノキの生け垣）。
+// 暗い葉の奥に、大きさと緑の違う小さな葉の重なり、ところどころ明るい新芽と深い影。512 px = 4 m（塀と同じ。色は頂点カラーで掛ける）
+export function makeHedgeTexture() {
+  const S = 512;
+  const [c, ctx] = canvas(S, S);
+  const rnd = mulberry32(31);
+  ctx.fillStyle = '#1d2d13';
+  ctx.fillRect(0, 0, S, S);
+  // 葉の塊の濃淡（直径 20〜60 cm）
+  for (let i = 0; i < 160; i++) {
+    const r = 12 + rnd() * 40, x = rnd() * S, y = rnd() * S;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, rnd() < 0.6 ? 'rgba(70,98,40,0.55)' : 'rgba(12,22,8,0.5)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  // 小さな葉（4〜7 cm）。下から上へ明るく重ねる
+  const greens = ['#2f4a1e', '#3a5724', '#46662b', '#526f31', '#5f7d38', '#3f5e2a', '#6b8a3f'];
+  for (let k = 0; k < 2; k++) {
+    for (let i = 0; i < 14000; i++) {
+      const x = rnd() * S, y = rnd() * S, w = 2.5 + rnd() * 3.5, h = 1.5 + rnd() * 2;
+      ctx.fillStyle = greens[Math.floor(rnd() * greens.length)];
+      ctx.globalAlpha = k ? 0.85 : 0.6;
+      ctx.beginPath();
+      ctx.ellipse(x, y, w, h, rnd() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  // 光の当たった葉先と、奥の暗いすき間
+  ctx.globalAlpha = 1;
+  for (let i = 0; i < 2500; i++) {
+    ctx.fillStyle = rnd() < 0.5 ? 'rgba(150,178,92,0.55)' : 'rgba(8,14,5,0.6)';
+    ctx.fillRect(rnd() * S, rnd() * S, 1 + rnd() * 2, 1 + rnd() * 2);
+  }
+  return toTexture(c);
+}
+
+// 庭の低い塀の上の鉄の格子柵（街路写真帖 F08-031・F08-163・E08-116: 郊外の家の前は低い漆喰の塀に黒・濃い灰色の格子）。
+// 透過（アルファ）の 1 枚の面に描く。横 128 px = 1 m（縦の桟 12.5 cm おき）、縦 128 px = 柵の高さ全体（上下に横の棒）。白で描き、色は頂点カラーで
+export function makeGrilleTexture() {
+  const S = 128;
+  const [c, ctx] = canvas(S, S);
+  ctx.clearRect(0, 0, S, S);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 3, S, 7); // 上の横の棒
+  ctx.fillRect(0, S - 12, S, 6); // 下の横の棒
+  for (let x = 0; x < S; x += 16) ctx.fillRect(x + 6, 3, 4, S - 9); // 縦の桟
+  for (let x = 0; x < S; x += 64) ctx.fillRect(x + 4, 0, 8, S); // 支柱（50 cm おきに太く）
+  return toTexture(c);
+}
+
 // 瓦屋根（トゥールーズの丸瓦 = tuile canal）。u: 棟と平行（1.6 m で 1 周）, v: 勾配方向（2 m で 1 周）。
 // 下向きの瓦（谷）と上向きの瓦（山）が交互に並び、瓦ごとに焼き色が違い、古い瓦は黒ずむ。色は頂点カラーで付ける
 export function makeRoofTileTexture() {
@@ -939,6 +991,8 @@ export function makeTextures() {
     enclosureBrick: makeEnclosureTexture('brick'),
     enclosureRender: makeEnclosureTexture('render'),
     enclosureConcrete: makeEnclosureTexture('concrete'),
+    hedge: makeHedgeTexture(),
+    grille: makeGrilleTexture(),
     roof: makeRoofTileTexture(),
     genoise: makeGenoiseTexture(),
     flatRoof: makeNoiseTexture({ base: '#ffffff', spots: ['#777', '#999', '#555'], seed: 4, count: 3000, alpha: 0.3 }),

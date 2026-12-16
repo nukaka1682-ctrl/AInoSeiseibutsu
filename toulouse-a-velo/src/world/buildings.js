@@ -634,6 +634,9 @@ export function createBuildingMaterials(tex) {
     enclosureBrick: std(tex.enclosureBrick, { roughness: 0.95 }), // 敷地の塀（レンガ）
     enclosureRender: std(tex.enclosureRender, { roughness: 0.95 }), // 敷地の塀（漆喰）
     enclosureConcrete: std(tex.enclosureConcrete, { roughness: 0.95 }), // 堤防の壁（打ち放しのコンクリート）
+    hedge: std(tex.hedge, { roughness: 1 }), // 庭の塀の上の生け垣（葉の模様）
+    // 庭の低い塀の上の鉄の格子柵（透過の 1 枚の面。両面を描く）
+    grille: new THREE.MeshStandardMaterial({ map: tex.grille, vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.6, metalness: 0.3 }),
     roof: std(tex.roof, { roughness: 0.85 }),
     genoise: std(tex.genoise, { roughness: 0.9 }), // 軒の génoise（漆喰に丸瓦の端の列）
     flat: std(tex.flatRoof),
