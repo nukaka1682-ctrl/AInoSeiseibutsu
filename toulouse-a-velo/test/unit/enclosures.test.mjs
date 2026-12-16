@@ -147,3 +147,25 @@ test('塀のない生け垣（kind hedge: Embouchure の運河の側）: 地面�
     assert.ok(ytop > 0.9 && ytop < 1.2, `始点の上端 ${ytop}`);
   }
 });
+
+test('ツタに覆われた塀（kind ivy: Terre-Cabade 墓地の南の塀）: 高さ約 3 m・厚さ約 0.7 m の葉の壁、上端は大きくでこぼこ', async () => {
+  const { fixedWalls } = await import('../../src/world/enclosures.js');
+  const { LocalProjection } = await import('../../src/geo.js');
+  const proj = new LocalProjection(43.6064, 1.4635);
+  const fw = fixedWalls(proj);
+  const ivy = fw.filter((w) => w[5] === 'ivy');
+  assert.ok(ivy.length >= 8 && ivy.every((w) => w[4] > 2.8 && w[4] < 3.4));
+  assert.ok(fw.some((w) => w[5] === 'render' && w[4] === 3), '西の端の漆喰の塀');
+  const mats = { enclosureBrick: {}, enclosureRender: {}, roof: {}, hedge: { leaf: true } };
+  const grp = buildEnclosures([[0, 0, 20, 0, 3.1, 'ivy']], mats, null, null);
+  assert.equal(grp.children.length, 1);
+  const m = grp.children[0], pos = m.geometry.getAttribute('position');
+  assert.equal(m.material, mats.hedge);
+  let zmin = Infinity, zmax = -Infinity, ylo = Infinity, yhi = -Infinity;
+  for (let i = 0; i < pos.count; i++) {
+    zmin = Math.min(zmin, pos.getZ(i)); zmax = Math.max(zmax, pos.getZ(i));
+    if (pos.getY(i) > 2) { ylo = Math.min(ylo, pos.getY(i)); yhi = Math.max(yhi, pos.getY(i)); }
+  }
+  assert.ok(Math.abs(zmax - zmin - 0.7) < 0.15, `厚さ ${zmax - zmin}`);
+  assert.ok(yhi - ylo > 0.3 && yhi < 3.5 && ylo > 2.5, `上端のでこぼこ ${ylo}〜${yhi}`);
+});

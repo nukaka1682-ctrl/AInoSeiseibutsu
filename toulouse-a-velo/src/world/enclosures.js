@@ -8,6 +8,8 @@ import { Grid, closestOnSegment, hash01, pointInRing } from '../geo.js';
 const THICK = 0.4;
 const HEDGE_OVER = 1.06; // 生け垣の上の面の張り出し（塀の笠木の 1.4 倍だと上だけ厚い茸の形になる）
 const HEDGE_HALF = 0.45; // 塀のない生け垣（kind 'hedge'）の厚さの半分（写真帖 H09-124: 約 0.9 m）
+const IVY_HALF = 0.35; // ツタに覆われた塀（kind 'ivy'）の厚さの半分（塀の芯と両側の葉）
+const IVY_TINT = [1.08, 1.1, 0.78]; // ツタの葉の色（生け垣より黄緑。写真帖 J13-049・J14-013）
 const CAP = [0.78, 0.45, 0.32]; // 笠木の瓦（瓦のテクスチャに掛ける色）
 const FILL = [0.8, 0.78, 0.74]; // 土留めの上の平らな面（漆喰のテクスチャに掛ける、歩道の淡い花崗岩の板のような色。写真の D124 の歩道）
 
@@ -143,6 +145,11 @@ const FIXED_WALLS = [
   // Compans の Boulevard de l'Embouchure の運河の側（写真帖 H09-111〜161、2026 年 4 月）: 縁石のすぐ外に、刈り込んだ高さ約 1 m・
   // 厚さ約 0.9 m の生け垣が、運河へ下りる横断歩道の先から北東の工事の柵まで途切れずに続く（kind 'hedge': 塀のない生け垣だけ）
   { pts: [[43.613941, 1.43165], [43.613955, 1.431678], [43.614178, 1.432078], [43.614211, 1.432136], [43.614271, 1.432242], [43.614491, 1.432571], [43.6146, 1.43272]], h: 1.05, kind: 'hedge' },
+  // Terre-Cabade 墓地の南の塀（Avenue de la Gloire の北の歩道沿い。写真帖 J13-045〜J14-025、2026 年 9 月）: 西の端は淡いばら色の
+  // 漆喰にレンガの柱の高さ約 3 m の塀、Rue de la Providence の先からは全体がツタ（黄緑の葉）に覆われた緑の壁で、後ろに糸杉。
+  // LiDAR の塀（車道の中心線の北 5〜6.6 m、高さ 3.3〜3.9 m）はレンガの塀になっていた。線は中心線の北 6 m
+  { pts: [[43.605826, 1.46045], [43.605889, 1.460815], [43.605927, 1.461]], h: 3, kind: 'render', tint: [0.98, 0.84, 0.74] },
+  { pts: [[43.605927, 1.461], [43.605953, 1.461124], [43.606268, 1.462451], [43.606375, 1.463321], [43.60641, 1.463502], [43.606687, 1.464783], [43.606824, 1.465331], [43.607042, 1.466202], [43.607085, 1.466376]], h: 3.1, kind: 'ivy' },
 ];
 // 写真で決めた塀に沿う LiDAR の塀（同じ塀の測りの切れ端。レンガの短い高い塀になって、漆喰の塀の先に立っていた）は除く:
 // 中点が写真の塀の線から FIXED_NEAR m 以内で、向きが 30° 以内（Purpan の塀の脇の 6.8 m の切れ端は線から 4 m）
@@ -208,13 +215,16 @@ export function buildEnclosures(segs, materials, collision = null, terrain = nul
     if (L < 0.5) continue;
     // 塀の面: kind（'render' | 'brick'）が決まっていなければ 4 本に 3 本はレンガ
     const pick = (seed) => (kind ? kind === 'render' : hash01(seed, 1) >= 0.75);
-    if (kind === 'hedge') {
-      // 塀のない生け垣（写真で決めた線）: 地面から h、上端は刈り込みのゆるいでこぼこ、厚さ HEDGE_HALF × 2
+    if (kind === 'hedge' || kind === 'ivy') {
+      // 塀のない生け垣（写真で決めた線）: 地面から h、上端は刈り込みのゆるいでこぼこ、厚さ HEDGE_HALF × 2。
+      // ツタに覆われた塀（ivy）: 黄緑の葉の壁で、上端は垂れたり伸びたりして大きくでこぼこ
+      const ivy = kind === 'ivy', half = ivy ? IVY_HALF : HEDGE_HALF;
       const seed = Math.floor(ax * 3.1) * 7919 + Math.floor(az * 2.3);
       const P = sloped
-        ? wallProfile(terrain, ax, az, bx, bz, h, { rail: h, retain: Infinity, half: HEDGE_HALF, win: 1 })
+        ? wallProfile(terrain, ax, az, bx, bz, h, { rail: h, retain: Infinity, half, win: 1 })
         : [{ x: ax, z: az, base: -0.1, top: h }, { x: bx, z: bz, base: -0.1, top: h }];
-      writeSlopedWall(sloped ? plain.hedge : hedges, sloped ? plain.hedge : hedges, hedgeProfile(P, seed), seed, null, undefined, hedgeTint(seed), hedgeTint(seed + 1).map((v) => v * 1.12), HEDGE_HALF, HEDGE_OVER);
+      const tone = (c) => (ivy ? c.map((v, i) => v * IVY_TINT[i]) : c);
+      writeSlopedWall(sloped ? plain.hedge : hedges, sloped ? plain.hedge : hedges, hedgeProfile(P, seed, ivy ? 0.6 : 0.14), seed, null, undefined, tone(hedgeTint(seed)), tone(hedgeTint(seed + 1).map((v) => v * 1.12)), half, HEDGE_OVER);
       if (collision) collision.addSegment(ax, az, bx, bz);
       continue;
     }
@@ -392,13 +402,14 @@ function wallColor(seed, tint) {
 }
 
 // 生け垣の縦断面: 塀の点（2 m ごと）を 0.5 m ごとに分け、上端に刈り込みのゆるいでこぼこを足す
-export function hedgeProfile(P, seed) {
+// amp: 上端のでこぼこの幅（m）
+export function hedgeProfile(P, seed, amp = 0.14) {
   const out = [];
   for (let i = 0; i + 1 < P.length; i++) {
     const p = P[i], q = P[i + 1], n = Math.max(1, Math.round(Math.hypot(q.x - p.x, q.z - p.z) / 0.5));
     for (let k = i ? 1 : 0; k <= n; k++) {
       const t = k / n, j = out.length;
-      const bump = (hash01(seed + j * 7919, 12) - 0.5) * 0.14;
+      const bump = (hash01(seed + j * 7919, 12) - 0.5) * amp;
       out.push({ x: p.x + (q.x - p.x) * t, z: p.z + (q.z - p.z) * t, base: p.base + (q.base - p.base) * t, top: p.top + (q.top - p.top) * t + bump });
     }
   }
