@@ -279,7 +279,8 @@ test('旧市街の外の低いレンガの家は大半が漆喰（むき出し�
   const inner = share([900, 300], { levels: 2, height: 7 }), outer = share([1800, 900], { levels: 2, height: 7 });
   assert.ok(inner > 0.18 && inner < 0.3, `環状の大通りの近く ${inner}`);
   assert.ok(outer > 0.11 && outer < 0.21, `郊外 ${outer}`);
-  assert.ok(share([900, 300], { levels: 5, height: 16 }) > 0.5, '5 階建てのレンガの建物は今まで');
+  const tall = share([900, 300], { levels: 5, height: 16 });
+  assert.ok(tall > 0.33 && tall < 0.47, `5 階建てのレンガの建物は 4 割ほどがむき出し ${tall}`);
   assert.ok(share(undefined, { levels: 2, height: 7 }) > 0.18);
   const inOld = { id: 3, tags: { 'building:material': 'brick' }, oldTown: true, info: { levels: 2, height: 7 } };
   assert.ok([STYLE.brickStone, STYLE.brickShutters, STYLE.rose, STYLE.salmon, STYLE.ochre, STYLE.cream, STYLE.faubourg].includes(facadeStyle(inOld)));

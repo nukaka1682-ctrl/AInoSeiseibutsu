@@ -14,7 +14,7 @@
 // 隣のタイルとは境目で同じ形になる。
 import { CAR_ROADS } from './parse.js';
 import { PONT_NEUF_HALF, bridgeGroups, pontNeufApproaches } from './bridges.js';
-import { Grid, clipPolylineToRect, clipRingToRect, closestOnSegment, hash01, pointInPolygon, signedArea } from '../geo.js';
+import { Grid, clipPolylineToRect, clipRingToRect, closestOnSegment, hash01, pointInPolygon, signedArea, strHash } from '../geo.js';
 import { laneLayout, mergeIntervals, writePicture, writeRoadMarkings } from './markings.js';
 
 export const CURB_H = 0.13; // 縁石（一段高い歩道）の高さ
@@ -44,11 +44,6 @@ const OLD_MINOR = new Set(['residential', 'unclassified', 'living_street', 'pede
 // 歩道を切る「ほかの道路」（車道・歩行者の通り・橋）。歩道・自転車道・小道は歩道の下に入ってよい
 const NEAR_TYPES = new Set([...CAR_ROADS, 'pedestrian', 'living_street', 'service']);
 
-const strHash = (s) => {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
-  return h >>> 0;
-};
 
 // 通りの種類: shared（旧市街の石畳の共有空間）/ taur（小舗石の車道＋石の板の歩道）/ curb（縁石と一段高い歩道）/
 // bridge（橋。歩道は作らないが、ほかの歩道を切る）/ plain（それ以外: 歩道なしの車道・歩行者の通り・小道）
@@ -63,7 +58,8 @@ const PEDESTRIAN_ZONE = new Set(['rue saint rome', 'rue des changes', 'rue des f
   'rue jules chalande', 'rue cujas', 'rue montardy', 'rue des puits clos', 'rue boulbonne', 'rue d astorg']);
 const plainName = (s) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[-'’]/g, ' ').replace(/\s+/g, ' ').trim();
 export const inPedestrianZone = (road) => PEDESTRIAN_ZONE.has(plainName(road.name));
-const GREY_WALKS = /^(Place du Pont[- ]Neuf|Quai de la Daurade)$/i;
+// 灰色のアスファルトの歩道の旧市街の通り（写真帖 L10-167・L10-197: Quai de Tounis は建物側も川側も灰色）
+const GREY_WALKS = /^(Place du Pont[- ]Neuf|Quai de la Daurade|Quai de Tounis)$/i;
 
 export function classifyStreet(road, old) {
   const zone = old && inPedestrianZone(road); // 歩行者の区域の通りは歩行者の通りと同じ（壁から壁まで石畳）

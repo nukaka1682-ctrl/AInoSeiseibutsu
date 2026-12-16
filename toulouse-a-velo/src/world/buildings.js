@@ -88,6 +88,11 @@ const STYLE_MIX = {
   // むき出しのレンガで、Minimes・Barrière de Paris の漆喰の家並み（写真帖 H10-257・G10-158）がレンガの家並みになっていた
   brickHouse: [[STYLE.brickStone, 0.1], [STYLE.brickShutters, 0.14], [STYLE.faubourg, 0.16], [STYLE.rose, 0.14], [STYLE.salmon, 0.12], [STYLE.ochre, 0.1], [STYLE.cream, 0.14], [STYLE.taupe, 0.1]],
   brickSuburb: [[STYLE.brickStone, 0.06], [STYLE.brickShutters, 0.1], [STYLE.cream, 0.28], [STYLE.faubourg, 0.16], [STYLE.salmon, 0.12], [STYLE.ochre, 0.1], [STYLE.rose, 0.08], [STYLE.taupe, 0.1]],
+  // 旧市街の外の 4 階以上の 1940 年より前のレンガの建物（IGN の壁の構造がレンガ。漆喰塗りも含む）: 街路写真帖の 18 枚（Saint-Aubin・
+  // Matabiau・Minimes・Saint-Michel の J12-245・I11-205・I11-384・L12-403・J12-280 など）では、むき出しのレンガは 4 割ほど
+  // （1930 年代の棟 H10-142・K12-206 に多い）で、残りはクリーム色の石・漆喰に鉄の手すりのバルコニー、黄土色・サーモン色・ばら色の
+  // 漆喰。以前は STYLE_MIX.brick で 3 分の 2 がむき出しのレンガだった（Rue Raymond IV〔I11-336〕のクリーム色の家並みがレンガに）
+  brickTown: [[STYLE.brickStone, 0.18], [STYLE.brickShutters, 0.22], [STYLE.cream, 0.16], [STYLE.ochre, 0.12], [STYLE.salmon, 0.12], [STYLE.rose, 0.1], [STYLE.faubourg, 0.05], [STYLE.taupe, 0.05]],
   // 旧市街のレンガ造り・材料の分からない建物: 街路写真帖の旧市街の細い通り（大通り・広場・19 世紀の切り石の通りを除く）の 80 枚では、
   // むき出しのレンガは半分ほどで、残りはばら色・サーモン色の漆喰（レンガの窓枠）と、黄土色・クリーム色の漆喰（灰色の鎧戸）
   oldTown: [[STYLE.brickStone, 0.24], [STYLE.brickShutters, 0.26], [STYLE.rose, 0.16], [STYLE.salmon, 0.1], [STYLE.ochre, 0.1], [STYLE.cream, 0.08], [STYLE.faubourg, 0.06]],
@@ -139,7 +144,9 @@ export function facadeStyle(b) {
   // 1940 年より前のコンクリート・ブロックの壁（ファイル・フォンシエの記入の誤りか、後の改修）は、材料の分からない建物の扱い
   const key = mat === 'sandstone' || mat === 'limestone' ? 'stone' : mat === 'plaster' || mat === 'render' || (old && mat === 'concrete') ? 'other' : mat;
   let mix = (b.oldTown && (key === 'brick' || !STYLE_MIX[key]) ? STYLE_MIX.oldTown : STYLE_MIX[key]) || STYLE_MIX.other;
-  if (!b.oldTown && mat === 'brick' && (lv || 1) <= 3 && (h || 7) <= 10) mix = b.inside && Math.hypot(b.inside[0], b.inside[1]) > SUBURB_R ? STYLE_MIX.brickSuburb : STYLE_MIX.brickHouse;
+  if (!b.oldTown && mat === 'brick') {
+    mix = (lv || 1) > 3 || (h || 7) > 10 ? STYLE_MIX.brickTown : b.inside && Math.hypot(b.inside[0], b.inside[1]) > SUBURB_R ? STYLE_MIX.brickSuburb : STYLE_MIX.brickHouse;
+  }
   let r = hash01(b.id, 21);
   for (const [style, p] of mix) {
     if ((r -= p) < 0) return style;

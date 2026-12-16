@@ -239,6 +239,13 @@ export function polylineLength(pts) {
 }
 
 // 決定的な疑似乱数（OSM id などから同じ見た目を再現するため）
+// 文字列（通りの名前など）の 32 ビットのハッシュ（FNV-1a）。hash01 の種にする
+export function strHash(s) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
 export function hash01(n, salt = 0) {
   let h = (Math.imul((n | 0) ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(salt + 1, 0xc2b2ae35)) >>> 0;
   h ^= h >>> 16;

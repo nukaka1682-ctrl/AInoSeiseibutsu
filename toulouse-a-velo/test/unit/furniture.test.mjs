@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BIKE_LANE, CAR_L, CAR_W, FurnitureSet, parkMode, buildFurniture, carColor, carGeometry, curbAt, furnitureMaterial, parkingStalls, planFurniture, ringSamples, rightSide, slotsAlong, FURNITURE_FAR } from '../../src/world/furniture.js';
+import { BIKE_LANE, CAR_L, CAR_W, FurnitureSet, parkMode, buildFurniture, carColor, carGeometry, curbAt, furnitureMaterial, narrowBollards, parkingStalls, planFurniture, riverSide, ringSamples, rightSide, slotsAlong, FURNITURE_FAR } from '../../src/world/furniture.js';
 import { RaisedIndex, planStreets, writeStreets } from '../../src/world/streets.js';
 import { LocalProjection, pointInPolygon, ringBounds } from '../../src/geo.js';
 import { historicCoreTest } from '../../src/config.js';
@@ -132,6 +132,31 @@ test('狭い住宅街の通り（4 m）は片側に歩道へ半分乗り上げ�
   const [kerbSide, roadSide] = Math.sign(hi.z - 100) === side ? [hi, lo] : [lo, hi];
   assert.ok(kerbSide.y > roadSide.y + 0.05, `${kerbSide.y} ${roadSide.y}`);
   assert.ok(raised.heightAt(kerbSide.x, kerbSide.z) > 0.05 && raised.heightAt(roadSide.x, roadSide.z) < 0.02);
+});
+
+test('路上駐車: 同じ通りの区間の継ぎ目では途切れず、ほかの車道の交わる交差点の前後はあける', () => {
+  // 東西の住宅街の通り（z = 100、幅 6 m）を x = 0 で 2 つの区間に分けたもの（IGN は幅の変わる所でも道を切る）。
+  // x = -100 には南北の通りが交わる
+  const a = road(6, 'residential', 6, [[-200, 100], [-100, 100], [0, 100]], { name: 'Rue Longue', oneway: true, parkSide: 'right' });
+  const b = road(7, 'residential', 6, [[0, 100], [200, 100]], { name: 'Rue Longue', oneway: true, parkSide: 'right' });
+  const c = road(8, 'residential', 6, [[-100, 100], [-100, 190]], { name: 'Rue Courte' });
+  const footway = road(9, 'footway', 2, [[60, 100], [60, 190]]);
+  const out = planFurniture(town(() => false, [a, b, c, footway]).opts);
+  const cars = out.cars.filter((k) => Math.abs(k.z - 100) < 4);
+  assert.ok(cars.some((k) => Math.abs(k.x) < 10.5), `継ぎ目（以前は 11 m あけていた）: ${cars.map((k) => k.x.toFixed(0)).join(' ')}`);
+  assert.ok(cars.some((k) => Math.abs(k.x - 60) < 7), '小道の交わる所もあけない');
+  assert.ok(!cars.some((k) => Math.abs(k.x + 100) < 8), '交差点');
+});
+
+test('路上駐車: 駐車の帯を足した通りは、決めた側に縁石のない所だけ反対側に止める', () => {
+  // 東行きの通り（z = 100、右＝南に駐車）の x = -150〜-60 の南に、すぐ脇を並んで走る別の車道（縁石が取れない）
+  const a = road(6, 'residential', 6, [[-200, 100], [200, 100]], { name: 'Rue Longue', oneway: true, parkSide: 'right', parkAuto: true });
+  const b = road(7, 'residential', 6, [[-150, 106], [-60, 106]], { name: 'Rue Voisine' });
+  const out = planFurniture(town(() => false, [a, b]).opts);
+  const cars = out.cars.filter((k) => Math.abs(k.z - 100) < 4);
+  const north = cars.filter((k) => k.z < 100), south = cars.filter((k) => k.z > 100);
+  assert.ok(north.length >= 5 && north.every((k) => k.x > -160 && k.x < -50), `北: ${north.map((k) => k.x.toFixed(0)).join(' ')}`);
+  assert.ok(south.length > 20 && !south.some((k) => k.x > -145 && k.x < -65), `南: ${south.map((k) => k.x.toFixed(0)).join(' ')}`);
 });
 
 test('旧市街の小物は右岸の歴史的な中心だけ（Place Olivier・Château d\'eau は外と同じ）', () => {
@@ -324,4 +349,31 @@ test('上り・下りの車道のあいだの帯（中央分離帯）には車�
   assert.equal(betweenCarriageways(stub([self]), p(2.5)), false, '向こうに車道がない歩道');
   assert.equal(betweenCarriageways(stub([self, [30, 50, 30, -50, 3]]), p(2.5)), false, '建物の向こうの車道');
   assert.equal(betweenCarriageways(stub([self, [-20, 8, 20, 8, 3]]), p(2.5)), false, '交わる脇の道');
+});
+
+test('川岸の歩道: 帯の外 30 m 以内に建物を通らずに川があれば川側（車止めを立てない）', () => {
+  // 東向きの道の北（+z）の 8 m の歩道。川は z > 20（欄干と下の河岸の先）
+  const ctx = { riverAt: (x, z) => z > 20 };
+  const p = { cx: 0, cz: 5, nx: 0, nz: 1, e: 8 };
+  assert.equal(riverSide(ctx, p), true);
+  assert.equal(riverSide(ctx, { ...p, nz: -1, cz: -5 }), false, '建物側');
+  assert.equal(riverSide({ riverAt: (x, z) => z > 60 }, p), false, '川が遠い');
+  assert.equal(riverSide(ctx, p, (x, z) => z > 14 && z < 18), false, '川との間に建物（川に背を向けた家並み）');
+});
+
+test('狭い歩道の車止め: 1.5 km までは全部の通り、1.8 km まで通りごとに一部（外ほど少ない）、その外はなし', () => {
+  const share = (d) => {
+    let n = 0;
+    for (let i = 0; i < 2000; i++) if (narrowBollards({ name: `Rue ${i}`, id: i }, d)) n++;
+    return n / 2000;
+  };
+  assert.equal(share(1400), 1);
+  const a = share(1550), b = share(1700);
+  assert.ok(a > 0.5 && a < 0.67, `1.55 km ${a}`);
+  assert.ok(b > 0.15 && b < 0.32, `1.7 km ${b}`);
+  assert.equal(share(1850), 0);
+  assert.equal(narrowBollards({ name: 'Rue Sainte-Philomène' }, 1584), true, '写真帖 N12-332');
+  assert.equal(narrowBollards({ name: 'Rue Jean Micoud' }, 1646), false, '写真帖 K13-425');
+  // 同じ通りは区間が変わっても同じ
+  assert.equal(narrowBollards({ name: 'Rue de la Colombette', id: 1 }, 1650), narrowBollards({ name: 'Rue de la Colombette', id: 2 }, 1650));
 });

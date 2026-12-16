@@ -421,6 +421,14 @@ test('写真で決めた道の補正: 通りの名前・場所・データの値
   assert.equal(dropRoad({ highway: 'residential', name: 'Place Lange' }, [43.600942, 1.433904], [43.600887, 1.434023]), false);
   assert.equal(dropRoad({ highway: 'service' }, [43.60088, 1.434073], [43.600918, 1.433971]), false);
   assert.equal(dropRoad({ highway: 'residential' }, [43.600942, 1.433904], [43.6012, 1.4342]), false);
+  // Quai de Tounis の川寄りの、名前のない幅 3 m の道（2026 年の写真では並木の歩道）。本線は 2 車線の幅に
+  assert.equal(dropRoad({ highway: 'residential' }, [43.59458, 1.44058], [43.59874, 1.44036]), true);
+  assert.equal(dropRoad({ highway: 'residential', name: 'Quai de Tounis' }, [43.59752, 1.44023], [43.5951, 1.44054]), false);
+  // 名前で落とす項目: Tounis の川側の歩道の上の Promenade Henri Martin の坂（下の段の遊歩道 footway は残す）
+  assert.equal(dropRoad({ highway: 'residential', name: 'Promenade Henri Martin' }, [43.594597, 1.440546], [43.596023, 1.4403]), true);
+  assert.equal(dropRoad({ highway: 'footway', name: 'Promenade Henri Martin' }, [43.594597, 1.440546], [43.596023, 1.4403]), false);
+  assert.equal(dropRoad({ highway: 'residential', name: 'Promenade Henri Martin' }, [43.6015, 1.4380], [43.6025, 1.4375]), false, 'Daurade の下の段');
+  assert.deepEqual(roadFix({ highway: 'residential', name: 'Quai de Tounis', oneway: 'yes' }, [43.59752, 1.44023], [43.5951, 1.44054]), { width: '6.5', lanes: '2', shift: 1.25 });
 });
 
 test('ポン・ヌフの橋の端のまわりの名前のない細い車道は作らない（名前のある道・離れた道・広い道は残す）', async () => {
@@ -518,6 +526,19 @@ test('駐車の帯: 旧市街の中心の外の狭い一方通行の住宅街の
   assert.ok(out.parkSide === 'right' || out.parkSide === 'left');
   assert.equal(core.width, 4);
   assert.equal(two.width, 4);
+  // 駐車する側は通りの名前で決まる（同じ通りの区間はどれも同じ側。名前が違えば両側とも出る）
+  const named = (id, name, lon) => ({ id, name, type: 'tertiary', width: 3, oneway: true, pts: line(43.6106, lon) });
+  const pieces = [named(11, 'Rue de la Colombette', 1.4535), named(12, 'Rue de la Colombette', 1.4545), named(13, 'Rue de la Colombette', 1.4555)];
+  addParkingLanes(pieces, proj);
+  assert.deepEqual(pieces.map((r) => r.parkSide), ['left', 'left', 'left'], '写真帖 J12-333・J12-345: 東行きの左');
+  assert.ok(pieces.every((r) => r.parkAuto));
+  const sides = new Set();
+  for (let i = 0; i < 12; i++) {
+    const r = named(20 + i, `Rue ${i}`, 1.4535);
+    addParkingLanes([r], proj);
+    sides.add(r.parkSide);
+  }
+  assert.equal(sides.size, 2);
 });
 
 test('運河を覆う広場: 水域から覆われた区間を切り取り、両側の水面だけ残す（Matabiau 駅前）', async () => {

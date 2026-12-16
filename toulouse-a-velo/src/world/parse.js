@@ -2,7 +2,7 @@
 // three.js に依存しない（Node のテストから使える）。
 import { METZ_REDONE } from './metz.js';
 import {
-  Grid, centroid, clipRingToRect, closestOnSegment, hash01, pointInPolygon, pointInRing, ringBounds, signedArea, simplifyRing,
+  Grid, centroid, clipRingToRect, closestOnSegment, hash01, pointInPolygon, pointInRing, ringBounds, signedArea, simplifyRing, strHash,
 } from '../geo.js';
 import { reshapeRoads } from './ramblas.js';
 import { gardenPaths } from './squares.js';
@@ -114,6 +114,9 @@ const ROAD_FIXES = [
   // 両方向の 2 車線に、北行きの側（東）の緑に塗った自転車レーンと、南行きの側（西）の縁石沿いの縦列駐車。IGN は 6 m の 2 車線だけ。
   // bike: 自転車レーンの側 [緯度, 経度] の向き（park と同じ）
   { name: /^Rue du Faubourg Bonnefoy$/i, box: [43.6187, 1.4560, 43.6213, 1.4582], when: (t) => !t.oneway, park: [0, -1], bike: [0, 1], fix: { width: '10', lanes: '2', parkLane: 2.1 } },
+  // 写真帖 L10-158〜197（2026 年 6 月）: Quai de Tounis は南行きの 2 車線（約 6.5 m。左＝建物の側がバスレーン、markings.js の
+  // LANE_LIST）で、駐車はない（NO_PARKING）。IGN は幅 4 m。建物の側の歩道の縁はそのままに、川の側（進む向きの右）へ広げる
+  { name: /^Quai de Tounis$/i, box: [43.5945, 1.4400, 43.5997, 1.4410], fix: { width: '6.5', lanes: '2', shift: 1.25 } },
 ];
 // tags: 道のタグ、a・b: 道の両端 [緯度, 経度]（一方通行は進む向きの順）
 export function roadFix(tags, a, b) {
@@ -130,7 +133,7 @@ export function roadFix(tags, a, b) {
   }
   return null;
 }
-const FIX_NAMES = /Grande[- ]Bretagne|^Rue Laganne$|Pont Saint[- ]Pierre|^Boulevard Richard Wagner$|^Boulevard de l'Embouchure$|^Avenue des Minimes$|^Rue du Faubourg Bonnefoy$/i; // 補正のある通り（両端の緯度・経度を求めるのはこの通りだけ）
+const FIX_NAMES = /Grande[- ]Bretagne|^Rue Laganne$|Pont Saint[- ]Pierre|^Boulevard Richard Wagner$|^Boulevard de l'Embouchure$|^Avenue des Minimes$|^Rue du Faubourg Bonnefoy$|^Quai de Tounis$/i; // 補正のある通り（両端の緯度・経度を求めるのはこの通りだけ）
 
 // 地図の建物の一部を別の建物に分けて高さを直す（表面モデル・航空写真で確かめた）。at [緯度, 経度] を含む建物の、
 // box [南, 西, 北, 東] に入る部分を tags の建物にする（残りは元のまま）
@@ -190,12 +193,20 @@ const ROAD_DROPS = [
   // IGN: Pont Saint-Pierre の左岸の取り付けの高架の上の点から、5 m 下の Place Lange へ 11 m で下りる道。表面モデルと
   // OpenStreetMap では高架の下をくぐる地下道（Place Lange と La Grave を結ぶ）の口で、橋面にはつながっていない
   { box: [43.60086, 1.43386, 43.60097, 1.43406], type: 'residential' },
+  // 写真帖 L10-158〜197（2026 年 6 月）: Quai de Tounis は 1 本の 2 車線の一方通行（建物の側がバスレーン）で、川の側はプラタナスの
+  // 並木の広い歩道。IGN は本線の 5 m 川寄りに名前のない幅 3 m の両方向の道を別に持ち、2 本のあいだの 1.5 m が中央分離帯
+  // （車止めと赤い歩道）、並木の下が 2 本目の車道になっていた（本線は ROAD_FIXES で 2 車線の幅に広げる）
+  { box: [43.5945, 1.4402, 43.5996, 1.4407], type: 'residential' },
+  // 同じ所の、Quai de Tounis の川側の歩道の上を 160 m 走る「Promenade Henri Martin」の幅 3 m の車道（OSM 108655。下の段の
+  // 遊歩道へ下りる坂）。上の段の平らな道として、並木の歩道の上に 2 本目の車道と赤い歩道を作っていた（写真帖 L10-197）。
+  // name: 名前のある道も落とす（ほかの項目は名前のない道だけ）
+  { box: [43.5944, 1.4400, 43.5962, 1.4407], type: 'residential', name: /^Promenade Henri Martin$/i },
 ];
 // tags: 道のタグ、a・b: 道の両端 [緯度, 経度]
 export function dropRoad(tags, a, b) {
-  if (!tags?.highway || tags.name) return false;
+  if (!tags?.highway) return false;
   const inBox = (p, f) => p[0] >= f.box[0] && p[1] >= f.box[1] && p[0] <= f.box[2] && p[1] <= f.box[3];
-  return ROAD_DROPS.some((f) => tags.highway === f.type && inBox(a, f) && inBox(b, f));
+  return ROAD_DROPS.some((f) => tags.highway === f.type && (f.name ? f.name.test(tags.name || '') : !tags.name) && inBox(a, f) && inBox(b, f));
 }
 const DROP_TYPES = new Set(ROAD_DROPS.map((f) => f.type));
 
@@ -548,7 +559,7 @@ export function parseOsm(osm, proj, rect, bdtopo = []) {
         fix = roadFix(w.tags, ll[0], ll[1]);
       }
     }
-    if (w.tags?.highway && !w.tags.name && w.nodes && DROP_TYPES.has(w.tags.highway)) {
+    if (w.tags?.highway && w.nodes && DROP_TYPES.has(w.tags.highway)) {
       const ends = [w.nodes[0], w.nodes[w.nodes.length - 1]].map((id) => nodePos.get(id));
       if (ends[0] && ends[1] && dropRoad(w.tags, proj.unproject(...ends[0]), proj.unproject(...ends[1]))) continue;
     }
@@ -691,6 +702,15 @@ export function parseOsm(osm, proj, rect, bdtopo = []) {
 // 車がずらりと並び、歩道は狭い。足さないと建物の前まで広い歩道に車のない通りになっていた）。旧市街の歴史的な中心
 // （config.js の historicCoreTest。石畳の通りで駐車しない）・橋・トンネル・写真で直した道・行き止まりの短い道は除く
 const PARK_LANE = 2;
+// 写真で駐車する側の分かる通り（進む向きの左・右。一方通行なので通りのどこでも同じ側）。写真の撮り手の進む向きと道の向き
+// （IGN の一方通行の向き）から換算した（撮り手が逆向きに進む写真もある）
+const PARK_SIDES = [
+  { name: /^Rue de la Colombette$/i, side: 'left' }, // 写真帖 J12-333・J12-345（東行きの左＝北の側）
+  { name: /^Rue de la Concorde$/i, side: 'left' }, // 写真帖 I11-211（北東行きの左）
+  { name: /^Rue Raymond IV$/i, side: 'right' }, // 写真帖 I11-335〜I12-395（北東行きの右。左は逆向きの緑の自転車レーン）
+  { name: /^Rue de Belfort$/i, side: 'right' }, // 写真帖 I11-171・J12-280・J12-281
+  { name: /^Rue Roquelaine$/i, side: 'right' }, // 写真帖 I11-383・I11-384
+];
 const PARK_LANE_TYPES = new Set(['residential', 'tertiary', 'unclassified']);
 export function addParkingLanes(roads, proj) {
   if (!proj) return 0;
@@ -704,7 +724,11 @@ export function addParkingLanes(roads, proj) {
     if (L < 15 || core(m[0], m[1])) continue;
     r.width += PARK_LANE;
     r.lanes = 1; // 走る車線は 1 本（車線の境の破線を引かない）
-    r.parkSide = hash01(r.id ?? Math.round(m[0] * 7 + m[1] * 13), 61) < 0.5 ? 'right' : 'left';
+    // 駐車する側は通りの名前で決める（一方通行の通りは区間の向きがそろうので、通りの同じ側にずっと並ぶ。写真帖 J12-333・J12-345
+    // Rue de la Colombette・I11-211 Rue de la Concorde は左側にずっと駐車。区間ごとに決めると交差点ごとに左右が入れ替わり、
+    // 30 m ほどの短い区間では交差点の前後をあけると車がほとんど並ばなかった）
+    r.parkSide = PARK_SIDES.find((q) => q.name.test(r.name))?.side || (hash01(r.name ? strHash(r.name) : r.id ?? Math.round(m[0] * 7 + m[1] * 13), 61) < 0.5 ? 'right' : 'left');
+    r.parkAuto = true; // 決めた側に縁石のない所は反対側（furniture.js）
     n++;
   }
   return n;
@@ -715,6 +739,7 @@ export function addParkingLanes(roads, proj) {
 // shared: 壁から壁まで段差のない石の舗装に作り直した通り（streets.js の classifyStreet。Rue de Metz の東半分: metz.js）
 export const NO_PARKING = [
   { name: /^Boulevard Pierre S[ée]mard$/i, box: [43.6100, 1.4525, 43.6125, 1.4545] },
+  { name: /^Quai de Tounis$/i, box: [43.5945, 1.4400, 43.5997, 1.4410] }, // 写真帖 L10-158〜197（2026 年 6 月）: 2 車線とバスレーンで駐車なし
   { ...METZ_REDONE, shared: true },
 ];
 export function markNoParking(roads, proj) {

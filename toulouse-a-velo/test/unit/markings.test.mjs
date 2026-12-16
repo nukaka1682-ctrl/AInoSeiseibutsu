@@ -22,6 +22,10 @@ test('車線の並び: 中央線・住宅街・バスレーン・自転車レー
   const metz = laneLayout(road({ name: 'Rue de Metz', width: 9, oneway: true }));
   assert.ok(metz.lines.some((l) => l.kind === 'solid' && Math.abs(l.off - 1.3) < 1e-9 && l.w === 0.25), 'バスレーンの太い実線');
   assert.ok(metz.pics.some((p) => p.kind === 'bus') && metz.bike);
+  // Quai de Tounis: 左（建物の側）がバスレーン、右に一般の車線 1 本
+  const tounis = laneLayout(road({ name: 'Quai de Tounis', type: 'residential', width: 6.5, oneway: true, lanes: 2 }));
+  assert.ok(tounis.lines.some((l) => l.kind === 'solid' && Math.abs(l.off + 0.05) < 1e-9), '左のバスレーンの太い実線');
+  assert.ok(tounis.pics.some((p) => p.kind === 'bus' && p.off < 0) && tounis.left && !tounis.right);
   const rep = laneLayout(road({ name: 'Rue de la République', width: 5, oneway: true, type: 'secondary' }));
   assert.ok(rep.lines.some((l) => l.kind === 't3' && Math.abs(l.off - 1) < 1e-9), '右に 1.5 m の自転車レーン');
   assert.ok(rep.pics.some((p) => p.kind === 'bike') && rep.pics.some((p) => p.kind === 'arrow'));

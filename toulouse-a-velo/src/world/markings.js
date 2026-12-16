@@ -21,6 +21,7 @@ export const GREEN_LANE = [0.1, 0.25, 0.16]; // 緑に塗った自転車レー�
 export const LANE_LIST = [
   { match: /^Pont Neuf$/i, bus: true, bike: true },
   { match: /^Rue de Metz$/i, bus: true },
+  { match: /^Quai de Tounis$/i, bus: true, busLeft: true }, // 写真帖 L10-163・175（2026 年 6 月）: 南行きの左（建物の側）の車線が BUS
   { match: /^Rue de la R[ée]publique$/i, bike: true },
   { match: /^All[ée]es Jean[- ]Jaur[èe]s$/i, bike: true },
   { match: /^Avenue de (la )?Grande[- ]Bretagne$/i, bike: true },
@@ -79,14 +80,15 @@ export function laneLayout(road, { x = 0, z = 0, old = false } = {}) {
   // 名前の一覧にある通りは、そのレーンを優先する（ユーザーの写真の Rue de Metz の BUS レーン・Billières の自転車レーン）:
   // 一般の車線は 1 本 LANE_MIN m まで狭めてよい（足りなければ中央線は引かない）。一覧にない通りは車線 1 本 2.8〜3 m を残す
   const need = (cur.bus || cur.bike ? LANE_MIN : 3) * (two ? 2 : 1);
-  // バスレーン（右端 3〜3.2 m、自転車も通る）。太い実線と「BUS」・自転車マーク
+  // バスレーン（右端 3〜3.2 m、自転車も通る。busLeft の通りは左端）。太い実線と「BUS」・自転車マーク
   if (cur.bus && W - need >= 3) {
     const bw = Math.min(3.2, W - need);
-    lines.push({ off: hi - bw, kind: 'solid', w: 0.25 });
-    pics.push({ off: hi - bw / 2, dir: 1, kind: 'bus', step: 50, phase: 14 }, { off: hi - bw / 2, dir: 1, kind: 'bike', step: 50, phase: 34 });
-    hi -= bw;
-    out.bike = out.right = true;
-    out.rw = bw;
+    const left = !!cur.busLeft, mid = left ? lo + bw / 2 : hi - bw / 2;
+    lines.push({ off: left ? lo + bw : hi - bw, kind: 'solid', w: 0.25 });
+    pics.push({ off: mid, dir: 1, kind: 'bus', step: 50, phase: 14 }, { off: mid, dir: 1, kind: 'bike', step: 50, phase: 34 });
+    if (left) [lo, out.left, out.lw] = [lo + bw, true, bw];
+    else [hi, out.right, out.rw] = [hi - bw, true, bw];
+    out.bike = true;
   }
   // 自転車レーン（1〜1.5 m）: 破線と、自転車マーク＋矢印を 40 m おき。両方向の道は両側（左側は逆向き）、
   // 両側に取れない一覧の通りは右側だけ

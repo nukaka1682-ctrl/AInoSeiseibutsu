@@ -22,7 +22,7 @@
 // 位置は道の始点からの距離（s）や広場の外周の長さで決めるので、どのタイルで作っても同じ所に同じ物が立つ。
 // 小さな物なので、自転車から FURNITURE_FAR m より遠い物は描かない（インスタンスを並べ替えて近い物だけ描く）。
 import * as THREE from 'three';
-import { Grid, hash01, pointInPolygon, pointInRing, polylineLength } from '../geo.js';
+import { Grid, hash01, pointInPolygon, pointInRing, polylineLength, strHash } from '../geo.js';
 import { MeshWriter } from './meshwriter.js';
 import { CURB_W } from './streets.js';
 import { CAR_ROADS } from './parse.js';
@@ -51,8 +51,25 @@ const KERB_MIN_E = 1.6; // 半分乗り上げて止める歩道の最小の幅
 const WALK_TYPES = new Set(['residential', 'tertiary', 'unclassified', 'road']); // 縁石の外の舗装に止める一方通行の狭い通り
 const WALK_LEFT = 0.7; // 縁石の外に止めた車の、建物の側に残す歩く幅
 const BOLLARD_STEP = 1.4;
+const PARK_CLEAR = 8; // 路上駐車の車の中心を交差点の中心から離す最小の距離（m）
+const SMALL_WAYS = new Set(['footway', 'path', 'cycleway', 'steps', 'track', 'bridleway', 'corridor']);
 const CENTRE_R = 1500; // 広い歩道に車止めを並べる中心部（原点＝Pont Neuf からの距離）
-const NARROW_BOLLARD_R = 1100, NARROW_BOLLARD_STEP = 2.1; // 狭い歩道の縁にも車止めを並べる中心部（Saint-Cyprien を含む）と間隔（m）
+// 狭い歩道の縁にも車止めを並べる中心部（Saint-Cyprien を含む）と間隔（m）。写真帖の 1.1〜1.8 km の 25 枚ほどでは、1.5 km までの
+// フォーブールの通りはほぼ全部に黒い車止めの列（Colombette J12-345・Arnaud Vidal J12-245・Concorde I11-211・Matabiau I11-293・
+// Jacques Laffitte J11-357・Caraman K12-206・Roquelaine I11-384・Belfort J12-280・Sept Troubadours J12-387）。その外は通りごとに
+// 一部（Escudié I11-240・Sainte-Philomène N12-332 にはあり、Jean Micoud K13-425・Saint-Léon O11-186・Chevreul I12-273 にはない）
+const NARROW_BOLLARD_R = 1500, NARROW_BOLLARD_OUT = 1800, NARROW_BOLLARD_STEP = 2.1;
+// 1.5〜1.8 km で写真で確かめた通り（ほかは通りの名前のハッシュで選ぶ）
+const BOLLARD_YES = /^(Rue Sainte[- ]Philom[èe]ne|Rue du Capitaine Escudi[ée])$/i;
+const BOLLARD_NO = /^(Rue Jean Micoud|Rue Saint[- ]L[ée]on|Rue Chevreul)$/i;
+export function narrowBollards(road, d) {
+  if (d <= NARROW_BOLLARD_R) return true;
+  if (d >= NARROW_BOLLARD_OUT) return false;
+  if (BOLLARD_YES.test(road.name || '')) return true;
+  if (BOLLARD_NO.test(road.name || '')) return false;
+  const p = 0.7 * (NARROW_BOLLARD_OUT - d) / (NARROW_BOLLARD_OUT - NARROW_BOLLARD_R);
+  return hash01(strHash(road.name || `#${road.id}`), 54) < p;
+}
 
 // 車の色（写真の路上駐車: 白・銀・灰・黒・紺が大半、赤やほかの色は少し）。[sRGB, 割合]
 // （ユーザーのストリートビュー: 白・銀・灰が多く、黒は少ない）
@@ -201,6 +218,14 @@ function contextOf(parsed, plan) {
   };
   const jGrid = new Grid(25);
   plan.junctions.forEach((n, i) => jGrid.insertPoint(n.x, n.z, i));
+  // 路上駐車をあける交差点: 3 本以上の腕が集まる所（2 本だけの点は同じ通りの区間の継ぎ目・折れ点。IGN の道は幅の変わる所でも
+  // 切れるので、そこで 22 m ずつ駐車が途切れていた）。あける半径は、交わる道のいちばん広い車道の半分 + 歩道と横断歩道の 5 m（最小 8 m）
+  // 小道・歩道・自転車道の腕は数えない（横断歩道は crossingZone があける）
+  const armsOf = (n) => n.arms.filter((a) => !SMALL_WAYS.has(a.road.type));
+  const cross = plan.junctions.filter((n) => armsOf(n).length >= 3);
+  const crossR = cross.map((n) => Math.max(PARK_CLEAR, Math.max(...armsOf(n).map((a) => a.road.width / 2)) + 5));
+  const kGrid = new Grid(25);
+  cross.forEach((n, i) => kGrid.insertPoint(n.x, n.z, i));
   const xGrid = new Grid(25);
   plan.crossings.forEach((k, i) => xGrid.insertPoint(k.x, k.z, i));
   const ends = [];
@@ -223,6 +248,10 @@ function contextOf(parsed, plan) {
   const plazas = areas.filter((a) => a.type === 'plaza' && a.outer?.length >= 3);
   const pGrid = new Grid(40);
   plazas.forEach((a, i) => pGrid.insertBounds(a.bounds.minX, a.bounds.minZ, a.bounds.maxX, a.bounds.maxZ, i));
+  // 川（運河・閘門は除く）の水面: 岸の広い歩道の川側には車止めを立てない
+  const rivers = areas.filter((a) => a.type === 'water' && a.outer?.length >= 3 && a.bounds && !/^(canal|lock)$/.test(a.tags?.water || ''));
+  const wGrid = new Grid(100);
+  rivers.forEach((a, i) => wGrid.insertBounds(a.bounds.minX, a.bounds.minZ, a.bounds.maxX, a.bounds.maxZ, i));
   const segD = (x, z, s) => {
     const dx = s[2] - s[0], dz = s[3] - s[1], L2 = dx * dx + dz * dz || 1;
     const t = Math.max(0, Math.min(1, ((x - s[0]) * dx + (z - s[1]) * dz) / L2));
@@ -233,6 +262,14 @@ function contextOf(parsed, plan) {
     parkings: areas.filter((a) => a.type === 'parking' && a.outer?.length >= 3),
     promenades: (parsed.roads || []).filter((r) => PROMENADES.test(r.name || '') && !r.bridge && !r.tunnel),
     nearJunction: (x, z, r) => near(jGrid, plan.junctions, x, z, r, (n) => Math.hypot(n.x - x, n.z - z) < r),
+    nearCross: (x, z) => {
+      let hit = false;
+      kGrid.queryPoint(x, z, 25, (i) => {
+        if (!hit && Math.hypot(cross[i].x - x, cross[i].z - z) < crossR[i]) hit = true;
+      });
+      return hit;
+    },
+    riverAt: (x, z) => near(wGrid, rivers, x, z, 0, (a) => pointInPolygon(x, z, a)),
     nearBridgeEnd: (x, z, r) => near(eGrid, ends, x, z, r, (p) => Math.hypot(p[0] - x, p[1] - z) < r),
     nearRail: (x, z, r) => near(rGrid, rails, x, z, r, (s) => segD(x, z, s) < r),
     // (x, z) を含む広場（Capitole の広場は除く）
@@ -279,6 +316,18 @@ export function betweenCarriageways(ctx, p) {
   const mx = p.cx + p.nx * p.e, mz = p.cz + p.nz * p.e;
   const o = ctx.nearestCar(mx, mz, p.e + 8, (qx, qz) => (qx - p.cx) * p.nx + (qz - p.cz) * p.nz > p.e);
   return !!o && o.edge < p.e + 1 && Math.abs(o.ux * p.ux + o.uz * p.uz) > 0.85;
+}
+
+// 縁石の外の帯が川岸の歩道か: 帯の外の縁から 30 m 以内（岸の欄干・下の河岸の先）に、建物を通らずに川の水面がある。川岸の歩道には
+// 車止めを並べない（写真帖 L10-167・L10-197 の Quai de Tounis、K10-086 の Quai de la Daurade: 黒い車止めは建物側の歩道だけで、
+// 川側の並木の歩道にはない）。solid(x, z): 建物の中か（水の中も含んでよい）
+export function riverSide(ctx, p, solid = () => false) {
+  for (let d = 0.5; d <= 30; d += 1.5) {
+    const x = p.cx + p.nx * (p.e + d), z = p.cz + p.nz * (p.e + d);
+    if (ctx.riverAt(x, z)) return true;
+    if (solid(x, z)) return false;
+  }
+  return false;
 }
 
 // 範囲 clip の小物の位置を決める。curbs: このタイルが書いた縁石の区間（streets.js の stats.curbs）。
@@ -333,6 +382,16 @@ export function planFurniture({ parsed, plan, clip, curbs = [], inOldTown = () =
   // 区間の端が範囲の境（隣のタイルへ続く）か
   const atEdge = (x, z, m) => x < clip.minX + m || x > clip.maxX - m || z < clip.minZ + m || z > clip.maxZ - m;
 
+  // 道ごと・側ごとの縁石の区間 [s0, s1]（決めた側に縁石のない所は反対側に駐車する。下の路上駐車）
+  const curbCover = new Map();
+  for (const { road, rows } of curbs) {
+    if (rows.length < 2) continue;
+    let m = curbCover.get(road);
+    if (!m) curbCover.set(road, (m = [[], []]));
+    m[rightSide(curbAt(rows, (rows[0].s + rows[rows.length - 1].s) / 2)) ? 1 : 0].push([rows[0].s, rows[rows.length - 1].s]);
+  }
+  const hasCurb = (road, right, s) => (curbCover.get(road)?.[right ? 1 : 0] || []).some(([a, b]) => s >= a - CAR_L && s <= b + CAR_L);
+
   for (const { road, rows } of curbs) {
     if (rows.length < 2) continue;
     const s0 = rows[0].s, s1 = rows[rows.length - 1].s;
@@ -379,8 +438,8 @@ export function planFurniture({ parsed, plan, clip, curbs = [], inOldTown = () =
         const p = curbAt(rows, s);
         const x = p.cx + p.nx * 0.3, z = p.cz + p.nz * 0.3;
         const narrow = p.e >= 1.2 && p.e < 6.5;
-        if (narrow ? Math.hypot(x, z) > NARROW_BOLLARD_R || s - lastNarrow < NARROW_BOLLARD_STEP || road.width >= 9 || parkMode(road, p.e) === 'kerb' : !wideSide || p.e < 6.5 || Math.hypot(x, z) > CENTRE_R) continue;
-        if (ctx.plazaAt(x, z) || betweenCarriageways(ctx, p)) continue;
+        if (narrow ? !narrowBollards(road, Math.hypot(x, z)) || s - lastNarrow < NARROW_BOLLARD_STEP || road.width >= 9 || parkMode(road, p.e) === 'kerb' : !wideSide || p.e < 6.5 || Math.hypot(x, z) > CENTRE_R) continue;
+        if (ctx.plazaAt(x, z) || betweenCarriageways(ctx, p) || riverSide(ctx, p, solid)) continue;
         if (ctx.crossingZone(road, x, z, 2.3) || ctx.nearJunction(x, z, road.width / 2 + 1) || !clear(x, z, 0.14)) continue;
         const granite = GRANITE_STREETS.test(road.name || '');
         // 黒い細い車止めは一続きにせず、約 7 m の組ごとに 3 割ほど抜く（写真: 横断歩道の近く・切れ目ごとの組）
@@ -402,7 +461,10 @@ export function planFurniture({ parsed, plan, clip, curbs = [], inOldTown = () =
     const mode = lane ? null : parkMode(road, curbAt(rows, (s0 + s1) / 2).e);
     if (mode && !road.bridge) {
       // 駐車する側が写真で決まっている道（parkSide）は、両側に止められる幅でもその側だけ
-      if (road.parkSide ? (road.parkSide === 'right') === right : mode === 'both' || (hash01(id, 60) < 0.5) === right) {
+      // 駐車の帯を足した通り（parse.js の addParkingLanes）は、決めた側に縁石のない所（鋭い角度で寄り添う別の道とのあいだの
+      // くさび形の所など。写真帖 J12-345 Rue de la Colombette と Rue Amélie）では反対側に止める
+      const alt = road.parkAuto && (road.parkSide === 'right') !== right;
+      if (alt || (road.parkSide ? (road.parkSide === 'right') === right : mode === 'both' || (hash01(id, 60) < 0.5) === right)) {
         const kerb = mode === 'kerb', walk = mode === 'walk';
         // 縁石の車道側の縁から車の中心まで（車道の側へ。walk は縁石の外の舗装の上なので負）
         const off = walk ? -(CURB_W + CURB_GAP + CAR_W / 2) : kerb ? -KERB_OVER + CAR_W / 2 : CURB_GAP + CAR_W / 2;
@@ -410,7 +472,11 @@ export function planFurniture({ parsed, plan, clip, curbs = [], inOldTown = () =
           const h = (id ^ Math.imul(k + 7919 * side, 0x9e3779b1)) | 0;
           const s = sk + (hash01(h, 62) - 0.5) * 0.7;
           if (s < s0 || s >= s1) continue; // 真ん中のある区間（タイル）が置く
-          if (hash01(h, 63) > 0.8 || hash01((id ^ Math.imul(Math.floor(s / 45) + 31 * side, 0x85ebca6b)) | 0, 64) < 0.18) continue; // 空いた所・空いた区画
+          if (alt && hasCurb(road, !right, s)) continue;
+          // 空いた所・空いた区画（駐車の帯を足したフォーブールの狭い通りはほぼ満車: 写真帖 J12-333・I11-211。45 m の区画が丸ごと
+          // 空くと、Rue de la Colombette の交差点からの 50 m に車がなかった）
+          const [gap, emptySec] = road.parkAuto ? [0.1, 0.05] : [0.2, 0.18];
+          if (hash01(h, 63) > 1 - gap || hash01((id ^ Math.imul(Math.floor(s / 45) + 31 * side, 0x85ebca6b)) | 0, 64) < emptySec) continue;
           const sl = 0.93 + hash01(h, 65) * 0.14;
           if ((!open0 && s - (CAR_L / 2) * sl - 0.3 < s0) || (!open1 && s + (CAR_L / 2) * sl + 0.3 > s1)) continue;
           const p = curbAt(rows, s);
@@ -419,7 +485,7 @@ export function planFurniture({ parsed, plan, clip, curbs = [], inOldTown = () =
           const x = p.ax - p.nx * off, z = p.az - p.nz * off;
           // 旧市街の中も、車道に止める・歩道に半分乗り上げる駐車はする（街路写真帖: Rue Théodore Ozenne・Rue des Lois・Place du Salin
           // など、車の通る通りの片側に駐車）。縁石の外の舗装の上（walk）には止めない
-          if ((walk && inOldTown(x, z)) || onLane(x, z) || ctx.nearJunction(x, z, 11) || ctx.crossingZone(road, x, z, 4.5) || ctx.nearBridgeEnd(x, z, 14) || ctx.nearRail(x, z, 4.5)) continue;
+          if ((walk && inOldTown(x, z)) || onLane(x, z) || ctx.nearCross(x, z) || ctx.crossingZone(road, x, z, 4.5) || ctx.nearBridgeEnd(x, z, 14) || ctx.nearRail(x, z, 4.5)) continue;
           // ほかの通りの歩道にかかる所（交差点の角）は置かない。車道側の車輪の下は車道（高さ 0）
           const hx = p.ux * (CAR_L / 2) * sl, hz = p.uz * (CAR_L / 2) * sl;
           const ox = kerb ? -p.nx * (CAR_W / 2 - 0.2) : 0, oz = kerb ? -p.nz * (CAR_W / 2 - 0.2) : 0;
