@@ -339,6 +339,12 @@ test('IGN の建てられた年: 1950 年以降は戦後の様式、1940 年よ�
   // 1950 年以降の家の 1 階は窓の並び（旧市街・環状の大通りの近くも）
   assert.equal(plainGroundFloor(mk(1, 1968, 'concrete', 2, 6)), true);
   assert.equal(plainGroundFloor({ ...mk(1, 1968, 'concrete', 2, 6), oldTown: true }), true);
+  // 旧市街の中のレンガ・材料の分からない建物の年（改修や登録の年らしい）は使わない
+  for (let id = 1; id <= 50; id++) {
+    assert.ok(!MOD.has(facadeStyle({ ...mk(id, 1970, 'brick', 4, 15.8), oldTown: true })), '旧市街の 1970 年とされたレンガの家');
+    assert.ok(!MOD.has(facadeStyle({ ...mk(id, 2010, undefined, 3, 11), oldTown: true })), '旧市街の 2010 年とされた材料不明の家');
+  }
+  assert.ok(MOD.has(facadeStyle({ ...mk(3, 1972, 'concrete', 5, 16), oldTown: true })), '旧市街のコンクリートの 1972 年の棟');
   assert.equal(plainGroundFloor(mk(1, 1880, 'concrete', 2, 6)), false, '19 世紀のフォーブールの家は店・馬車門のまま');
   assert.equal(plainGroundFloor(mk(1, 1968, 'concrete', 2, 6, { building: 'commercial' })), false);
 });

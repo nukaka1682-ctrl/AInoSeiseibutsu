@@ -261,8 +261,7 @@ export function markStreetStyles(buildings, roads) {
     for (const b of buildings) {
       // 戦後の高い集合住宅（コンクリート、8 階以上で 25 m 以上）は通りの古い様式にしない（航空写真: Allées Charles de Fitte の
       // 11 階のコンクリートの集合住宅が、レンガの古い家の様式と瓦屋根で描かれていた）
-      // 1950 年以降に建った建物（IGN の建てられた年）も同じ
-      if (b.tags['building:material'] === 'concrete' || ((b.info.levels || 0) >= 8 && b.info.height >= 25) || parseInt(b.tags.start_date, 10) >= 1950) continue;
+      if (b.tags['building:material'] === 'concrete' || ((b.info.levels || 0) >= 8 && b.info.height >= 25)) continue;
       if (b.style === STYLE.arcade || b.info.height < 10 || b.info.isChurch || b.info.area > STREET_MAX_AREA || (rule.keepBrick && b.tags['building:material'] === 'brick') || !facesStreet(b, segs)) continue;
       let r = hash01(b.id, 24);
       b.style = rule.styles.find(([, p]) => (r -= p) < 0)?.[0] ?? rule.styles[0][0];

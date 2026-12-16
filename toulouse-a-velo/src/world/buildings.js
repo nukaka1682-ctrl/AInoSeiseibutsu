@@ -108,7 +108,7 @@ export function facadeStyle(b) {
   // 分ける（写真帖: Rue des Fontaines の 1960 年の 6 階の棟、迷った J11-193 の 1972 年の棟。旧市街は 1870 年代が最も多く、北の
   // 郊外は 1950〜60 年代が多い）。1950 年以降は戦後の様式、1940 年より前は高さ・陸屋根の規則で戦後にしない
   const year = buildYear(b);
-  if (year >= 1950) return postwarStyle(b, mat, lv, h);
+  if (builtPostwar(b)) return postwarStyle(b, mat, lv, h);
   const old = year > 0 && year < 1940;
   if (!old && mat !== 'brick' && mat !== 'stone' && (b.oldTown ? lv >= 8 && h >= 25 : lv >= 7 || h >= 20)) {
     const r = hash01(b.id, 21);
@@ -151,6 +151,11 @@ export function buildYear(b) {
   const y = parseInt(String(b.tags?.start_date || ''), 10);
   return y > 1000 && y < 2100 ? y : 0;
 }
+// 1950 年以降に建った建物。旧市街の中は、壁がコンクリート・ブロックの建物だけ（写真帖: 旧市街で 2000 年以降とされた材料の分からない
+// 建物や、1970 年とされたレンガの建物の多くは 19 世紀の家並み。年は改修や登録の年らしい）
+export function builtPostwar(b) {
+  return buildYear(b) >= 1950 && (!b.oldTown || b.tags['building:material'] === 'concrete');
+}
 // 1950 年以降の建物の様式: 3 階以上（9 m 以上）は集合住宅・事務所（レンガは現代のレンガの様式。背の高い棟は半分強がサーモン色の
 // 漆喰と白いバルコニーの帯）、2 階建てまでの家は漆喰（crépi）のクリーム色・黄土色・サーモン色・灰褐色と、巻き上げシャッターの現代の家
 function postwarStyle(b, mat, lv, h) {
@@ -176,7 +181,7 @@ export function plainGroundFloor(b) {
   if (b.tags.building === 'commercial') return false;
   const lv = b.info?.levels || 0, h = b.info?.height || 0;
   const house = (lv || 1) <= 2 && (h || 6) <= 8;
-  if (house && buildYear(b) >= 1950) return true; // 1950 年以降の家（旧市街の中も）
+  if (house && builtPostwar(b)) return true; // 1950 年以降の家（旧市街の中はコンクリート・ブロックの家）
   if (b.oldTown || !b.inside || Math.hypot(b.inside[0], b.inside[1]) <= SUBURB_R) return false;
   return house;
 }
