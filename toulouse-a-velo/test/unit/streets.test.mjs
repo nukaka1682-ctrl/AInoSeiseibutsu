@@ -287,3 +287,19 @@ test('旧市街の外の名前のない歩行者の道はアスファルト（�
   assert.equal(roadStyle(core).tex, 'paving');
   assert.equal(markPlainPedestrian([towpath], null), 0);
 });
+
+test('歩道の舗装: 旧市街の外は大半が灰色のアスファルト（写真帖の 30 枚で赤茶色は 1 割未満）、旧市街は 3 割ほどが赤茶色', () => {
+  const share = (old) => {
+    let red = 0, n = 0;
+    for (let id = 1; id <= 2000; id++) {
+      const c = classifyStreet({ id, name: `Rue ${id}`, type: 'residential', width: 6, pts: [[0, 0], [50, 0]] }, old);
+      if (c.kind !== 'curb') continue;
+      red += c.red.filter(Boolean).length;
+      n += 2;
+    }
+    return red / n;
+  };
+  const out = share(false), inn = share(true);
+  assert.ok(out > 0.03 && out < 0.11, `旧市街の外 ${out}`);
+  assert.ok(inn > 0.22 && inn < 0.38, `旧市街 ${inn}`);
+});

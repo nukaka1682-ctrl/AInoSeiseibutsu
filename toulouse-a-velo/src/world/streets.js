@@ -102,7 +102,9 @@ export function classifyStreet(road, old) {
   }
   if (car && road.sidewalk !== 'no' && road.sidewalk !== 'none') {
     // 歩道の舗装: 中心部はえんじ色（赤茶）の舗装が多く、外は灰色のアスファルトが多い（通りの両側で違うこともある）
-    const p = old ? 0.3 : 0.2; // 旧市街の狭い通りの歩道は淡い石の板・コンクリートが多い（街路写真帖）
+    // 旧市街の狭い通りの歩道は淡い石の板・コンクリートが多い（街路写真帖）。旧市街の外は写真帖の 30 枚（約 50 の歩道）で赤茶色は
+    // 2〜3 か所（L13-038・K07-185）だけで、ほかは灰色のアスファルト（以前は片側 2 割を赤茶にしていて、郊外の住宅街に赤い歩道が目立った）
+    const p = old ? 0.3 : 0.07;
     // 縁石の足元の 2 列の小舗石の側溝は、中心部と幹線道路だけ（郊外の住宅街はアスファルトのまま）
     // Esquirol と Rue de Metz（利用者の Street View）: 両側とも赤茶色の小舗石の歩道
     const esq = /^(Place [EÉ]tienne[- ]Esquirol|Rue de Metz)$/i.test(road.name || '');
