@@ -19,6 +19,7 @@ import { buildBuildings } from './buildings.js';
 import { onRamblasCarriageway } from './ramblas.js';
 import { buildTrees, fillParkTrees, planeTreeTest, streetTrees, treelessTest, magnoliaTest, liftQuayTrees, underDeck, addPhotoTrees, curbTrees } from './trees.js';
 import { buildEnclosures, clearNamedAreas, clearRoads, fixedWalls, gardenWalls, projectTrees, projectWalls, tameWalls } from './enclosures.js';
+import { frontWalls } from './frontwalls.js';
 import { clearEntrances, entranceWalls, inEntrance } from './metro.js';
 import { findCapitoleFacade, markBrickSites, markStreetStyles } from './landmarkfacades.js';
 import { findTowers } from './towers.js';
@@ -238,7 +239,10 @@ class TileStreamer {
     parkPavilions(context, this.parsed.areas);
     const group = new THREE.Group();
     group.name = `tile-${t.key}`;
-    const walls = gardenWalls(clearNamedAreas(clearEntrances(clearRoads(tameWalls(projectWalls(data.walls, this.proj), buildings.concat(context)), (x, z) => this.roadnet.onRoad(x, z, 0.3)), this.terrain.metro || []), this.parsed.areas, this.proj), this.inOldTown).concat(fixedWalls(this.proj, B));
+    const lidarWalls = gardenWalls(clearNamedAreas(clearEntrances(clearRoads(tameWalls(projectWalls(data.walls, this.proj), buildings.concat(context)), (x, z) => this.roadnet.onRoad(x, z, 0.3)), this.terrain.metro || []), this.parsed.areas, this.proj), this.inOldTown);
+    // 郊外の家の前の低い塀と門（LiDAR に写らない。隣のタイルの家も見て、中点がこのタイルに入る区間だけ）
+    const front = frontWalls(buildings.concat(context), this.roadnet, { inOld: this.inOldTown, existing: lidarWalls, bounds: B });
+    const walls = lidarWalls.concat(front, fixedWalls(this.proj, B));
 
     // 地面（地面の覆い・緑地・道路・歩道・線路・橋）。覆いのあるタイルでは、緑地は覆い（芝生・木の下）にまかせる。
     // 歩道はこのタイルと隣のタイルの境近くの建物・塀の壁まで延ばす。歩道の計算は重いので、道ごとに区切ってフレームに譲りながら作る

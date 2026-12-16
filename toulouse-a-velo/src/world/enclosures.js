@@ -119,6 +119,8 @@ export function projectTrees(trees, proj) {
 const LAGANNE_GREY = [0.6, 0.72, 1]; // 漆喰のテクスチャ（ベージュ）を灰色に
 const WAGNER_CONCRETE = [0.97, 0.95, 0.9]; // 打ち放しのコンクリートのテクスチャを、少し黄みの灰色に
 const FENCE = [0.44, 0.47, 0.46]; // 壁の上の鉄の手すり（亜鉛めっきの灰色）
+const GARDEN_CREAM = [[1.06, 1.03, 0.95], [1.1, 1.08, 1.04], [1.04, 0.95, 0.84]]; // 郊外の庭の塀の漆喰（クリーム・白・淡い黄土）
+const PILLAR = 0.4; // 門の柱の幅（frontwalls.js の門の幅に含む）
 // 庭の塀の上の格子柵の色（黒が多い。濃い灰色・濃い緑・白）
 const GRILLE = [[0.12, 0.12, 0.13], [0.12, 0.12, 0.13], [0.14, 0.14, 0.15], [0.3, 0.32, 0.34], [0.3, 0.32, 0.34], [0.15, 0.25, 0.18], [0.85, 0.86, 0.84]];
 const FIXED_WALLS = [
@@ -210,7 +212,7 @@ export function buildEnclosures(segs, materials, collision = null, terrain = nul
   const plain = sloped ? { brick: new MeshWriter(), render: new MeshWriter(), cap: new MeshWriter(), fill: new MeshWriter(), hedge: new MeshWriter(), concrete: new MeshWriter(), grille: new MeshWriter() } : null;
   const metal = new MeshWriter(); // 壁の上の鉄の手すり（写真で決めた塀の fence）
   const hedges = new MeshWriter(o); // 平らな地面の生け垣（kind 'hedge'。地形の上は plain.hedge）
-  for (const [ax, az, bx, bz, h, kind, { tint, rail, low, fence, concrete } = {}] of segs) {
+  for (const [ax, az, bx, bz, h, kind, { tint, rail, low, fence, concrete, color: gateColor } = {}] of segs) {
     const L = Math.hypot(bx - ax, bz - az);
     if (L < 0.5) continue;
     // 塀の面: kind（'render' | 'brick'）が決まっていなければ 4 本に 3 本はレンガ
@@ -228,6 +230,22 @@ export function buildEnclosures(segs, materials, collision = null, terrain = nul
       if (collision) collision.addSegment(ax, az, bx, bz);
       continue;
     }
+    if (kind === 'gate') {
+      // 郊外の家の門（frontwalls.js。写真帖 E12-126・G08-258）: 両脇に漆喰の柱（幅 0.4 m、高さ h + 0.15 m）、そのあいだに
+      // 地面から高さ h の鉄の格子の扉（閉まっている）。平らな地形のエリアでは描かない
+      if (!sloped || L < 2 * PILLAR + 0.3) continue;
+      const seed = Math.floor(ax * 3.1) * 7919 + Math.floor(az * 2.3);
+      const ux = (bx - ax) / L, uz = (bz - az) / L;
+      const cream = GARDEN_CREAM[Math.floor(hash01(seed, 7) * GARDEN_CREAM.length)];
+      for (const [x0, z0] of [[ax, az], [bx - ux * PILLAR, bz - uz * PILLAR]]) {
+        const P = wallProfile(terrain, x0, z0, x0 + ux * PILLAR, z0 + uz * PILLAR, h + 0.15, { rail: h + 0.15, retain: Infinity, step: PILLAR, half: PILLAR / 2 });
+        writeSlopedWall(plain.render, plain.cap, P, seed, null, undefined, cream, CAP, PILLAR / 2, 1.15);
+      }
+      const G = wallProfile(terrain, ax + ux * PILLAR, az + uz * PILLAR, bx - ux * PILLAR, bz - uz * PILLAR, 0.02, { rail: 0.02, retain: Infinity, step: 1, win: 1 });
+      writeGrille(plain.grille, G, h, gateColor || GRILLE[0]);
+      if (collision) collision.addSegment(ax, az, bx, bz);
+      continue;
+    }
     if (sloped && kind === 'garden') {
       // 旧市街の外の庭の塀（街路写真帖 E08・F08・G07 など: 郊外の家の前は高さ約 1 m のクリーム色・白の漆喰の低い塀で、
       // 上は生け垣か鉄の格子柵か何もない。LiDAR の高さ 2 m 前後は生け垣ごとの高さ）: 漆喰の低い塀（1 m まで）と、高い塀の半分は
@@ -236,7 +254,7 @@ export function buildEnclosures(segs, materials, collision = null, terrain = nul
       const full = wallProfile(terrain, ax, az, bx, bz, h, rail ? { rail } : undefined);
       if (!full.some((p) => p.fill)) {
         const low = wallProfile(terrain, ax, az, bx, bz, Math.min(h, 1.0), { rail: Math.min(h, 1.0) });
-        const cream = [[1.06, 1.03, 0.95], [1.1, 1.08, 1.04], [1.04, 0.95, 0.84]][Math.floor(hash01(seed, 7) * 3)];
+        const cream = GARDEN_CREAM[Math.floor(hash01(seed, 7) * GARDEN_CREAM.length)];
         writeSlopedWall(plain.render, plain.cap, low, seed, null, undefined, cream);
         const top = h > 1.3 ? hash01(seed, 8) : 1;
         if (top < 0.5) {
