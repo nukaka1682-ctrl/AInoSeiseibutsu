@@ -408,6 +408,11 @@ test('写真で決めた道の補正: 通りの名前・場所・データの値
   assert.deepEqual(roadFix(min, [43.623379, 1.434394], [43.624446, 1.434176]), { width: '15', lanes: '4', parkLane: 2.1 });
   assert.equal(roadFix({ ...min, oneway: '-1' }, [43.625157, 1.434094], [43.625555, 1.433995]), null, 'Barrière de Paris の一方通行は直さない');
   assert.equal(roadFix({ ...min, width: '5', lanes: '2', oneway: 'yes' }, [43.617261, 1.436823], [43.61694, 1.43693]), null);
+  // Rue du Faubourg Bonnefoy の北の区間: 西に駐車の帯、東（北行きの側）に緑の自転車レーン。way は南へ向かう（右が西）
+  const bon = { highway: 'secondary', name: 'Rue du Faubourg Bonnefoy', width: '6', lanes: '2' };
+  assert.deepEqual(roadFix(bon, [43.621282, 1.457907], [43.620962, 1.457742]), { width: '10', lanes: '2', parkLane: 2.1, parkSide: 'right', bikeSide: 'left' });
+  assert.equal(roadFix(bon, [43.620962, 1.457742], [43.621282, 1.457907]).bikeSide, 'right', '北へ向かう way の右が東');
+  assert.equal(roadFix(bon, [43.6165, 1.4537], [43.6168, 1.4540]), null, '南の区間は直さない');
   // 高架の上から Place Lange へ下りる、そこには無い道（IGN）だけを捨てる
   const { dropRoad } = await import('../../src/world/parse.js');
   assert.equal(dropRoad({ highway: 'residential' }, [43.600942, 1.433904], [43.600887, 1.434023]), true);

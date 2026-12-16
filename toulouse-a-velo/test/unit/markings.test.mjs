@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DASH, catenaryStations, frameAt, inLaneBand, laneLayout, mergeIntervals, slicePolyline, subtract, tramCrossCuts, writePicture, RED_LANE, writeRoadMarkings } from '../../src/world/markings.js';
+import { DASH, catenaryStations, frameAt, inLaneBand, laneLayout, mergeIntervals, slicePolyline, subtract, tramCrossCuts, writePicture, RED_LANE, GREEN_LANE, writeRoadMarkings } from '../../src/world/markings.js';
 import { planStreets, writeSignal } from '../../src/world/streets.js';
 import { writeCatenary } from '../../src/world/ground.js';
 import { MeshWriter } from '../../src/world/meshwriter.js';
@@ -38,6 +38,13 @@ test('車線の並び: 中央線・住宅街・バスレーン・自転車レー
   assert.deepEqual(offs, [-5.4, -2.7, 0, 2.7, 5.4]);
   assert.equal(park.lines.find((l) => l.off === 0).kind, 'solid');
   assert.equal(laneLayout(road({ width: 8, parkLane: 2.1 })).lines.length, 1, '狭すぎる道は帯を取らない（中央線だけ）');
+  // 片側だけの駐車の帯と、反対側の緑の自転車レーン（Rue du Faubourg Bonnefoy）
+  const bon = laneLayout(road({ type: 'secondary', width: 10, lanes: 2, parkLane: 2.1, parkSide: 'right', bikeSide: 'left' }));
+  assert.deepEqual(bon.lines.map((l) => +l.off.toFixed(2)).sort((a, b) => a - b), [-4.1, -3.2, -0.15, 2.9]);
+  assert.deepEqual(bon.lines.find((l) => l.kind === 'fill').color, GREEN_LANE);
+  assert.ok(bon.left && !bon.right && bon.bike && bon.lw === 1.8);
+  assert.ok(bon.pics.every((p) => p.dir === -1), '左のレーンは逆向き');
+  assert.equal(laneLayout(road({ width: 5, bikeSide: 'right' })).bike, false, '狭い道には引かない');
   assert.equal(laneLayout(road({ type: 'residential', width: 5 }), { x: -400, z: 130 }).speed, 'n20', 'サン・シプリアンは 20');
   assert.equal(laneLayout(road({ type: 'residential', width: 5 }), { x: 400, z: -300 }).speed, 'n30');
   assert.equal(laneLayout(road({ type: 'footway' })).lines.length, 0);

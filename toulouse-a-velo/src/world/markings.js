@@ -15,6 +15,7 @@ export const PIC_SIZE = { bike: [1.8, 1.0], arrow: [3, 0.7], bus: [3.6, 1.5], n3
 // 線の種類 [線, すき間]: T1（中央線・車線、3 m と 10 m）、T3（自転車レーン・路側線、3 m と 3.5 m）、実線（バスレーン）
 export const DASH = { t1: [3, 10], t3: [3, 3.5], solid: [6, 0], fill: [6, 0] };
 export const RED_LANE = [0.5, 0.21, 0.17]; // 赤い舗装の自転車レーン（kind: 'fill' の線の色）
+export const GREEN_LANE = [0.2, 0.42, 0.3]; // 緑に塗った自転車レーン（写真帖 G13-143〜157: Rue du Faubourg Bonnefoy）
 
 // バスレーン・自転車レーンのある通り（IGN のデータに車線の種類がないので名前で。OSM の cycleway=lane も使う）
 export const LANE_LIST = [
@@ -51,11 +52,29 @@ export function laneLayout(road, { x = 0, z = 0, old = false } = {}) {
   const W = road.width, h = W / 2, two = !road.oneway;
   let lo = -h, hi = h;
   // 縁石沿いの駐車の帯（parkLane m）は車線に数えず、その内側の縁に路側線（T3 の破線）を引く（写真帖 G09-043・F09-026）
-  const pl = road.parkLane > 0 && W - 2 * road.parkLane >= 6 ? road.parkLane : 0;
+  // 駐車する側が決まっている道（parkSide）は、その側だけ
+  const pl = road.parkLane > 0 && W - (road.parkSide ? 1 : 2) * road.parkLane >= 6 ? road.parkLane : 0;
   if (pl) {
-    lo += pl;
-    hi -= pl;
-    lines.push({ off: lo, kind: 't3', w: 0.15 }, { off: hi, kind: 't3', w: 0.15 });
+    if (road.parkSide !== 'right') {
+      lo += pl;
+      lines.push({ off: lo, kind: 't3', w: 0.15 });
+    }
+    if (road.parkSide !== 'left') {
+      hi -= pl;
+      lines.push({ off: hi, kind: 't3', w: 0.15 });
+    }
+  }
+  // 写真で決めた片側だけの自転車レーン（bikeSide: 頂点の順に進む向きの右・左。左は逆向きのレーン）。緑に塗った 1.8 m の帯と
+  // 縁の破線、自転車マークと矢印（写真帖 G13-143〜157: Rue du Faubourg Bonnefoy の北行きの側）
+  const BW = 1.8;
+  const sided = road.bikeSide && !cur.bike && !cur.bus && hi - lo - BW >= 2 * LANE_MIN;
+  if (sided) {
+    const right = road.bikeSide === 'right', mid = right ? hi - BW / 2 : lo + BW / 2, dir = right ? 1 : -1;
+    lines.push({ off: mid, kind: 'fill', w: BW - 0.05, color: GREEN_LANE }, { off: right ? hi - BW : lo + BW, kind: 't3', w: 0.2 });
+    pics.push({ off: mid, dir, kind: 'bike', step: 40, phase: 10 }, { off: mid, dir, kind: 'arrow', step: 40, phase: 13.5 });
+    if (right) [hi, out.right, out.rw] = [hi - BW, true, BW];
+    else [lo, out.left, out.lw] = [lo + BW, true, BW];
+    out.bike = true;
   }
   // 名前の一覧にある通りは、そのレーンを優先する（ユーザーの写真の Rue de Metz の BUS レーン・Billières の自転車レーン）:
   // 一般の車線は 1 本 LANE_MIN m まで狭めてよい（足りなければ中央線は引かない）。一覧にない通りは車線 1 本 2.8〜3 m を残す
@@ -71,7 +90,7 @@ export function laneLayout(road, { x = 0, z = 0, old = false } = {}) {
   }
   // 自転車レーン（1〜1.5 m）: 破線と、自転車マーク＋矢印を 40 m おき。両方向の道は両側（左側は逆向き）、
   // 両側に取れない一覧の通りは右側だけ
-  const bikeLane = cur.bike || /^(lane|opposite_lane|share_busway)$/.test(road.cycleway || '');
+  const bikeLane = !sided && (cur.bike || /^(lane|opposite_lane|share_busway)$/.test(road.cycleway || ''));
   if (bikeLane && !cur.bus) {
     let room = hi - lo - need;
     // 一覧の通りは、狭い区間でも 1 m のレーンを通す（一般の車線を 1 本 2 m まで狭める。IGN の区間ごとに途切れないように:

@@ -110,6 +110,10 @@ const ROAD_FIXES = [
   // 片側 2 車線の 4 車線に、両側の縁石沿いの縦列駐車（並木のあいだ）。建物から建物まで約 23 m。IGN は 9 m・3 車線で、
   // 両側の駐車が車線をふさぎ、住宅街の細い通りに見えていた。parkLane: 縁石から車線の標示までの駐車の帯の幅（m）
   { name: /^Avenue des Minimes$/i, box: [43.6180, 1.4330, 43.6256, 1.4370], when: (t) => !t.oneway && +t.width === 9, fix: { width: '15', lanes: '4', parkLane: 2.1 } },
+  // 写真帖 G13-143〜157（2023 年 11 月）: Rue du Faubourg Bonnefoy の北の区間（Rue Mazas のあたりから Avenue de Lyon の手前まで）は、
+  // 両方向の 2 車線に、北行きの側（東）の緑に塗った自転車レーンと、南行きの側（西）の縁石沿いの縦列駐車。IGN は 6 m の 2 車線だけ。
+  // bike: 自転車レーンの側 [緯度, 経度] の向き（park と同じ）
+  { name: /^Rue du Faubourg Bonnefoy$/i, box: [43.6187, 1.4560, 43.6213, 1.4582], when: (t) => !t.oneway, park: [0, -1], bike: [0, 1], fix: { width: '10', lanes: '2', parkLane: 2.1 } },
 ];
 // tags: 道のタグ、a・b: 道の両端 [緯度, 経度]（一方通行は進む向きの順）
 export function roadFix(tags, a, b) {
@@ -120,12 +124,13 @@ export function roadFix(tags, a, b) {
     if ((f.when && !f.when(tags)) || (f.west && !(b[1] < a[1]))) continue;
     if (f.along) return (b[0] - a[0]) * f.along[0] + (b[1] - a[1]) * f.along[1] * 0.72 >= 0 ? f.fix : { ...f.fix, oneway: '-1' };
     // 進む向き (東, 北) = (dx, dy) の右は (dy, -dx)。駐車する側の向きとの内積が正なら右
-    if (f.park) return { ...f.fix, parkSide: (b[0] - a[0]) * f.park[1] - (b[1] - a[1]) * 0.72 * f.park[0] >= 0 ? 'right' : 'left' };
+    const side = (v) => ((b[0] - a[0]) * v[1] - (b[1] - a[1]) * 0.72 * v[0] >= 0 ? 'right' : 'left');
+    if (f.park || f.bike) return { ...f.fix, ...(f.park && { parkSide: side(f.park) }), ...(f.bike && { bikeSide: side(f.bike) }) };
     return f.fix;
   }
   return null;
 }
-const FIX_NAMES = /Grande[- ]Bretagne|^Rue Laganne$|Pont Saint[- ]Pierre|^Boulevard Richard Wagner$|^Boulevard de l'Embouchure$|^Avenue des Minimes$/i; // 補正のある通り（両端の緯度・経度を求めるのはこの通りだけ）
+const FIX_NAMES = /Grande[- ]Bretagne|^Rue Laganne$|Pont Saint[- ]Pierre|^Boulevard Richard Wagner$|^Boulevard de l'Embouchure$|^Avenue des Minimes$|^Rue du Faubourg Bonnefoy$/i; // 補正のある通り（両端の緯度・経度を求めるのはこの通りだけ）
 
 // 地図の建物の一部を別の建物に分けて高さを直す（表面モデル・航空写真で確かめた）。at [緯度, 経度] を含む建物の、
 // box [南, 西, 北, 東] に入る部分を tags の建物にする（残りは元のまま）
@@ -584,7 +589,8 @@ export function parseOsm(osm, proj, rect, bdtopo = []) {
         cycleway: t.cycleway || '', // OSM の自転車レーン（lane など）
         parkSide: fix?.parkSide || '', // 路上駐車する側（写真で決めた道だけ）
         bare: !!fix?.bare, // 路面の標示を描かない（写真で決めた道だけ）
-        parkLane: +fix?.parkLane || 0, // 縁石沿いの駐車の帯の幅（m）。車線の標示はその内側だけ（写真で決めた道だけ）
+        parkLane: +fix?.parkLane || 0,
+        bikeSide: fix?.bikeSide || '', // 片側だけの自転車レーン（写真で決めた道だけ。markings.js の laneLayout） // 縁石沿いの駐車の帯の幅（m）。車線の標示はその内側だけ（写真で決めた道だけ）
       });
       if (t.name) named.push({ name: t.name, tags: t, x: pts[0][0], z: pts[0][1], pts, line: true });
     } else if (t.railway && !(t.tunnel && t.tunnel !== 'no')) {
