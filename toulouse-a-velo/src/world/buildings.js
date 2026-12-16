@@ -164,7 +164,9 @@ function postwarStyle(b, mat, lv, h) {
     for (const [style, p] of STYLE_MIX.postwarHouse) if ((r -= p) < 0) return style;
     return STYLE.cream;
   }
-  if (mat === 'brick') return STYLE.brickGrid;
+  // レンガ造り（IGN の壁の構造）も写真帖の 15 枚では 4 分の 3 が漆喰塗り（K07-292 の 1975 年の棟、L08-464・H13-147・K06-123）。
+  // むき出しのレンガ（I12-263 の 1991 年の棟など）は 4 分の 1
+  if (mat === 'brick' && hash01(b.id, 26) < 0.25) return STYLE.brickGrid;
   if (b.oldTown ? lv >= 8 && h >= 25 : lv >= 7 || h >= 20) return r < 0.55 ? STYLE.residence : r < 0.85 ? STYLE.whiteModern : STYLE.modern;
   return r < 0.4 ? STYLE.residence : r < 0.8 ? STYLE.modern : STYLE.whiteModern;
 }
