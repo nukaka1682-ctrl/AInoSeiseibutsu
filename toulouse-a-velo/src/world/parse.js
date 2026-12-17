@@ -759,11 +759,11 @@ export function addParkingLanes(roads, proj) {
 const parkSideOf = (r, m) => PARK_SIDES.find((q) => q.name.test(r.name))?.side || (hash01(r.name ? strHash(r.name) : r.id ?? Math.round(m[0] * 7 + m[1] * 13), 61) < 0.5 ? 'right' : 'left');
 
 // 車線が 2 本以上の一方通行（IGN の nombre_de_voies。幅は走る車線だけのことが多く、5〜6 m で 2 車線）: 写真帖では駐車は片側だけ、
-// 車線の外の帯に並ぶ（L12-102 Allées François Verdier・I12-021 Boulevard de Bonrepos・H13-015 Avenue Léon Blum・H09-021 Avenue des
-// Minimes・M09-074 Allées Charles de Fitte）。furniture.js の parkMode のままだと片側か両側の車線の上に止まり、2 車線の通りが
+// 車線の外の帯に並ぶ（L12-102 Allées François Verdier・I12-021 Boulevard de Bonrepos・H09-021 Avenue des Minimes・
+// M09-074 Allées Charles de Fitte）。furniture.js の parkMode のままだと片側か両側の車線の上に止まり、2 車線の通りが
 // 車のあいだの 1 車線に見えていた。車線のほかに 2 m の帯の残る道はその帯に、残らない 6.5 m 以下の道は帯を足して片側に止める。
 // 広げられない道（広い道・広場のまわり・旧市街の中心・上下線の分かれた通りで広げると真ん中の分離帯がなくなる所: Allées Charles de
-// Fitte・Avenue Léon Blum など）は、幅の中に帯を取り、車線を 1 本減らす（markings.js の laneLayout が残りの幅に入るだけ引く。
+// Fitte・Boulevard Lascrosses など）は、幅の中に帯を取り、車線を 1 本減らす（markings.js の laneLayout が残りの幅に入るだけ引く。
 // 写真帖 I11-032 Boulevard de Strasbourg・I10-078 Boulevard d'Arcole: 2 車線と片側の駐車）。
 // 名前のない道（立体交差の取り付け道路など）・ロータリー・橋の名前の道と、写真で駐車のない通り（NO_PARKING）は止めない。車線の数が幅に合わない道（旧市街の 4 m で 2 車線など）と、バス・自転車レーンの一覧の通り（markings.js の LANE_LIST:
 // Jean Jaurès など）は今まで
@@ -838,6 +838,8 @@ export const NO_PARKING = [
   { name: /^Avenue Jacques Chirac$/i, box: [43.5995, 1.4640, 43.6165, 1.4775] },
   { name: /^All[ée]e Jacques Lacassagne$/i, box: [43.5835, 1.4365, 43.5865, 1.4385] },
   { name: /^Boulevard du Mar[ée]chal Juin$/i, box: [43.5835, 1.4385, 43.5905, 1.4430] },
+  // 写真帖 H13-002〜H14-071: 右の緑の自転車レーンの外の、車道から分かれた所に駐車（markings.js の LANE_LIST）
+  { name: /^Avenue L[ée]on Blum$/i, box: [43.6125, 1.4590, 43.6160, 1.4660] },
   // 旧市街のまわりの、車の流れる 2〜3 車線の通り（写真帖 J11-165〜186 Place Wilson のまわり・J11-008〜014 Allées Roosevelt・
   // J11-383 Rue Lafayette・K11-026 Place Esquirol・L11-131・M11-024 Rue du Languedoc: 車止めの列で駐車なし。L12-177・M12-188
   // Boulingrin: Grand Rond のまわりも車止めの列）

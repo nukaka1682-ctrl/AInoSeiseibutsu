@@ -583,11 +583,18 @@ test('複数車線の一方通行: 片側に 2 m の駐車の帯（狭い道は�
   assert.equal(lay3.lines.filter((l) => l.kind === 't1').length, 1, '残りの 7 m に 2 車線');
   // 上下線の分かれた通り: 平行な同じ名前の車道が近いと広げない
   const [ax, az] = proj.project(43.6106, 1.4535);
-  const up = road(8, 'Avenue Léon Blum', 5, 2, { pts: [[ax, az], [ax + 40, az]] });
-  const down = road(9, 'Avenue Léon Blum', 5, 2, { pts: [[ax + 40, az + 7], [ax, az + 7]] });
+  const up = road(8, 'Avenue Yves Brunaud', 5, 2, { pts: [[ax, az], [ax + 40, az]] });
+  const down = road(9, 'Avenue Yves Brunaud', 5, 2, { pts: [[ax + 40, az + 7], [ax, az + 7]] });
   addMultiLaneParking([up, down], proj);
   assert.ok(up.width === 5 && up.parkLane === 2 && down.width === 5, '7 m 離れた上下線は広げない（分離帯が残らない）');
   assert.equal(laneLayout(up).lines.filter((l) => l.kind === 't1').length, 0, '1 車線と駐車の帯');
+  // Avenue Léon Blum（写真帖 H13-006）: 右に緑の自転車レーン、車道に駐車なし
+  const blum = road(10, 'Avenue Léon Blum', 8, 2, { pts: line(43.6140, 1.4610) });
+  markNoParking([blum], proj);
+  addMultiLaneParking([blum], proj);
+  assert.ok(blum.noParking && !blum.parkLane);
+  const lb = laneLayout(blum);
+  assert.ok(lb.right && lb.lines.some((l) => l.kind === 'fill' && l.off > 0 && l.color[1] > l.color[0]), '右の縁石沿いに緑の帯');
   assert.ok(parkMode(up, 3));
   assert.ok(!core.noParking && core.width === 5 && core.parkLane === 2, '旧市街の中心は広げずに帯を取る');
   assert.equal(chirac.width, 5);

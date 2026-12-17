@@ -15,7 +15,7 @@ export const PIC_SIZE = { bike: [1.8, 1.0], arrow: [3, 0.7], bus: [3.6, 1.5], n3
 // 線の種類 [線, すき間]: T1（中央線・車線、3 m と 10 m）、T3（自転車レーン・路側線、3 m と 3.5 m）、実線（バスレーン）
 export const DASH = { t1: [3, 10], t3: [3, 3.5], solid: [6, 0], fill: [6, 0] };
 export const RED_LANE = [0.5, 0.21, 0.17]; // 赤い舗装の自転車レーン（kind: 'fill' の線の色）
-export const GREEN_LANE = [0.1, 0.25, 0.16]; // 緑に塗った自転車レーン（写真帖 G13-143〜157: Rue du Faubourg Bonnefoy）
+export const GREEN_LANE = [0.075, 0.17, 0.13]; // 緑に塗った自転車レーン（写真帖 G13-143〜157: Rue du Faubourg Bonnefoy・H13-006 Avenue Léon Blum の暗い青緑）
 
 // バスレーン・自転車レーンのある通り（IGN のデータに車線の種類がないので名前で。OSM の cycleway=lane も使う）
 export const LANE_LIST = [
@@ -27,6 +27,8 @@ export const LANE_LIST = [
   { match: /^Avenue de (la )?Grande[- ]Bretagne$/i, bike: true },
   { match: /^Route de Bayonne$/i, bike: true, red: true }, // 赤い舗装の自転車レーン（ユーザーの写真: 22 Route de Bayonne）
   { match: /^Avenue [EÉ]tienne Billi[èe]res$/i, bike: true },
+  // 写真帖 H13-002・H13-006・H13-008・H14-060・H14-071: 2 車線の右に緑に塗った自転車レーン（駐車は車道の外: parse.js の NO_PARKING）
+  { match: /^Avenue L[ée]on Blum$/i, bike: true, green: true },
 ];
 const LANE_MIN = 2.5; // 一覧の通りでレーンを取ったあとの一般の車線の最小の幅（m）
 const MINOR = new Set(['residential', 'unclassified', 'living_street', 'road', 'service']);
@@ -96,20 +98,21 @@ export function laneLayout(road, { x = 0, z = 0, old = false } = {}) {
   // 両側に取れない一覧の通りは右側だけ
   const bikeLane = !sided && (cur.bike || /^(lane|opposite_lane|share_busway)$/.test(road.cycleway || ''));
   if (bikeLane && !cur.bus) {
+    const fill = cur.red ? RED_LANE : cur.green ? GREEN_LANE : null; // 塗ったレーン（赤い舗装・緑の塗装）
     let room = hi - lo - need;
     // 一覧の通りは、狭い区間でも 1 m のレーンを通す（一般の車線を 1 本 2 m まで狭める。IGN の区間ごとに途切れないように:
     // ユーザーの写真 7 の Rue de la République は Pont Neuf の袂までレーンと中央線がある）
     if (cur.bike && room < 1 && hi - lo - (two ? 4 : 2) >= 1) room = 1;
     const bw = Math.min(1.5, two && room >= 3 ? room / 2 : room);
     if (bw >= (cur.bike ? 1 : 1.5)) {
-      if (cur.red) lines.push({ off: hi - bw / 2, kind: 'fill', w: bw - 0.05, color: RED_LANE });
+      if (fill) lines.push({ off: hi - bw / 2, kind: 'fill', w: bw - 0.05, color: fill });
       lines.push({ off: hi - bw, kind: 't3', w: 0.2 });
       pics.push({ off: hi - bw / 2, dir: 1, kind: 'bike', step: 40, phase: 10 }, { off: hi - bw / 2, dir: 1, kind: 'arrow', step: 40, phase: 13.5 });
       hi -= bw;
       out.bike = out.right = true;
       out.rw = bw;
       if (two && room >= 2 * bw) {
-        if (cur.red) lines.push({ off: lo + bw / 2, kind: 'fill', w: bw - 0.05, color: RED_LANE });
+        if (fill) lines.push({ off: lo + bw / 2, kind: 'fill', w: bw - 0.05, color: fill });
         lines.push({ off: lo + bw, kind: 't3', w: 0.2 });
         pics.push({ off: lo + bw / 2, dir: -1, kind: 'bike', step: 40, phase: 30 }, { off: lo + bw / 2, dir: -1, kind: 'arrow', step: 40, phase: 26.5 });
         lo += bw;
