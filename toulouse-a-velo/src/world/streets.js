@@ -97,14 +97,22 @@ export function classifyStreet(road, old) {
     if (TAUR_STREETS.test(road.name || '')) return { kind: 'taur', band: Math.max(road.width / 2 + 1.2, 3), gutter: null, near };
   }
   if (car && road.sidewalk !== 'no' && road.sidewalk !== 'none') {
-    // 歩道の舗装: 中心部はえんじ色（赤茶）の舗装が多く、外は灰色のアスファルトが多い（通りの両側で違うこともある）
-    // 旧市街の狭い通りの歩道は淡い石の板・コンクリートが多い（街路写真帖）。旧市街の外は写真帖の 30 枚（約 50 の歩道）で赤茶色は
-    // 2〜3 か所（L13-038・K07-185）だけで、ほかは灰色のアスファルト（以前は片側 2 割を赤茶にしていて、郊外の住宅街に赤い歩道が目立った）
-    const p = old ? 0.3 : 0.07;
+    // 歩道の舗装: 中心部はえんじ色（赤茶）の舗装が多く、外は灰色のアスファルトが多い
+    // 旧市街の外は写真帖の 30 枚（約 50 の歩道）で赤茶色は 2〜3 か所（L13-038・K07-185）だけで、ほかは灰色のアスファルト
+    // （以前は片側 2 割を赤茶にしていて、郊外の住宅街に赤い歩道が目立った）。旧市街（右岸の歴史的な中心）の車の通る狭い通りは、
+    // 写真帖の 10 本ほど（L11-106・L11-213・L11-260・L12-494・L12-525・L12-529・J10-177 など）のうち 7 本が両側とも赤茶〜ばら色の
+    // 舗装、2 本が両側とも灰色で、片側だけは 1 本（以前は片側ずつ 3 割で、両側とも灰色の通りが半分だった）
     // 縁石の足元の 2 列の小舗石の側溝は、中心部と幹線道路だけ（郊外の住宅街はアスファルトのまま）
     // Esquirol と Rue de Metz（利用者の Street View）: 両側とも赤茶色の小舗石の歩道
     const esq = /^(Place [EÉ]tienne[- ]Esquirol|Rue de Metz)$/i.test(road.name || '');
-    return { kind: 'curb', band: road.width / 2, red: esq ? [true, true] : grey ? [false, false] : [hash01(h, 34) < p, hash01(h, 35) < p], gutter: old || MAIN.has(t), near };
+    let red;
+    if (esq) red = [true, true];
+    else if (grey) red = [false, false];
+    else if (old) {
+      const r = hash01(h, 34) < 0.7;
+      red = hash01(h, 35) < 0.1 ? [r, !r] : [r, r];
+    } else red = [hash01(h, 34) < 0.07, hash01(h, 35) < 0.07];
+    return { kind: 'curb', band: road.width / 2, red, gutter: old || MAIN.has(t), near };
   }
   return { kind: 'plain', band: road.width / 2, near };
 }
