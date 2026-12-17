@@ -212,7 +212,7 @@ function lumpyCrown() {
 function cypressCrown() {
   const prof = [[0.5, -1], [0.85, -0.75], [1, -0.3], [0.95, 0.15], [0.78, 0.5], [0.5, 0.78], [0.22, 0.94], [0, 1]];
   const pts = prof.map(([r, y]) => new THREE.Vector2(r, y));
-  let g = new THREE.LatheGeometry(pts, 9);
+  let g = new THREE.LatheGeometry(pts, 12);
   g.deleteAttribute('normal');
   g.deleteAttribute('uv');
   g = mergeVertices(g);
@@ -280,13 +280,18 @@ const LUMPS_GLSL = `
   }
 `;
 
-// 葉の塊のまだら模様と、樹冠の下側の陰（UV を使わず、樹冠の中の位置から 3D ノイズで作る）
-function leafShading(material) {
+// 葉の塊のまだら模様と、樹冠の下側の陰（UV を使わず、樹冠の中の位置から 3D ノイズで作る）。
+// lumps: false なら大きなこぶは付けない（糸杉の紡錘形。縦に伸ばした樹冠のこぶは先が旗のように飛び出す）
+function leafShading(material, { lumps = true } = {}) {
   material.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vLeafPos;\n${LUMPS_GLSL}`)
-      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvec3 lumpN;\nvec3 lumpP = crownLumps(position, objectNormal, lumpN);\nobjectNormal = lumpN;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed = lumpP;\nvLeafPos = lumpP;');
+    shader.vertexShader = lumps
+      ? shader.vertexShader
+        .replace('#include <common>', `#include <common>\nvarying vec3 vLeafPos;\n${LUMPS_GLSL}`)
+        .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvec3 lumpN;\nvec3 lumpP = crownLumps(position, objectNormal, lumpN);\nobjectNormal = lumpN;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed = lumpP;\nvLeafPos = lumpP;')
+      : shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vLeafPos;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLeafPos = position;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vLeafPos;
@@ -336,6 +341,7 @@ const LEAF = {
 const BARK_TINT = { plane: '#c8c4b2', other: '#7a6c5e', magnolia: '#85837e', cypress: '#6e6158' };
 
 let barkTexture = null;
+const CYPRESS_MAX_R = 4.5; // Terre-Cabade の LiDAR の木の 9 割（数本の糸杉がつながった塊も糸杉に）
 
 // points: [x, z]（大きさは推定）か { x, z, y, h, r }（LiDAR で測った高さと枝の広がり）。
 // isPlane(x, z): プラタナス（まだらな樹皮・オリーブ色の葉）にする場所、canPlace(x, z): 塊を分けた木を置ける場所。
@@ -355,7 +361,8 @@ export function buildTrees(points, { isPlane = () => false, isMagnolia = () => f
   const crownMat = new THREE.MeshLambertMaterial({ color: '#ffffff' });
   leafShading(crownMat);
   const trunks = new THREE.InstancedMesh(forkedTrunk(), trunkMat, n);
-  const kinds = trees.map((t) => (isCypress(t.x, t.z) ? 'cypress' : isMagnolia(t.x, t.z) ? 'magnolia' : isPlane(t.x, t.z) ? 'plane' : 'other'));
+  // 墓地の木は糸杉。ただし横に広い木（樹冠の半径 CYPRESS_MAX_R m 超: 写真帖 M08-004・I14-099 の杉・松・葉の落ちた大木）はそのまま
+  const kinds = trees.map((t) => (t.r <= CYPRESS_MAX_R && isCypress(t.x, t.z) ? 'cypress' : isMagnolia(t.x, t.z) ? 'magnolia' : isPlane(t.x, t.z) ? 'plane' : 'other'));
   // プラタナスは樹冠を数個の葉の塊（planeLobes）に分け、太い枝で幹とつなぐ
   const lobes = trees.map((t, i) => (kinds[i] === 'plane' ? planeLobes(t) : null));
   const nCyp = kinds.filter((k) => k === 'cypress').length; // 糸杉は専用の紡錘形の樹冠
@@ -364,8 +371,13 @@ export function buildTrees(points, { isPlane = () => false, isMagnolia = () => f
   const crowns = new THREE.InstancedMesh(lumpyCrown(), crownMat, nCrowns);
   crowns.customDepthMaterial = lumpyDepthMaterial();
   const limbs = nLimbs ? new THREE.InstancedMesh(limbGeometry(), trunkMat, nLimbs) : null;
-  const cyps = nCyp ? new THREE.InstancedMesh(cypressCrown(), new THREE.MeshLambertMaterial({ color: '#ffffff' }), nCyp) : null;
-  if (cyps) cyps.name = 'cypress-crowns';
+  let cyps = null;
+  if (nCyp) {
+    const cypMat = new THREE.MeshLambertMaterial({ color: '#ffffff' });
+    leafShading(cypMat, { lumps: false });
+    cyps = new THREE.InstancedMesh(cypressCrown(), cypMat, nCyp);
+    cyps.name = 'cypress-crowns';
+  }
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const s = new THREE.Vector3();

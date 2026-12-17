@@ -21,7 +21,7 @@ import { buildTrees, fillParkTrees, planeTreeTest, streetTrees, treelessTest, ma
 import { buildEnclosures, cemeteryWalls, clearNamedAreas, clearRoads, fixedWalls, gardenWalls, projectTrees, projectWalls, tameWalls } from './enclosures.js';
 import { frontWalls } from './frontwalls.js';
 import { clearEntrances, entranceWalls, inEntrance } from './metro.js';
-import { findCapitoleFacade, markBrickSites, markStreetStyles } from './landmarkfacades.js';
+import { findCapitoleFacade, inheritYear, markBrickSites, markStreetStyles } from './landmarkfacades.js';
 import { findTowers } from './towers.js';
 import { addLiftKiosks, buildMonuments, findMonuments, monumentClearance, monumentSolid } from './monuments.js';
 import { areaFrame, makeSurfaceAt } from './assemble.js';
@@ -264,6 +264,7 @@ class TileStreamer {
     const facade = findCapitoleFacade({ areas: this.parsed.areas, buildings });
     const towers = findTowers(this.proj, buildings);
     markBrickSites(this.proj, buildings, this.parsed.areas);
+    inheritYear(buildings.concat(context)); // 年のない小さな棟は接する建物の年に（隣のタイルの建物も見る）
     markStreetStyles(buildings, this.parsed.roads);
     // 名所の専用モデル（シャトー・ドー・スタディアム・カバニス・雄鶏の像・オクシタン十字）。置き換える外形は描かない
     // （当たり判定は元の外形のまま。カバニスの中央の開口の下だけは通り抜けられる）

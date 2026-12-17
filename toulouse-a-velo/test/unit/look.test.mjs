@@ -320,7 +320,7 @@ test('戦後の集合住宅の 1 階は車庫のシャッター・横長の窓�
 test('IGN の建てられた年: 1950 年以降は戦後の様式、1940 年より前は高さ・陸屋根の規則で戦後にしない', async () => {
   const { plainGroundFloor, buildYear } = await import('../../src/world/buildings.js');
   const MOD = new Set([STYLE.modern, STYLE.residence, STYLE.whiteModern, STYLE.whiteHome, STYLE.brickGrid]);
-  const PLAIN = new Set([STYLE.cream, STYLE.ochre, STYLE.salmon, STYLE.taupe, STYLE.modern]);
+  const PLAIN = new Set([STYLE.pavillon, STYLE.pavillonWarm, STYLE.modern]);
   const mk = (id, year, mat, levels, height, extra = {}) => ({ id, tags: { 'building:material': mat, ...(year ? { start_date: String(year) } : {}), ...extra }, oldTown: false, inside: [900, 300], info: { levels, height } });
   assert.equal(buildYear(mk(1, 1960, 'concrete', 6, 15)), 1960);
   assert.equal(buildYear({ tags: { start_date: '1965-05' } }), 1965);
@@ -370,12 +370,12 @@ test('墓地の木は糸杉: 根元近くから高さ 8 m 以上までの細い�
   const cem = { type: 'cemetery', outer: [[0, 0], [50, 0], [50, 50], [0, 50]], bounds: { minX: 0, minZ: 0, maxX: 50, maxZ: 50 } };
   const isCypress = cemeteryTest([cem, { type: 'grass', outer: [[60, 0], [80, 0], [80, 20]], bounds: { minX: 60, minZ: 0, maxX: 80, maxZ: 20 } }]);
   assert.ok(isCypress(10, 10) && !isCypress(70, 5) && !isCypress(-1, 10));
-  const g = buildTrees([{ x: 10, z: 10, y: 0, h: 6, r: 3 }, { x: 100, z: 10, y: 0, h: 12, r: 4 }], { isCypress });
+  const g = buildTrees([{ x: 10, z: 10, y: 0, h: 6, r: 3 }, { x: 100, z: 10, y: 0, h: 12, r: 4 }, { x: 30, z: 30, y: 0, h: 18, r: 6 }], { isCypress });
   const crowns = g.children[1], cyps = g.getObjectByName('cypress-crowns');
   const THREE = await import('three');
   const m = new THREE.Matrix4(), p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
   // 墓地の木（横に広い塊を 2〜3 本に分ける）は専用の紡錘形の樹冠、外の木はふつうの樹冠
-  assert.ok(cyps.count >= 2 && crowns.count === 1, `糸杉 ${cyps.count}・ふつう ${crowns.count}`);
+  assert.ok(cyps.count >= 2 && crowns.count === 2, `糸杉 ${cyps.count}・ふつう ${crowns.count}（墓地の中の横に広い大木はふつうの木）`);
   for (let i = 0; i < cyps.count; i++) {
     cyps.getMatrixAt(i, m);
     m.decompose(p, q, s);
@@ -387,4 +387,38 @@ test('墓地の木は糸杉: 根元近くから高さ 8 m 以上までの細い�
   crowns.getMatrixAt(0, m);
   m.decompose(p, q, s);
   assert.ok(s.x > 1.5 && s.y / s.x < 2, `墓地の外は今まで ${s.x}・${s.y}`);
+});
+
+test('年の分からない小さな棟は、接する年の分かる一番大きな建物の年と壁の材料を引き継ぐ（写真帖 J08-185 Allée du Niger）', async () => {
+  const { inheritYear } = await import('../../src/world/landmarkfacades.js');
+  const { builtPostwar } = await import('../../src/world/buildings.js');
+  const box = (id, x0, z0, x1, z1, tags = {}) => ({ id, outer: [[x0, z0], [x1, z0], [x1, z1], [x0, z1]], bounds: { minX: x0, minZ: z0, maxX: x1, maxZ: z1 }, tags: { building: 'yes', ...tags }, info: { area: (x1 - x0) * (z1 - z0), height: 25, levels: 8 } });
+  const main = box(1, 0, 0, 40, 20, { start_date: '1998', 'building:material': 'concrete' });
+  const small = box(2, 40, 5, 44, 9); // 階段室の塔（接する）
+  const apart = box(3, 50, 5, 54, 9); // 離れた小さな棟
+  const big = box(4, 0, 20, 30, 40); // 接するが大きい（年のない別の建物）
+  const older = box(5, -4, 5, 0, 9, {}); // 1998 年の棟と 1890 年の小さな棟の両方に接する
+  const tiny = box(6, -8, 5, -4, 9, { start_date: '1890', 'building:material': 'brick' });
+  tiny.info.area = 16;
+  const shed = box(7, 10, -4, 14, 0); // 低い小屋（高さ 3 m）
+  shed.info.height = 3;
+  const wing = box(8, 20, -10, 30, 0); // 本体の 1/8 の翼（100 m²・高さ 23 m）
+  wing.info.height = 23;
+  const lowWing = box(9, 30, -10, 40, 0); // 低い翼（12 m）は古い家かもしれないのでそのまま
+  lowWing.info.height = 12;
+  const n = inheritYear([main, small, apart, big, older, tiny, shed, wing, lowWing]);
+  assert.equal(n, 3);
+  assert.equal(wing.tags.start_date, '1998');
+  assert.ok(!lowWing.tags.start_date);
+  assert.ok(!shed.tags.start_date, '低い小屋はそのまま');
+  assert.equal(small.tags.start_date, '1998');
+  assert.equal(small.tags['building:material'], 'concrete');
+  assert.ok(builtPostwar(small));
+  // 旧市街（サン・シプリアンを含む）: 年の新しいレンガの棟は、高さ 20 m 以上・面積 400 m² 以上の大きな棟だけ戦後に
+  const oldTown = (h, area) => ({ id: 9, oldTown: true, tags: { start_date: '2002', 'building:material': 'brick' }, info: { height: h, area, levels: 8 } });
+  assert.ok(builtPostwar(oldTown(26.5, 627)) && !builtPostwar(oldTown(14, 627)) && !builtPostwar(oldTown(26.5, 150)));
+  const { facadeStyle } = await import('../../src/world/buildings.js');
+  assert.equal(facadeStyle(small), facadeStyle(main), '様式も本体と同じ');
+  assert.ok(!apart.tags.start_date && !big.tags.start_date, '離れた棟・大きな棟はそのまま');
+  assert.equal(older.tags.start_date, '1998', '接する中で一番大きい建物の年');
 });

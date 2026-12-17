@@ -12,10 +12,10 @@
 import * as THREE from 'three';
 import { mulberry32 } from '../geo.js';
 
-export const FACADE_STYLES = 17;
+export const FACADE_STYLES = 19;
 // haussmann: 19 世紀末の切り石の建物（Rue d'Alsace-Lorraine・Rue de Metz）。2 階と 5 階（上の階の 2 段目と 5 段目）は
 // 通しのバルコニーのセル（haussmannFilant。シェーダーで差し替える。様式としては選ばない）
-export const STYLE = { brickStone: 0, brickShutters: 1, ochre: 2, taupe: 3, salmon: 4, cream: 5, modern: 6, rose: 7, arcade: 8, haussmann: 9, haussmannFilant: 10, residence: 11, whiteModern: 12, glass: 13, brickGrid: 14, faubourg: 15, whiteHome: 16 };
+export const STYLE = { brickStone: 0, brickShutters: 1, ochre: 2, taupe: 3, salmon: 4, cream: 5, modern: 6, rose: 7, arcade: 8, haussmann: 9, haussmannFilant: 10, residence: 11, whiteModern: 12, glass: 13, brickGrid: 14, faubourg: 15, whiteHome: 16, pavillon: 17, pavillonWarm: 18 };
 
 const W = 1024, CELL = 256, BAYW = 256;
 
@@ -48,6 +48,11 @@ const STYLES = [
   // 白い漆喰の戦後・現代の集合住宅で、1 階が店でないもの（写真帖 K06-105・H15-122・K15-185・F10-123: 住宅街の白い棟の 1 階は
   // 玄関・車庫・窓で、店の並びは大通りの棟だけ）。1 階は modernGround
   { wall: 'plaster', plaster: '#e6e4de', trim: 'none', shutters: null, panes: 1, balcony: [0, 0, 0, 0], band: 'none', modern: true, glassRail: true, door: '#3c4246', shop: '#353b3f' },
+  // 1950〜70 年代の郊外の家（pavillon。写真帖 G08-209・G08-199 Rue Henri Matisse の 1961〜64 年の家並み）: 白〜クリーム色の
+  // 平らな漆喰（窓枠・帯・石の飾りはない）、19 世紀の家より低く四角い窓。白い家は巻き上げシャッターの箱と白い板の鎧戸、
+  // 淡い黄色〜ベージュの家は木の鎧戸
+  { wall: 'plaster', plaster: '#e9e5dc', trim: 'none', shutters: ['#f3f2ed', '#e7e5dd', '#9c7c60', '#eceae3'], panes: 2, balcony: [0, 0, 0, 0], band: 'none', pavillon: true, roller: true, door: '#6a5a4a', shop: '#3a4046' },
+  { wall: 'plaster', plaster: '#e4d5ae', trim: 'none', shutters: ['#8c6c52', '#f1efe9', '#7f8b7d', '#a88868'], panes: 2, balcony: [0, 0, 0, 0], band: 'none', pavillon: true, door: '#5a4636', shop: '#3a4046' },
 ];
 
 function canvas(w, h) {
@@ -580,7 +585,7 @@ function drawUpper(ctx, st, rnd) {
   }
   for (let b = 0; b < 4; b++) {
     const cx = b * BAYW + BAYW / 2;
-    const ww = st.modern ? 104 : 88, top = st.modern ? 60 : 44, wh = st.modern ? 150 : 178;
+    const ww = st.modern ? 104 : st.pavillon ? 100 : 88, top = st.modern ? 60 : st.pavillon ? 66 : 44, wh = st.modern ? 150 : st.pavillon ? 116 : 178;
     const x = cx - ww / 2;
     surround(ctx, st, x, top, ww, wh, rnd, st.arched);
     if (st.arched) {
@@ -615,7 +620,7 @@ function drawUpper(ctx, st, rnd) {
       ctx.fillStyle = '#f0efea';
       ctx.fillRect(x - 36, top + wh, ww + 72, 10);
     }
-    if (st.modern && !st.fins) {
+    if ((st.modern && !st.fins) || st.roller) {
       // 巻き上げシャッターの箱
       ctx.fillStyle = '#c9c6bf';
       ctx.fillRect(x - 4, top - 16, ww + 8, 14);

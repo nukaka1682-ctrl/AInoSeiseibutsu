@@ -552,6 +552,11 @@ test('駐車の帯: 旧市街の中心の外の狭い一方通行の住宅街の
   const { laneLayout } = await import('../../src/world/markings.js');
   const lay = laneLayout(ray);
   assert.ok(lay.left && !lay.right && lay.lines.some((l) => l.kind === 'fill' && l.off < 0), '左の縁石沿いに緑の帯');
+  // Rue Vincent Scotto（写真帖 L06-137）も駐車の反対側に逆向きの緑のレーン
+  const vs = named(41, 'Rue Vincent Scotto', 1.4185);
+  addParkingLanes([vs], proj);
+  assert.equal(vs.parkSide, 'right');
+  assert.equal(vs.bikeSide, 'left');
 });
 
 test('複数車線の一方通行: 片側に 2 m の駐車の帯（狭い道は足す。広げられない道は車線を減らす。写真で駐車のない通りは止めない）', async () => {

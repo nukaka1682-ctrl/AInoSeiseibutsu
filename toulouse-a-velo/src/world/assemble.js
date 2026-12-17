@@ -18,7 +18,7 @@ import { buildEnclosures, cemeteryWalls, clearNamedAreas, clearRoads, fixedWalls
 import { clearEntrances, entranceWalls, inEntrance, projectEntrances } from './metro.js';
 import { findTowers } from './towers.js';
 import { addLiftKiosks, buildMonuments, findMonuments, monumentClearance, monumentSolid } from './monuments.js';
-import { findCapitoleFacade, markBrickSites, markStreetStyles } from './landmarkfacades.js';
+import { findCapitoleFacade, inheritYear, markBrickSites, markStreetStyles } from './landmarkfacades.js';
 import { greySquareTest, historicCoreTest, oldTownTest, pavedQuayTest } from '../config.js';
 import { POST_HIT, planStreets } from './streets.js';
 import { addTombs, buildFurniture } from './furniture.js';
@@ -156,6 +156,7 @@ export async function assembleWorld(data, bbox, { buildingMats, groundMats, prog
   treePts = addPhotoTrees(treePts, proj, (x, z) => x >= rect.minX && x < rect.maxX && z >= rect.minZ && z < rect.maxZ); // 写真で決まる並木
   const towers = findTowers(proj, parsed.buildings); // 八角形の鐘楼は専用のモデル
   markBrickSites(proj, parsed.buildings, parsed.areas);
+  inheritYear(parsed.buildings); // 年のない小さな棟は接する建物の年に
   markStreetStyles(parsed.buildings, parsed.roads);
   const clear = monumentClearance(monuments, proj);
   treePts = liftQuayTrees(treePts, terrain); // 岸壁の下の段の木は上の段へ

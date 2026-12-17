@@ -1,7 +1,7 @@
 // 名所の建物の正面に、専用のテクスチャ（facades.js）を貼る場所を決める。
 // いまはキャピトル（市庁舎）: キャピトル広場に面した、いちばん長い建物の壁を正面とする。
 // あわせて、旧市街の建物・レンガ造りの歴史的な建物群・キャピトル広場を囲む建物に印を付ける（ファサードの様式を選ぶため）。
-import { closestOnSegment, hash01, pointInPolygon, pointInRing, signedArea } from '../geo.js';
+import { Grid, closestOnSegment, hash01, pointInPolygon, pointInRing, signedArea } from '../geo.js';
 import { oldTownTest } from '../config.js';
 import { CAPITOLE_HEIGHT, STYLE } from './facades.js';
 
@@ -291,4 +291,47 @@ function facesStreet(b, segs) {
     }
   }
   return false;
+}
+
+// 年の分からない小さな棟（IGN が大きな建物の階段室・バルコニーの塔・張り出し・翼を別の棟に分けたもの）は、接する（壁が
+// INHERIT_GAP m 以内）年の分かる建物のうち一番大きいものの年と壁の材料を引き継ぐ: 面積 INHERIT_AREA m² 未満で高さが INHERIT_H 倍
+// 以上の棟と、面積 WING_AREA m² 未満で本体の 1/WING_RATIO 以下・高さが WING_H 倍以上の翼（写真帖 J08-185 Allée du Niger:
+// 1998 年の 9 階建ての集合住宅のまわりの 20 ほどの棟が、年がないので 19 世紀のレンガの家並みのアーチ窓で描かれていた）。
+// 様式も本体と同じにする。低い小屋・車庫や、高い建物の脇の古い小さな家はそのまま
+const INHERIT_AREA = 40, INHERIT_GAP = 0.6, INHERIT_H = 0.65, WING_AREA = 250, WING_RATIO = 3, WING_H = 0.75;
+export function inheritYear(buildings) {
+  const dated = buildings.filter((b) => /^\d{4}/.test(String(b.tags?.start_date || '')));
+  if (!dated.length) return 0;
+  const near = (b, o) => {
+    const ob = o.bounds, bb = b.bounds;
+    if (bb.minX > ob.maxX + INHERIT_GAP || bb.maxX < ob.minX - INHERIT_GAP || bb.minZ > ob.maxZ + INHERIT_GAP || bb.maxZ < ob.minZ - INHERIT_GAP) return false;
+    for (const [x, z] of b.outer) {
+      for (let i = 0; i < o.outer.length; i++) {
+        const a = o.outer[i], c = o.outer[(i + 1) % o.outer.length];
+        if (closestOnSegment(x, z, a[0], a[1], c[0], c[1]).d2 < INHERIT_GAP * INHERIT_GAP) return true;
+      }
+    }
+    return false;
+  };
+  const grid = new Grid(40);
+  dated.forEach((o, i) => o.bounds && grid.insertBounds(o.bounds.minX, o.bounds.minZ, o.bounds.maxX, o.bounds.maxZ, i));
+  let n = 0;
+  for (const b of buildings) {
+    const area = b.info?.area ?? Infinity;
+    if (b.tags?.start_date || !b.bounds || !(area < WING_AREA)) continue;
+    let best = null;
+    const bb = b.bounds, g = INHERIT_GAP;
+    grid.query(bb.minX - g, bb.minZ - g, bb.maxX + g, bb.maxZ + g, (i) => {
+      const o = dated[i];
+      if (o !== b && (!best || o.info.area > best.info.area) && near(b, o)) best = o;
+    });
+    if (!best) continue;
+    const h = b.info?.height || 0, bh = best.info?.height || 0;
+    if (!(area < INHERIT_AREA ? h >= INHERIT_H * bh : h >= WING_H * bh && best.info.area >= WING_RATIO * area)) continue;
+    b.tags.start_date = best.tags.start_date;
+    b.styleOf = best; // 様式（窓・壁の色）も本体と同じに（buildings.js の facadeStyle）
+    if (best.tags['building:material'] && !b.tags['building:material']) b.tags['building:material'] = best.tags['building:material'];
+    n++;
+  }
+  return n;
 }

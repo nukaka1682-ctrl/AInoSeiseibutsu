@@ -97,12 +97,15 @@ const STYLE_MIX = {
   // むき出しのレンガは半分ほどで、残りはばら色・サーモン色の漆喰（レンガの窓枠）と、黄土色・クリーム色の漆喰（灰色の鎧戸）
   oldTown: [[STYLE.brickStone, 0.24], [STYLE.brickShutters, 0.26], [STYLE.rose, 0.16], [STYLE.salmon, 0.1], [STYLE.ochre, 0.1], [STYLE.cream, 0.08], [STYLE.faubourg, 0.06]],
   // 1950 年以降の 2 階建てまでの家（写真帖 N06-151・M14-233・E12-055: 漆喰の平らな壁に巻き上げシャッター。レンガの窓枠はない）
-  postwarHouse: [[STYLE.cream, 0.3], [STYLE.ochre, 0.15], [STYLE.salmon, 0.15], [STYLE.taupe, 0.1], [STYLE.modern, 0.3]],
+  // 写真帖 G08-209・G08-199（1961〜64 年の家並み）: 白〜淡い黄色の平らな漆喰に低く四角い窓（pavillon）。19 世紀の様式の石の窓枠・
+  // 飾りはない
+  postwarHouse: [[STYLE.pavillon, 0.4], [STYLE.pavillonWarm, 0.3], [STYLE.modern, 0.3]],
 };
 // 郊外の様式にする、エリアの原点（ポン・ヌフのあたり）からの距離（m）。内側（環状の大通りのすぐ外まで）はレンガの家並み
 const SUBURB_R = 1600;
 export function facadeStyle(b) {
   if (b.style != null) return b.style; // 決まった様式（landmarkfacades.js の歴史的な建物）
+  if (b.styleOf) return facadeStyle(b.styleOf); // 大きな建物から分かれた小さな棟は本体と同じ様式（landmarkfacades.js の inheritYear）
   if (b.tags.building === 'grandstand') return STYLE.whiteModern; // 競技場の観客席は白い外壁（ign.js）
   const mat = b.tags['building:material'];
   // 背の高い戦後の集合住宅（レンガ・石でない。旧市街の外は 7 階以上か 20 m 以上、旧市街（サン・シプリアンを含む）は 8 階以上で
@@ -158,10 +161,13 @@ export function buildYear(b) {
   const y = parseInt(String(b.tags?.start_date || ''), 10);
   return y > 1000 && y < 2100 ? y : 0;
 }
-// 1950 年以降に建った建物。旧市街の中は、壁がコンクリート・ブロックの建物だけ（写真帖: 旧市街で 2000 年以降とされた材料の分からない
-// 建物や、1970 年とされたレンガの建物の多くは 19 世紀の家並み。年は改修や登録の年らしい）
+// 1950 年以降に建った建物。旧市街の中は、壁がコンクリート・ブロックの建物と、高さ 20 m 以上で面積 400 m² 以上の大きな棟だけ
+// （写真帖: 旧市街で 2000 年以降とされた材料の分からない建物や、1970 年とされたレンガの建物の多くは 19 世紀の家並み。年は改修や
+// 登録の年らしい。J08-185 Allée du Niger の 2000〜2002 年の 8〜9 階の集合住宅〔レンガ造り〕は現代の棟。旧市街でこの大きさの
+// 1950 年以降の棟は 14 棟）
 export function builtPostwar(b) {
-  return buildYear(b) >= 1950 && (!b.oldTown || b.tags['building:material'] === 'concrete');
+  if (!(buildYear(b) >= 1950)) return false;
+  return !b.oldTown || b.tags['building:material'] === 'concrete' || ((b.info?.height || 0) >= 20 && (b.info?.area || 0) >= 400);
 }
 // 1950 年以降の建物の様式: 3 階以上（9 m 以上）は集合住宅・事務所（レンガは現代のレンガの様式。背の高い棟は半分強がサーモン色の
 // 漆喰と白いバルコニーの帯）、2 階建てまでの家は漆喰（crépi）のクリーム色・黄土色・サーモン色・灰褐色と、巻き上げシャッターの現代の家
@@ -169,7 +175,7 @@ function postwarStyle(b, mat, lv, h) {
   let r = hash01(b.id, 21);
   if ((lv || 1) <= 2 && (h || 6) < 9) {
     for (const [style, p] of STYLE_MIX.postwarHouse) if ((r -= p) < 0) return style;
-    return STYLE.cream;
+    return STYLE.pavillon;
   }
   // レンガ造り（IGN の壁の構造）も写真帖の 15 枚では 4 分の 3 が漆喰塗り（K07-292 の 1975 年の棟、L08-464・H13-147・K06-123）。
   // むき出しのレンガ（I12-263 の 1991 年の棟など）は 4 分の 1

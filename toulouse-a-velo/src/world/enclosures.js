@@ -213,7 +213,7 @@ export function fixedWalls(proj, bounds = null) {
 // 垂直にずらす（両側を CEM_NUDGE m ずつ試して近い方。門のように道が辺を横切るところは、ずらしても道の上なのであける）
 // 塀の色は写真の雨に汚れた灰色（白すぎた）。Saint-Cyprien（左岸の 2 つ。写真帖 M08-001〜013 Chemin de la Néboude・M08-182）は
 // 灰褐色の石積みで少し低い（CEM_STYLES: 墓地の外形の中心が入る緯度経度の範囲 [南, 西, 北, 東] ごとの高さと色）
-const CEM_H = 2.4, CEM_STEP = 8, CEM_TINT = [0.8, 0.78, 0.74], CEM_NUDGE = 0.25, CEM_NUDGE_MAX = 4;
+const CEM_H = 2.4, CEM_STEP = 8, CEM_TINT = [0.72, 0.7, 0.66], CEM_NUDGE = 0.25, CEM_NUDGE_MAX = 4;
 const CEM_STYLES = [{ box: [43.588, 1.424, 43.594, 1.433], h: 2, tint: [0.84, 0.78, 0.68] }];
 export function cemeteryWalls(areas, proj = null, bounds = null, onRoad = null) {
   const cems = areas.filter((a) => a.type === 'cemetery');

@@ -724,10 +724,12 @@ const PARK_SIDES = [
   // 車線が 2 本以上の一方通行（addMultiLaneParking）
   { name: /^Avenue Fr[ée]d[ée]ric Est[èe]be$/i, side: 'left' }, // 写真帖 G09-084〜G09-112（北行きの左、車止めの外）
   { name: /^Boulevard des Minimes$/i, side: 'left' }, // 写真帖 H10-038・H11-033・H11-045（東行きの左）
+  { name: /^Rue Vincent Scotto$/i, side: 'right' }, // 写真帖 L06-137（北東行きの右に駐車、左に逆向きの緑の自転車レーン）
 ];
 // 写真で逆向きの自転車レーンの分かる一方通行の通り（駐車の反対側の縁石沿いに、緑に塗った 1.8 m の帯。markings.js の bikeSide）。
-// 車道はその分広い（写真帖 I11-336〜338・I12-395 Rue Raymond IV: 左から 緑の逆向きのレーン・1 車線・右の縦列駐車）
-const CONTRA_BIKE = /^Rue Raymond IV$/i;
+// 車道はその分広い（写真帖 I11-336〜338・I12-395 Rue Raymond IV: 左から 緑の逆向きのレーン・1 車線・右の縦列駐車。
+// L06-137 Rue Vincent Scotto: 緑の逆向きのレーンと、反対側の駐車）
+const CONTRA_BIKE = /^(Rue Raymond IV|Rue Vincent Scotto)$/i;
 const CONTRA_W = 1.8;
 const PARK_LANE_TYPES = new Set(['residential', 'tertiary', 'unclassified']);
 export function addParkingLanes(roads, proj) {

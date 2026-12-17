@@ -7,7 +7,7 @@ export default defineConfig({
   cacheDir: '.vite-cache',
   build: {
     target: 'es2022',
-    chunkSizeWarningLimit: 1500,
+    chunkSizeWarningLimit: 1700, // 街の組み立て（network）は three.js と合わせて 1.6 MB ほど
     // 2 つのゲーム: 自転車（index.html）とメトロ（metro.html）
     rollupOptions: { input: { main: 'index.html', metro: 'metro.html' } },
   },
