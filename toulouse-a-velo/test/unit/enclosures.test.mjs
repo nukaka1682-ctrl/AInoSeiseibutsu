@@ -169,3 +169,60 @@ test('ツタに覆われた塀（kind ivy: Terre-Cabade 墓地の南の塀）: �
   assert.ok(Math.abs(zmax - zmin - 0.7) < 0.15, `厚さ ${zmax - zmin}`);
   assert.ok(yhi - ylo > 0.3 && yhi < 3.5 && ylo > 2.5, `上端のでこぼこ ${ylo}〜${yhi}`);
 });
+
+test('墓地の外周の塀: 外形の辺に沿って高さ 2.4 m の灰色の塀。道の上（門）はあけ、道に重なる辺は道の外へずらし、別の墓地と接する辺と沿う LiDAR の塀は除く', async () => {
+  const { cemeteryWalls, clearNamedAreas } = await import('../../src/world/enclosures.js');
+  const sq = (x0, z0, x1, z1) => ({ type: 'cemetery', outer: [[x0, z0], [x1, z0], [x1, z1], [x0, z1]], bounds: { minX: x0, minZ: z0, maxX: x1, maxZ: z1 } });
+  // 40 m 四方の墓地 2 つが x = 40 の辺で接する。南の辺（z = 0）を x = 20 で幅 6 m の道が横切る
+  const areas = [sq(0, 0, 40, 40), sq(40, 0, 80, 40), { type: 'grass', outer: [[0, 0], [1, 0], [1, 1]], bounds: { minX: 0, minZ: 0, maxX: 1, maxZ: 1 } }];
+  const onRoad = (x, z) => Math.abs(x - 20) < 3 && Math.abs(z) < 5;
+  const w = cemeteryWalls(areas, null, null, onRoad);
+  assert.ok(w.every((s) => s[4] === 2.4 && s[5] === 'render' && s[6].concrete));
+  const len = (f) => w.filter(f).reduce((t, [ax, az, bx, bz]) => t + Math.hypot(bx - ax, bz - az), 0);
+  assert.ok(Math.abs(len(([ax, , bx]) => ax === 40 && bx === 40)) < 1e-9, '接する辺には立てない');
+  const south = len(([, az, , bz]) => az === 0 && bz === 0 && true);
+  assert.ok(south > 70 && south < 75, `南の辺は道の分だけあく ${south}`);
+  assert.ok(!w.some(([ax, az, bx, bz]) => az === 0 && bz === 0 && Math.min(ax, bx) < 20 && Math.max(ax, bx) > 20), '道の上に塀はない');
+  // 外形が道の上まで描かれた辺（北の辺 z = 40 の上を幅 4 m の道が通り、中心は z = 41.5）は塀を道の外（墓地の中）へずらす
+  const along40 = (x, z) => Math.abs(z - 41.5) < 2 + 0.3 || onRoad(x, z);
+  const north = cemeteryWalls(areas, null, null, along40).filter(([, az, , bz]) => az === bz && az > 30);
+  assert.ok(north.length > 0 && north.every(([, az]) => az < 39.2 && az > 38.5), `北の塀は道の外へ ${north.map((s) => s[1])}`);
+  // Saint-Cyprien（左岸）の墓地は少し低い灰褐色の石積み
+  const sc = cemeteryWalls(areas, { project: () => [1e6, 1e6], unproject: () => [43.5914, 1.428] });
+  assert.ok(sc.length && sc.every((s) => s[4] === 2 && s[6].tint[0] > s[6].tint[2] + 0.1));
+  // 範囲（タイル）には中点の入る区間だけ
+  const tile = cemeteryWalls(areas, null, { minX: 0, minZ: -1, maxX: 40, maxZ: 1 });
+  assert.ok(tile.length > 0 && tile.every(([ax, az, bx, bz]) => (az + bz) / 2 === 0 && (ax + bx) / 2 < 40));
+  // 外周に沿う LiDAR の塀は除く（直角の塀は残す）
+  const along = [10, 1, 16, 1, 3], across = [10, 10, 10, 20, 2];
+  const out = clearNamedAreas([along, across], areas, { project: () => [1e6, 1e6] });
+  assert.ok(!out.includes(along) && out.includes(across));
+});
+
+test('墓地の中の墓: 外形の長い辺の向きの列に墓と礼拝堂。外周の塀の際・道（中の通路）・木の幹の近くには置かず、列ごとに当たり判定の箱', async () => {
+  const { planTombs, TOMB_STEP, TOMB_ROW } = await import('../../src/world/tombs.js');
+  const { addTombs, FURNITURE_FAR, TOMB_FAR } = await import('../../src/world/furniture.js');
+  // 60 × 40 m の墓地。x = 30 を南北に、z = 20 を東西に幅 4 m の通路が通る。(10, 20) に木
+  const cem = { type: 'cemetery', outer: [[0, 0], [60, 0], [60, 40], [0, 40]], bounds: { minX: 0, minZ: 0, maxX: 60, maxZ: 40 } };
+  const plan = planTombs([cem], null, { free: (x, z) => Math.abs(x - 30) > 2.6 && Math.abs(z - 20) > 2.6, groundH: () => 1, trunks: [[10, 20]] });
+  const all = plan.tombs.concat(plan.chapels);
+  const cells = Math.floor(55 / TOMB_STEP) * (Math.floor(35 / TOMB_ROW) - 2);
+  assert.ok(all.length > cells * 0.55 && all.length < cells, `墓 ${plan.tombs.length}・礼拝堂 ${plan.chapels.length}`);
+  assert.ok(plan.chapels.length > 0 && plan.chapels.length < all.length * 0.2);
+  assert.ok(all.every((t) => t.x >= 2.5 && t.x <= 57.5 && t.z >= 2.5 && t.z <= 37.5 && t.y === 1), '塀の際に置かない');
+  assert.ok(!all.some((t) => Math.abs(t.x - 30) <= 2.6), '通路の上に置かない');
+  assert.ok(!all.some((t) => Math.abs(t.z - 20) <= 2.6 + 1.1), '墓の端も通路にかからない');
+  assert.ok(!all.some((t) => Math.hypot(t.x - 10, t.z - 20) < 1.2), '木の幹の近くに置かない');
+  // 墓の長い向き（模型の z）は列に直角（列は x の向き）
+  assert.ok(all.every((t) => Math.abs(Math.sin(t.a)) < 1e-9));
+  // 当たり判定: 続いた墓をまとめた箱（通路で切れる）
+  assert.ok(plan.runs.length >= 2 * Math.floor(35 / TOMB_ROW) && plan.runs.every((r) => r.x + r.hl < 28 || r.x - r.hl > 32));
+  // 小物に足すと近くだけ描く（墓は TOMB_FAR m、礼拝堂はもっと遠くまで）
+  const parts = [], set = { add: (name, g, m, items, o) => parts.push({ name, n: items.length, far: o.far }), stats: {} };
+  const rings = [];
+  addTombs(set, plan, { addRing: (r) => rings.push(r) });
+  assert.deepEqual(parts.map((p) => p.name), ['tombs', 'chapels']);
+  assert.ok(parts[0].far === TOMB_FAR && TOMB_FAR < parts[1].far && parts[1].far <= FURNITURE_FAR);
+  assert.equal(rings.length, plan.runs.length);
+  assert.equal(set.stats.tombs, plan.tombs.length);
+});

@@ -17,8 +17,8 @@ const PATH_SEG = (s) => s.bike && !CAR_ROADS.has(s.road.type) && s.road.type !==
 import { loadTileData, tileAt, tileBounds, tileLayout } from '../data/tiles.js';
 import { buildBuildings } from './buildings.js';
 import { onRamblasCarriageway } from './ramblas.js';
-import { buildTrees, fillParkTrees, planeTreeTest, streetTrees, treelessTest, magnoliaTest, liftQuayTrees, underDeck, addPhotoTrees, curbTrees } from './trees.js';
-import { buildEnclosures, clearNamedAreas, clearRoads, fixedWalls, gardenWalls, projectTrees, projectWalls, tameWalls } from './enclosures.js';
+import { buildTrees, fillParkTrees, planeTreeTest, streetTrees, treelessTest, magnoliaTest, cemeteryTest, liftQuayTrees, underDeck, addPhotoTrees, curbTrees } from './trees.js';
+import { buildEnclosures, cemeteryWalls, clearNamedAreas, clearRoads, fixedWalls, gardenWalls, projectTrees, projectWalls, tameWalls } from './enclosures.js';
 import { frontWalls } from './frontwalls.js';
 import { clearEntrances, entranceWalls, inEntrance } from './metro.js';
 import { findCapitoleFacade, markBrickSites, markStreetStyles } from './landmarkfacades.js';
@@ -33,7 +33,8 @@ import { FLAT_TERRAIN, surfaceFns, waterPass } from './terrain.js';
 import { buildTerrainTile } from './terrainmesh.js';
 import { buildCoverMesh, quayGroundTest } from './cover.js';
 import { photoGardenTest } from '../data/cover.js';
-import { buildFurniture } from './furniture.js';
+import { addTombs, buildFurniture } from './furniture.js';
+import { planTombs } from './tombs.js';
 import { CollisionWorld } from '../game/collision.js';
 import { RoadNetwork } from '../game/roadnet.js';
 import { resolveLandmarks } from '../game/landmarks.js';
@@ -242,7 +243,7 @@ class TileStreamer {
     const lidarWalls = gardenWalls(clearNamedAreas(clearEntrances(clearRoads(tameWalls(projectWalls(data.walls, this.proj), buildings.concat(context)), (x, z) => this.roadnet.onRoad(x, z, 0.3)), this.terrain.metro || []), this.parsed.areas, this.proj), this.inOldTown);
     // 郊外の家の前の低い塀と門（LiDAR に写らない。隣のタイルの家も見て、中点がこのタイルに入る区間だけ）
     const front = frontWalls(buildings.concat(context), this.roadnet, { inOld: this.inOldTown, existing: lidarWalls, bounds: B });
-    const walls = lidarWalls.concat(front, fixedWalls(this.proj, B));
+    const walls = lidarWalls.concat(front, fixedWalls(this.proj, B), cemeteryWalls(this.parsed.areas, this.proj, B, (x, z) => this.roadnet.onRoad(x, z, 0.3)));
 
     // 地面（地面の覆い・緑地・道路・歩道・線路・橋）。覆いのあるタイルでは、緑地は覆い（芝生・木の下）にまかせる。
     // 歩道はこのタイルと隣のタイルの境近くの建物・塀の壁まで延ばす。歩道の計算は重いので、道ごとに区切ってフレームに譲りながら作る
@@ -343,6 +344,7 @@ class TileStreamer {
     const trees = buildTrees(treePts, {
       isPlane: planeTreeTest(this.roadnet, this.inWater),
       isMagnolia: (this.magnolia ||= magnoliaTest(this.parsed.roads)),
+      isCypress: (this.cypress ||= cemeteryTest(this.parsed.areas)),
       canPlace: (x, z) => !this.roadnet.onRoad(x, z, 0.3) && !this.inWater(x, z) && !insideBuilding(x, z),
       groundH: (x, z) => T.top(x, z),
     });
@@ -369,6 +371,9 @@ class TileStreamer {
       heightAt: ground.heightAt, terrain: T, onRoad: (x, z, m) => this.roadnet.onRoad(x, z, m), onPath: (x, z, m) => this.roadnet.onRoad(x, z, m, PATH_SEG), solid: (x, z) => insideBuilding(x, z) || insideContext(x, z) || this.inWater(x, z) || onMonument(x, z), trunks: trees.userData.trunks,
     }, cw);
     furniture.addBridgeLamps(ground.group.getObjectByName('bridges')?.userData.lamps, B); // ポン・ヌフの街灯の夜の明かり（このタイルの物だけ）
+    // 墓地の中の墓と礼拝堂（中の通路・建物・木の幹の上は除く）
+    const tombs = planTombs(this.parsed.areas, B, { free: (x, z) => !this.roadnet.onRoad(x, z, 0.6) && !insideBuilding(x, z) && !this.inWater(x, z), groundH: (x, z) => T.top(x, z), trunks: trees.userData.trunks });
+    addTombs(furniture, tombs, cw);
     furniture.cull(this.focus[0], this.focus[1], true);
     group.add(furniture.group);
 

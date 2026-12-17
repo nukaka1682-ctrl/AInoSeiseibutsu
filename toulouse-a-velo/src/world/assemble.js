@@ -13,15 +13,16 @@ import { buildTerrainTile } from './terrainmesh.js';
 import { buildCoverMesh, quayGroundTest } from './cover.js';
 import { tileBounds, tileLayout } from '../data/tiles.js';
 import { onRamblasCarriageway } from './ramblas.js';
-import { buildTrees, fillParkTrees, planeTreeTest, streetTrees, treelessTest, magnoliaTest, liftQuayTrees, underDeck, addPhotoTrees, curbTrees } from './trees.js';
-import { buildEnclosures, clearNamedAreas, clearRoads, fixedWalls, gardenWalls, projectTrees, projectWalls, tameWalls } from './enclosures.js';
+import { buildTrees, fillParkTrees, planeTreeTest, streetTrees, treelessTest, magnoliaTest, cemeteryTest, liftQuayTrees, underDeck, addPhotoTrees, curbTrees } from './trees.js';
+import { buildEnclosures, cemeteryWalls, clearNamedAreas, clearRoads, fixedWalls, gardenWalls, projectTrees, projectWalls, tameWalls } from './enclosures.js';
 import { clearEntrances, entranceWalls, inEntrance, projectEntrances } from './metro.js';
 import { findTowers } from './towers.js';
 import { addLiftKiosks, buildMonuments, findMonuments, monumentClearance, monumentSolid } from './monuments.js';
 import { findCapitoleFacade, markBrickSites, markStreetStyles } from './landmarkfacades.js';
 import { greySquareTest, historicCoreTest, oldTownTest, pavedQuayTest } from '../config.js';
 import { POST_HIT, planStreets } from './streets.js';
-import { buildFurniture } from './furniture.js';
+import { addTombs, buildFurniture } from './furniture.js';
+import { planTombs } from './tombs.js';
 import { pitchKind } from './pitches.js';
 import { manualChains, nearManualQuay, quayChains, snapPathsToQuays } from './quays.js';
 let photoQuays = null;
@@ -97,7 +98,7 @@ export async function assembleWorld(data, bbox, { buildingMats, groundMats, prog
   progress('道路と川を作成中…', 0.15);
   await pause();
   // 塀（地籍の敷地の境界と LiDAR から見つけたもの）。歩道は建物の壁・塀まで延ばすので、地面より先に用意する
-  const walls = gardenWalls(clearNamedAreas(clearEntrances(clearRoads(tameWalls(projectWalls(data.walls || [], proj), parsed.buildings), (x, z) => roadnet.onRoad(x, z, 0.3)), projectEntrances(terrain.metroRaw || [], proj).filter((e) => !e.synthetic)), parsed.areas, proj), oldTownTest(proj)).concat(fixedWalls(proj, rect)); // 出入口の腰壁は塀にしない（地形の手直しはまだなので緯度経度から）
+  const walls = gardenWalls(clearNamedAreas(clearEntrances(clearRoads(tameWalls(projectWalls(data.walls || [], proj), parsed.buildings), (x, z) => roadnet.onRoad(x, z, 0.3)), projectEntrances(terrain.metroRaw || [], proj).filter((e) => !e.synthetic)), parsed.areas, proj), oldTownTest(proj)).concat(fixedWalls(proj, rect), cemeteryWalls(parsed.areas, proj, rect, (x, z) => roadnet.onRoad(x, z, 0.3))); // 出入口の腰壁は塀にしない（地形の手直しはまだなので緯度経度から）
   // 地面の覆い（500 m のブロックごと。fetch-data の bakeSite と同じ区切り）。覆いのある所の緑地は覆いにまかせる
   const layout = tileLayout(rect);
   const covers = (data.cover || []).map((c) => ({ c, b: tileBounds(layout, c.i, c.j) }));
@@ -184,6 +185,7 @@ export async function assembleWorld(data, bbox, { buildingMats, groundMats, prog
   const trees = buildTrees(treePts, {
     isPlane: planeTreeTest(roadnet, inWater),
     isMagnolia: magnoliaTest(parsed.roads),
+    isCypress: cemeteryTest(parsed.areas),
     canPlace: (x, z) => !roadnet.onRoad(x, z, 0.3) && !inWater(x, z) && !insideBuilding(x, z),
     groundH: (x, z) => terrain.top(x, z),
   });
@@ -202,6 +204,8 @@ export async function assembleWorld(data, bbox, { buildingMats, groundMats, prog
     solid: (x, z) => insideBuilding(x, z) || inWater(x, z) || onMonument(x, z), trunks: trees.userData.trunks,
   }, collision);
   furniture.addBridgeLamps(ground.group.getObjectByName('bridges')?.userData.lamps); // ポン・ヌフの街灯の夜の明かり
+  // 墓地の中の墓と礼拝堂（中の通路・建物・木の幹の上は除く）
+  addTombs(furniture, planTombs(parsed.areas, null, { free: (x, z) => !roadnet.onRoad(x, z, 0.6) && !insideBuilding(x, z) && !inWater(x, z), groundH: (x, z) => terrain.top(x, z), trunks: trees.userData.trunks }), collision);
   group.add(furniture.group);
 
   const surfaceAt = makeSurfaceAt(parsed, roadnet);

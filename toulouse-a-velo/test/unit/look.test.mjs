@@ -364,3 +364,27 @@ test('白い漆喰の戦後の集合住宅は、4 割が 1 階に店の並び、
   assert.ok(share > 0.32 && share < 0.48, `店のある白い棟 ${share}`);
   assert.equal(STYLE.whiteHome, 16);
 });
+
+test('墓地の木は糸杉: 根元近くから高さ 8 m 以上までの細い円柱の濃い緑の樹冠（写真帖 I14-093 Terre-Cabade）', async () => {
+  const { buildTrees, cemeteryTest } = await import('../../src/world/trees.js');
+  const cem = { type: 'cemetery', outer: [[0, 0], [50, 0], [50, 50], [0, 50]], bounds: { minX: 0, minZ: 0, maxX: 50, maxZ: 50 } };
+  const isCypress = cemeteryTest([cem, { type: 'grass', outer: [[60, 0], [80, 0], [80, 20]], bounds: { minX: 60, minZ: 0, maxX: 80, maxZ: 20 } }]);
+  assert.ok(isCypress(10, 10) && !isCypress(70, 5) && !isCypress(-1, 10));
+  const g = buildTrees([{ x: 10, z: 10, y: 0, h: 6, r: 3 }, { x: 100, z: 10, y: 0, h: 12, r: 4 }], { isCypress });
+  const crowns = g.children[1], cyps = g.getObjectByName('cypress-crowns');
+  const THREE = await import('three');
+  const m = new THREE.Matrix4(), p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
+  // 墓地の木（横に広い塊を 2〜3 本に分ける）は専用の紡錘形の樹冠、外の木はふつうの樹冠
+  assert.ok(cyps.count >= 2 && crowns.count === 1, `糸杉 ${cyps.count}・ふつう ${crowns.count}`);
+  for (let i = 0; i < cyps.count; i++) {
+    cyps.getMatrixAt(i, m);
+    m.decompose(p, q, s);
+    assert.ok(Math.max(s.x, s.z) <= 1.31 && s.y >= 3.6, `糸杉の樹冠 半径 ${s.x}・高さの半分 ${s.y}`);
+    assert.ok(p.y - s.y < 1, '根元近くから');
+  }
+  const box = new THREE.Box3().setFromBufferAttribute(cyps.geometry.attributes.position);
+  assert.ok(box.max.y <= 1 && box.min.y >= -1 && box.max.x <= 1.15, '紡錘形は高さ ±1・半径 1 ほどに収まる（先が飛び出さない）');
+  crowns.getMatrixAt(0, m);
+  m.decompose(p, q, s);
+  assert.ok(s.x > 1.5 && s.y / s.x < 2, `墓地の外は今まで ${s.x}・${s.y}`);
+});

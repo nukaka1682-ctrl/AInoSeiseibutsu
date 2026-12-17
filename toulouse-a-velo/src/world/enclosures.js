@@ -166,7 +166,11 @@ const WALL_FREE_DISCS = [[43.60828, 1.39535, 40], [43.609749, 1.455105, 22]];
 export function clearNamedAreas(segs, areas, proj = null) {
   const rings = areas.filter((a) => WALL_FREE.test(a.name || '')).map((a) => a.outer);
   const discs = proj ? WALL_FREE_DISCS.map(([lat, lon, r]) => [...proj.project(lat, lon), r]) : [];
-  const fixed = proj ? fixedWalls(proj) : [];
+  // 写真で決めた塀・墓地の外周の塀に沿う LiDAR の塀は除く（同じ塀）
+  let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+  for (const [ax, az, bx, bz] of segs) [minX, minZ, maxX, maxZ] = [Math.min(minX, ax, bx), Math.min(minZ, az, bz), Math.max(maxX, ax, bx), Math.max(maxZ, az, bz)];
+  const near = ([ax, az, bx, bz]) => Math.max(ax, bx) > minX - 10 && Math.min(ax, bx) < maxX + 10 && Math.max(az, bz) > minZ - 10 && Math.min(az, bz) < maxZ + 10;
+  const fixed = proj ? fixedWalls(proj).concat(cemeteryWalls(areas)).filter(near) : [];
   if (!rings.length && !discs.length && !fixed.length) return segs;
   const nearFixed = (ax, az, bx, bz) => {
     const mx = (ax + bx) / 2, mz = (az + bz) / 2, L = Math.hypot(bx - ax, bz - az) || 1;
@@ -199,6 +203,60 @@ export function fixedWalls(proj, bounds = null) {
     }
   }
   return out;
+}
+
+// 墓地の外周の塀（写真帖 I14-093〜J14-032 Terre-Cabade・M08-004〜M08-188 Saint-Cyprien: 歩道の際に高さ 2〜2.5 m の灰色の
+// コンクリートの板・漆喰・石積みの塀が続き、上に糸杉と墓の屋根がのぞく。LiDAR では途切れ途切れか、見つからなかった）。
+// 地図の墓地の外形（IGN の cimetiere）の辺に沿って。別の墓地と接する辺・写真で決めた塀（FIXED_WALLS）に沿う辺は除き、
+// 道の上（門・通り抜けの小道）は clearRoads であける。辺は CEM_STEP m ほどに切る（タイルには中点の入る区間だけ）。
+// 外形が道の上まで描かれた辺（Terre-Cabade の Chemin de Caillibens の北側: 道の中心から 2 m）は、塀を道の外まで
+// 垂直にずらす（両側を CEM_NUDGE m ずつ試して近い方。門のように道が辺を横切るところは、ずらしても道の上なのであける）
+// 塀の色は写真の雨に汚れた灰色（白すぎた）。Saint-Cyprien（左岸の 2 つ。写真帖 M08-001〜013 Chemin de la Néboude・M08-182）は
+// 灰褐色の石積みで少し低い（CEM_STYLES: 墓地の外形の中心が入る緯度経度の範囲 [南, 西, 北, 東] ごとの高さと色）
+const CEM_H = 2.4, CEM_STEP = 8, CEM_TINT = [0.8, 0.78, 0.74], CEM_NUDGE = 0.25, CEM_NUDGE_MAX = 4;
+const CEM_STYLES = [{ box: [43.588, 1.424, 43.594, 1.433], h: 2, tint: [0.84, 0.78, 0.68] }];
+export function cemeteryWalls(areas, proj = null, bounds = null, onRoad = null) {
+  const cems = areas.filter((a) => a.type === 'cemetery');
+  if (!cems.length) return [];
+  const fixed = proj ? fixedWalls(proj) : [];
+  const inOther = (a, x, z) => cems.some((o) => o !== a && x >= o.bounds.minX && x <= o.bounds.maxX && z >= o.bounds.minZ && z <= o.bounds.maxZ && pointInRing(x, z, o.outer));
+  const segs = [];
+  for (const a of cems) {
+    const r = a.outer;
+    const cx = (a.bounds.minX + a.bounds.maxX) / 2, cz = (a.bounds.minZ + a.bounds.maxZ) / 2;
+    const ll = proj ? proj.unproject(cx, cz) : null;
+    const style = (ll && CEM_STYLES.find(({ box: [s, w, n, e] }) => ll[0] >= s && ll[0] <= n && ll[1] >= w && ll[1] <= e)) || { h: CEM_H, tint: CEM_TINT };
+    for (let i = 0; i < r.length; i++) {
+      const [ax, az] = r[i], [bx, bz] = r[(i + 1) % r.length];
+      const L = Math.hypot(bx - ax, bz - az);
+      if (L < 0.5) continue;
+      const nx = -(bz - az) / L, nz = (bx - ax) / L;
+      const n = Math.max(1, Math.round(L / CEM_STEP));
+      for (let k = 0; k < n; k++) {
+        const x0 = ax + ((bx - ax) * k) / n, z0 = az + ((bz - az) * k) / n;
+        const x1 = ax + ((bx - ax) * (k + 1)) / n, z1 = az + ((bz - az) * (k + 1)) / n;
+        const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
+        if (bounds && !(mx >= bounds.minX && mx < bounds.maxX && mz >= bounds.minZ && mz < bounds.maxZ)) continue;
+        if (inOther(a, mx + nx * 1.5, mz + nz * 1.5) || inOther(a, mx - nx * 1.5, mz - nz * 1.5)) continue;
+        const along = fixed.some(([fx, fz, gx, gz]) => {
+          const M = Math.hypot(gx - fx, gz - fz) || 1;
+          return Math.abs(((x1 - x0) * (gx - fx) + (z1 - z0) * (gz - fz)) / ((L / n) * M)) > Math.cos(Math.PI / 6) && closestOnSegment(mx, mz, fx, fz, gx, gz).d2 < 64;
+        });
+        if (along) continue;
+        let off = 0; // 道の上の辺は、中点が道の外に出るまでずらす
+        if (onRoad && onRoad(mx, mz)) {
+          for (let d = CEM_NUDGE; d <= CEM_NUDGE_MAX && !off; d += CEM_NUDGE) {
+            if (!onRoad(mx + nx * d, mz + nz * d)) off = d;
+            else if (!onRoad(mx - nx * d, mz - nz * d)) off = -d;
+          }
+        }
+        segs.push([x0 + nx * off, z0 + nz * off, x1 + nx * off, z1 + nz * off, style.h, style.tint]);
+      }
+    }
+  }
+  // clearRoads は [ax, az, bx, bz, h] だけを返すので、色は高さで引く
+  const tintOf = (h) => (CEM_STYLES.find((st) => st.h === h) || { tint: CEM_TINT }).tint;
+  return (onRoad ? clearRoads(segs, onRoad) : segs).map(([ax, az, bx, bz, h]) => [ax, az, bx, bz, h, 'render', { tint: tintOf(h), concrete: true }]);
 }
 
 // 塀のメッシュ（materials は buildings.js の enclosureBrick・enclosureRender）。collision があれば当たり判定を足す

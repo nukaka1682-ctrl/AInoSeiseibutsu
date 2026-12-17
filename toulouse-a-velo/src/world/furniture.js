@@ -1005,6 +1005,48 @@ export function graniteBlockGeometry(long = false) {
   return toGeometry(w);
 }
 
+// 墓地の墓（tombs.js）: 幅 1 m・長さ 2.2 m・高さ 0.5 m の墓の台と、頭の側（-z）の高さ 1.2 m の墓石。色は区画ごとの花崗岩・石
+export function tombGeometry() {
+  const w = new MeshWriter();
+  box(w, -0.5, 0, -1.1, 0.5, 0.5, 1.1, [0.9, 0.9, 0.9], { paint: 1, top: [1, 1, 1] });
+  box(w, -0.45, 0.5, -1.1, 0.45, 1.2, -0.9, [0.85, 0.85, 0.85], { paint: 1, top: [0.95, 0.95, 0.95] });
+  return toGeometry(w);
+}
+
+// 墓地の家族の礼拝堂（写真帖 I14-093: 塀の上に石の切妻屋根と十字がのぞく）: 幅 2 m・奥行き 2.6 m・軒 2.8 m・棟 3.6 m、
+// 前（+z）に黒い鉄の扉、前の破風の上に石の十字。壁・十字の色は区画ごと、屋根は暗い灰色
+export function chapelGeometry() {
+  const w = new MeshWriter();
+  const roof = rgb('#55575a'), iron = rgb('#232527');
+  box(w, -1.05, 0, -1.35, 1.05, 0.25, 1.35, [0.82, 0.82, 0.82], { paint: 1 });
+  box(w, -1, 0.25, -1.3, 1, 2.8, 1.3, [1, 1, 1], { paint: 1 });
+  const L = Math.hypot(0.85, 1.1);
+  face(w, [[-1.12, 2.74, -1.42], [0, 3.6, -1.42], [0, 3.6, 1.42], [-1.12, 2.74, 1.42]], [-0.85 / L, 1.1 / L, 0], roof);
+  face(w, [[1.12, 2.74, -1.42], [1.12, 2.74, 1.42], [0, 3.6, 1.42], [0, 3.6, -1.42]], [0.85 / L, 1.1 / L, 0], roof);
+  face(w, [[-1, 2.8, 1.3], [1, 2.8, 1.3], [0, 3.56, 1.3]], [0, 0, 1], [1, 1, 1], 1);
+  face(w, [[-1, 2.8, -1.3], [0, 3.56, -1.3], [1, 2.8, -1.3]], [0, 0, -1], [1, 1, 1], 1);
+  face(w, [[-0.45, 0.25, 1.32], [0.45, 0.25, 1.32], [0.45, 2.2, 1.32], [-0.45, 2.2, 1.32]], [0, 0, 1], iron);
+  box(w, -0.05, 3.5, 1.15, 0.05, 4.25, 1.25, [0.9, 0.9, 0.9], { paint: 1 });
+  box(w, -0.25, 3.9, 1.15, 0.25, 4.0, 1.25, [0.9, 0.9, 0.9], { paint: 1 });
+  return toGeometry(w);
+}
+
+// 墓地の墓（tombs.js の planTombs）を小物に足す。墓は TOMB_FAR m、礼拝堂（塀の上に見える）は CHAPEL_FAR m 以内だけ描く。
+// 当たり判定は列ごとに続いた墓の箱
+export const TOMB_FAR = 70, CHAPEL_FAR = 220;
+export function addTombs(set, plan, cw = null) {
+  const mat = furnitureMaterial();
+  set.add('tombs', tombGeometry(), mat, plan.tombs, { far: TOMB_FAR });
+  set.add('chapels', chapelGeometry(), mat, plan.chapels, { far: CHAPEL_FAR, shadow: true });
+  if (cw) {
+    for (const { x, z, ux, uz, hl, hw } of plan.runs) {
+      const nx = -uz, nz = ux;
+      cw.addRing([[x + ux * hl + nx * hw, z + uz * hl + nz * hw], [x - ux * hl + nx * hw, z - uz * hl + nz * hw], [x - ux * hl - nx * hw, z - uz * hl - nz * hw], [x + ux * hl - nx * hw, z + uz * hl - nz * hw]]);
+    }
+  }
+  if (set.stats) Object.assign(set.stats, { tombs: plan.tombs.length, chapels: plan.chapels.length });
+}
+
 // 低い植え込みの箱（3 × 1.4 m・高さ 0.5 m、暗い灰色）に低木と小さな常緑の木（高さ約 5 m）。x 軸が箱の長い向き
 export function lowPlanterGeometry() {
   const w = new MeshWriter();
@@ -1277,7 +1319,8 @@ export class FurnitureSet {
   }
 
   // items: { x, y, z, a, sx, sy, color } の列。全部の行列を覚えておき、cull で近い物だけを前に詰めて描く
-  add(name, geometry, material, items, { shadow = false } = {}) {
+  // far: これより遠い物は描かない（m、既定 FURNITURE_FAR。墓地の墓のように数の多い低い物は近くだけ）
+  add(name, geometry, material, items, { shadow = false, far = FURNITURE_FAR } = {}) {
     this.items[name] = items;
     if (!items.length) {
       geometry.dispose();
@@ -1306,7 +1349,7 @@ export class FurnitureSet {
     mesh.count = 0;
     mesh.visible = false;
     mesh.boundingSphere = new THREE.Sphere();
-    this.parts.push({ mesh, mats, xz, ys, cols, n });
+    this.parts.push({ mesh, mats, xz, ys, cols, n, far });
     this.group.add(mesh);
     this.count += n;
   }
@@ -1344,8 +1387,8 @@ export class FurnitureSet {
     if (!force && this.at && Math.hypot(x - this.at[0], z - this.at[1]) < REFILL) return;
     this.cullLamps(x, z, night);
     this.at = [x, z];
-    const r2 = FURNITURE_FAR * FURNITURE_FAR;
     for (const P of this.parts) {
+      const r2 = P.far * P.far;
       const dst = P.mesh.instanceMatrix.array, dc = P.mesh.instanceColor?.array;
       let k = 0, x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity, y0 = Infinity, y1 = -Infinity;
       for (let i = 0; i < P.n; i++) {

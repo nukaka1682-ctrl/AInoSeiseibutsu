@@ -113,6 +113,13 @@ export function treelessTest(areas) {
   return (x, z) => rings.some((r) => pointInRing(x, z, r));
 }
 
+// 墓地の中（地図の墓地の外形）。墓地の木は糸杉（写真帖 I14-093〜J14-032 Terre-Cabade・M08-038・M08-188 Saint-Cyprien:
+// 塀の上に細い円柱の濃い緑の糸杉が並ぶ）
+export function cemeteryTest(areas) {
+  const cems = areas.filter((a) => a.type === 'cemetery');
+  return (x, z) => cems.some((a) => x >= a.bounds.minX && x <= a.bounds.maxX && z >= a.bounds.minZ && z <= a.bounds.maxZ && pointInRing(x, z, a.outer));
+}
+
 // ---------------------------------------------------------------- 木の形
 // LiDAR の「木」は、数本の木の樹冠がつながった塊のことがある（半径 9 m・高さ 6 m など）。そのまま作ると平たい板になるので、
 // 樹冠は「高さ（半分）が半径の CROWN_ASPECT 倍以上」（写真の街路のプラタナスは幅と同じくらいの高さの樹冠）の形に限り、その形が木の高さ（幹の下枝の高さより上）に収まる
@@ -194,6 +201,28 @@ function lumpyCrown() {
     v.multiplyScalar(0.92 * (1 + n * 0.07)); // こぶの分だけ小さく
     if (v.y < 0) v.y *= 0.95; // 下側はほんの少し平ら（平らすぎると下から見て板のよう）
     pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+// 糸杉の樹冠（写真帖 I14-093・J14-032）: 下が少し細く、中ほどが一番太く、上へ尖る紡錘形。y は -1〜1（樹冠の中心からの高さの
+// 半分で拡大）、半径は最大 1。葉の重なりの縦の筋とでこぼこは頂点で付ける（丸い樹冠の大きなこぶは、縦に引き伸ばすと
+// 先が細い旗のように飛び出したので使わない）
+function cypressCrown() {
+  const prof = [[0.5, -1], [0.85, -0.75], [1, -0.3], [0.95, 0.15], [0.78, 0.5], [0.5, 0.78], [0.22, 0.94], [0, 1]];
+  const pts = prof.map(([r, y]) => new THREE.Vector2(r, y));
+  let g = new THREE.LatheGeometry(pts, 9);
+  g.deleteAttribute('normal');
+  g.deleteAttribute('uv');
+  g = mergeVertices(g);
+  const pos = g.attributes.position;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    const a = Math.atan2(v.z, v.x);
+    const k = 1 + Math.sin(a * 4 + v.y * 7.3) * 0.07 + Math.sin(a * 7 - v.y * 11.1) * 0.05;
+    pos.setXYZ(i, v.x * k, v.y, v.z * k);
   }
   g.computeVertexNormals();
   return g;
@@ -300,17 +329,18 @@ const LEAF = {
   plane: ['#6d8239', '#788c41', '#647935', '#829648', '#71863e'],
   other: ['#5b7034', '#667a3a', '#52682f', '#6d7c3d', '#587036', '#5f7440', '#737c37', '#4f6033'],
   magnolia: ['#46552a', '#4f5e2c', '#5a6630', '#4a5928'], // 写真 #4f5a2a〜#7e784d（日なたの上は黄緑）
+  cypress: ['#2f3d24', '#34432a', '#2a3822', '#3a4a2c'], // 糸杉の濃い緑
 };
 // 幹の色（樹皮の模様に掛ける）: プラタナスはまだらな樹皮をそのまま、ほかの木は暗い灰褐色
 // （プラタナスは街路写真帖の並木の幹: 灰緑とクリーム色のまだらで、白っぽすぎない）
-const BARK_TINT = { plane: '#c8c4b2', other: '#7a6c5e', magnolia: '#85837e' };
+const BARK_TINT = { plane: '#c8c4b2', other: '#7a6c5e', magnolia: '#85837e', cypress: '#6e6158' };
 
 let barkTexture = null;
 
 // points: [x, z]（大きさは推定）か { x, z, y, h, r }（LiDAR で測った高さと枝の広がり）。
 // isPlane(x, z): プラタナス（まだらな樹皮・オリーブ色の葉）にする場所、canPlace(x, z): 塊を分けた木を置ける場所。
 // group.userData.trunks に、実際に幹を立てた位置（当たり判定用）を入れる
-export function buildTrees(points, { isPlane = () => false, isMagnolia = () => false, canPlace = () => true, groundH = null } = {}) {
+export function buildTrees(points, { isPlane = () => false, isMagnolia = () => false, isCypress = () => false, canPlace = () => true, groundH = null } = {}) {
   const src = points.length > MAX_TREES ? points.filter((_, i) => i % Math.ceil(points.length / MAX_TREES) === 0) : points;
   const trees = shapeTrees(src, canPlace, groundH, isPlane);
   const n = trees.length;
@@ -325,14 +355,17 @@ export function buildTrees(points, { isPlane = () => false, isMagnolia = () => f
   const crownMat = new THREE.MeshLambertMaterial({ color: '#ffffff' });
   leafShading(crownMat);
   const trunks = new THREE.InstancedMesh(forkedTrunk(), trunkMat, n);
-  const kinds = trees.map((t) => (isMagnolia(t.x, t.z) ? 'magnolia' : isPlane(t.x, t.z) ? 'plane' : 'other'));
+  const kinds = trees.map((t) => (isCypress(t.x, t.z) ? 'cypress' : isMagnolia(t.x, t.z) ? 'magnolia' : isPlane(t.x, t.z) ? 'plane' : 'other'));
   // プラタナスは樹冠を数個の葉の塊（planeLobes）に分け、太い枝で幹とつなぐ
   const lobes = trees.map((t, i) => (kinds[i] === 'plane' ? planeLobes(t) : null));
-  const nCrowns = lobes.reduce((a, l) => a + (l ? l.length : 1), 0);
+  const nCyp = kinds.filter((k) => k === 'cypress').length; // 糸杉は専用の紡錘形の樹冠
+  const nCrowns = lobes.reduce((a, l) => a + (l ? l.length : 1), 0) - nCyp;
   const nLimbs = lobes.reduce((a, l) => a + (l ? l.length - 1 : 0), 0);
   const crowns = new THREE.InstancedMesh(lumpyCrown(), crownMat, nCrowns);
   crowns.customDepthMaterial = lumpyDepthMaterial();
   const limbs = nLimbs ? new THREE.InstancedMesh(limbGeometry(), trunkMat, nLimbs) : null;
+  const cyps = nCyp ? new THREE.InstancedMesh(cypressCrown(), new THREE.MeshLambertMaterial({ color: '#ffffff' }), nCyp) : null;
+  if (cyps) cyps.name = 'cypress-crowns';
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const s = new THREE.Vector3();
@@ -341,7 +374,7 @@ export function buildTrees(points, { isPlane = () => false, isMagnolia = () => f
   const Y = new THREE.Vector3(0, 1, 0);
   const dir = new THREE.Vector3();
   const ql = new THREE.Quaternion();
-  let ci = 0, li = 0;
+  let ci = 0, li = 0, yi = 0;
   for (let i = 0; i < n; i++) {
     const t = trees[i];
     const kind = kinds[i];
@@ -353,10 +386,18 @@ export function buildTrees(points, { isPlane = () => false, isMagnolia = () => f
       t.crownY = top - t.crownH;
       t.trunkH = Math.max(1.2, t.crownY - t.crownH * 0.6);
     }
+    if (kind === 'cypress') {
+      // 糸杉: 根元近く（0.6 m）から木の高さ（8 m 以上）までの、半径 0.8〜1.3 m の細い円柱の樹冠
+      const top = Math.max(t.crownY + t.crownH, 8 + hash01(t.seed, 8) * 4);
+      t.r = 0.8 + hash01(t.seed, 9) * 0.5;
+      t.crownH = (top - 0.6) / 2;
+      t.crownY = 0.6 + t.crownH;
+      t.trunkH = 0.6;
+    }
     q.setFromAxisAngle(Y, hash01(t.seed, 3) * Math.PI * 2);
     // 幹は分かれ目が樹冠の中に隠れる高さまで。太さは木ごとに少し変える
     const th = t.trunkH + t.crownH * 0.55;
-    const thick = (0.85 + hash01(t.seed, 6) * 0.4) * (kind === 'plane' ? 0.95 : kind === 'magnolia' ? 0.75 : 1);
+    const thick = (0.85 + hash01(t.seed, 6) * 0.4) * (kind === 'plane' ? 0.95 : kind === 'magnolia' ? 0.75 : kind === 'cypress' ? 0.3 : 1);
     m.compose(p.set(t.x, t.y, t.z), q, s.set(th * thick, th, th * thick));
     trunks.setMatrixAt(i, m);
     trunks.setColorAt(i, col.set(BARK_TINT[kind]));
@@ -380,6 +421,12 @@ export function buildTrees(points, { isPlane = () => false, isMagnolia = () => f
       });
       continue;
     }
+    if (kind === 'cypress') {
+      m.compose(p.set(t.x, t.y + t.crownY, t.z), q, s.set(t.r, t.crownH, t.r));
+      cyps.setMatrixAt(yi, m);
+      cyps.setColorAt(yi++, col.set(greens[Math.floor(hash01(t.seed, 5) * greens.length)]));
+      continue;
+    }
     // 樹冠は木ごとに少し楕円に（向きは幹と同じく種で回す）
     const squash = (hash01(t.seed, 7) - 0.5) * 0.2;
     m.compose(p.set(t.x, t.y + t.crownY, t.z), q, s.set(t.r * (1 + squash), t.crownH, t.r * (1 - squash)));
@@ -395,6 +442,11 @@ export function buildTrees(points, { isPlane = () => false, isMagnolia = () => f
     limbs.castShadow = limbs.receiveShadow = true;
     limbs.computeBoundingSphere();
     group.add(limbs);
+  }
+  if (cyps) {
+    cyps.castShadow = cyps.receiveShadow = true;
+    cyps.computeBoundingSphere();
+    group.add(cyps);
   }
   return group;
 }
