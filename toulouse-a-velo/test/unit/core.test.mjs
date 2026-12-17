@@ -425,6 +425,11 @@ test('写真で決めた道の補正: 通りの名前・場所・データの値
   const dup = { highway: 'tertiary', name: 'Boulevard Armand Duportal', width: '4', lanes: '1', oneway: 'yes' };
   assert.deepEqual(roadFix(dup, [43.60855, 1.43483], [43.60583, 1.43466]), { width: '10', lanes: '2', oneway: 'no', parkLane: 2 });
   assert.equal(roadFix(sui, [43.6200, 1.4239], [43.6210, 1.4245]), null, '北の区間は直さない');
+  // Rue Matabiau: IGN の 4 m の 2 車線は 8.5 m で、南東の縁石沿いに駐車（写真帖 I11-293〜311。南西へ進む向きの左）
+  const mat = { highway: 'secondary', name: 'Rue Matabiau', width: '4', lanes: '2', oneway: '-1' };
+  assert.deepEqual(roadFix(mat, [43.61104, 1.44749], [43.60984, 1.44660]), { width: '8.5', lanes: '2', parkSide: 'left' });
+  assert.deepEqual(roadFix(mat, [43.60984, 1.44660], [43.61104, 1.44749]), { width: '8.5', lanes: '2', parkSide: 'right' }, '北東へ進むなら右');
+  assert.equal(roadFix({ ...mat, width: '9' }, [43.61305, 1.44933], [43.61291, 1.44905]), null, '駅前の広い区間は直さない');
   // 高架の上から Place Lange へ下りる、そこには無い道（IGN）だけを捨てる
   const { dropRoad } = await import('../../src/world/parse.js');
   assert.equal(dropRoad({ highway: 'residential' }, [43.600942, 1.433904], [43.600887, 1.434023]), true);

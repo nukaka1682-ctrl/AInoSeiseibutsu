@@ -128,6 +128,10 @@ const ROAD_FIXES = [
   // 写真帖 J09-063〜102・I09-058〜074（2026 年 4 月）: Boulevard Armand Duportal は、真ん中に破線のある両方向の 2 車線に、両側の
   // 縁石沿いの縦列駐車（並木のあいだ。撮影の車は北へ走る）。IGN は南行きの一方通行の 1 車線・幅 4 m で、駐車のない細い道だった
   { name: /^Boulevard Armand Duportal$/i, box: [43.6055, 1.4340, 43.6105, 1.4355], fix: { width: '10', lanes: '2', oneway: 'no', parkLane: 2 } },
+  // 写真帖 I11-293〜311（2023 年 11 月。北東へ駅の方へ撮る）: Rue Matabiau（Boulevard de Strasbourg から駅まで）は、建物のあいだ
+  // 約 15 m に車道 2 車線（南西へのバスの車線ともう 1 車線）と、南東の縁石沿いの縦列駐車。IGN は幅 4 m の 2 車線で、両側に車止めの
+  // 並ぶ駐車のない細い道だった。park は駐車する側の向き [北, 東]
+  { name: /^Rue Matabiau$/i, box: [43.6097, 1.4464, 43.6129, 1.4490], when: (t) => +t.width <= 4, park: [-0.5, 1], fix: { width: '8.5', lanes: '2' } },
   // 写真帖 L10-110〜L10-135・K10-057（2026 年 5 月）: Tounis・Pont Neuf の下の段の遊歩道（OSM では Promenade Henri Martin）は
   // 白っぽいコンクリート（灰色のアスファルトの帯に見えていた。下の段の覆いは cover.js の PLAIN_QUAYS の遊歩道）
   { name: /^Promenade (Henri Martin|Fran[çc]ois Gauzy)$/i, box: [43.5930, 1.4389, 43.6009, 1.4412], when: (t) => t.highway === 'footway' || t.highway === 'path', fix: { surface: 'concrete' } },
