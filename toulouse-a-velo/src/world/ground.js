@@ -603,6 +603,8 @@ export function roadStyle(road) {
   if (t === 'footway' || t === 'path' || t === 'bridleway' || t === 'track' || t === 'steps') {
     if (loose) return { order: ORDER.footway, tex: 'gravel', color: c3('#ffffff') };
     if (paved) return { order: ORDER.footway, tex: 'paving', color: c3('#f0ece4') };
+    // コンクリートの遊歩道（河岸の下の段。写真帖 L10-120）: 下の段の覆いの遊歩道（cover.js の qConc）と同じ白っぽい色
+    if (s === 'concrete' && t !== 'steps') return { order: ORDER.footway, tex: 'sidewalk', color: [1.85, 1.82, 1.74] };
     return { order: ORDER.footway, tex: 'sidewalk', color: c3(t === 'steps' ? '#d8d2c8' : '#efebe5') };
   }
   if (paved) return { order: ORDER.road, tex: 'paving', color: c3('#d9d1c4') };

@@ -563,3 +563,30 @@ test('線路: 複線（tracks=2）は 3.6 m 離れた 2 本の線に、トラム
   const dist = (p, a, b) => Math.abs((b[0] - a[0]) * (a[1] - p[1]) - (a[0] - p[0]) * (b[1] - a[1])) / Math.hypot(b[0] - a[0], b[1] - a[1]);
   assert.ok(Math.abs(dist(l[1], pts[0], pts[1]) - 1.8) < 1e-6 && Math.abs(dist(l[1], pts[1], pts[2]) - 1.8) < 1e-6);
 });
+
+test('岸壁の下の段: Port de la Daurade・Port Saint-Pierre は石の板、右岸の細い遊歩道（Gauzy・Henri Martin の南）は覆いのまま', async () => {
+  const { pavedQuayTest } = await import('../../src/config.js');
+  const proj = new LocalProjection(43.6, 1.44);
+  const t = pavedQuayTest(proj);
+  const at = (lat, lon) => t(...proj.project(lat, lon));
+  assert.equal(at(43.6012, 1.4387), 'slab', 'Port de la Daurade');
+  assert.equal(at(43.60311, 1.43564), 'slab', 'Port Saint-Pierre');
+  assert.equal(at(43.59846, 1.44021), 'plain', 'Promenade François Gauzy（L10-125）');
+  assert.equal(at(43.60032, 1.43967), 'plain', 'Promenade Henri Martin（K10-057）');
+  assert.equal(at(43.6150, 1.4200), false, '旧市街の河岸の外');
+});
+
+test('岸壁の下の段の地面: 灰色の板・壁からの距離つきの遊歩道と芝・小舗石の岸壁と低い段は除く', async () => {
+  const { quayGroundTest } = await import('../../src/world/cover.js');
+  const q = { d: 6, drop: 5, setts: false };
+  const terrain = { quayBelow: (x) => (x < 0 ? null : x === 1 ? { ...q, setts: true } : x === 2 ? { ...q, drop: 1 } : q) };
+  const kind = (x) => (x === 4 ? 'plain' : x === 5 ? 'slab' : false);
+  const t = quayGroundTest(terrain, (x) => x === -2, kind, (x) => x === 6);
+  assert.equal(t(-2, 0), 'slab', '灰色の広場');
+  assert.equal(t(-1, 0), false, '岸壁の下でない');
+  assert.equal(t(1, 0), false, '小舗石の岸壁');
+  assert.equal(t(2, 0), false, '段差 2 m 以下');
+  assert.deepEqual(t(4, 0), { wall: 6 }, '右岸の細い下の段は壁からの距離');
+  assert.equal(t(5, 0), 'slab');
+  assert.equal(t(6, 0), false, '写真で決める庭');
+});

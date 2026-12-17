@@ -75,10 +75,15 @@ function maskTexture(plaza, sand, cols, rows) {
 }
 const NO_PLAZA = maskTexture(null, null, 1, 1);
 
+// 右岸の細い下の段の、壁沿いのコンクリートの遊歩道の幅（m。写真帖 L10-120・K10-057: 3〜4 m と縁）
+export const QUAY_PATH = 4.5;
+
 const NOISE = /* glsl */ `
 varying vec2 vCoverPos;
 varying float vOldTown;
 varying float vSlab;
+varying float vPlain;
+varying float vWall;
 uniform sampler2D coverMap, plazaMap, tPaving, tSidewalk, tGravel, tGround, tGrass, tSetts;
 uniform vec4 coverRect;
 uniform vec3 c_old, c_public, c_asphalt, c_gravel, c_concrete, c_lawn, c_dry, c_shade, c_earth, c_pavers, c_setts, c_sand;
@@ -146,7 +151,14 @@ const FRAGMENT = /* glsl */ `
   vec3 pavers = sidewalk * c_pavers * (0.93 + 0.14 * cvHash(floor(pb))) * (1.0 - 0.35 * jt);
   // 河岸の下の段・ポン・ヌフの橋のたもとの石の板の所: 舗石の歩道も同じ灰色の花崗岩の板に（橋の歩道の続きと色をそろえる）
   pavers = mix(pavers, slab, vSlab);
-  diffuseColor.rgb *= pub * w.r + priv * w.g + lawn * w.b + under * w.a + pavers * pav;
+  vec3 col = pub * w.r + priv * w.g + lawn * w.b + under * w.a + pavers * pav;
+  // 右岸の細い下の段（config.js の PLAIN_QUAYS）: 壁沿いの白っぽいコンクリートの遊歩道、その先は水際まで芝（木の下は土）
+  // （写真帖 2026 年 5 月: L10-110〜L10-135・K10-057。暗い灰色の舗装に見えていた）
+  float qPath = vPlain * (1.0 - smoothstep(${(QUAY_PATH - 0.5).toFixed(1)}, ${(QUAY_PATH + 0.5).toFixed(1)}, vWall));
+  vec3 qConc = mix(texture2D(tGround, cp / 6.0).rgb * c_concrete, vec3(0.86, 0.84, 0.8), 0.35) * (0.96 + 0.08 * mid);
+  col = mix(col, mix(lawn, under, w.a), vPlain - qPath);
+  col = mix(col, qConc, qPath);
+  diffuseColor.rgb *= col;
 }
 `;
 
@@ -154,8 +166,8 @@ function onBeforeCompile(uniforms) {
   return (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float oldTown;\nattribute float quaySlab;\nvarying vec2 vCoverPos;\nvarying float vOldTown;\nvarying float vSlab;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCoverPos = (modelMatrix * vec4(transformed, 1.0)).xz;\nvOldTown = oldTown;\nvSlab = quaySlab;');
+      .replace('#include <common>', '#include <common>\nattribute float oldTown;\nattribute float quaySlab;\nattribute float quayPlain;\nattribute float quayWall;\nvarying vec2 vCoverPos;\nvarying float vOldTown;\nvarying float vSlab;\nvarying float vPlain;\nvarying float vWall;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCoverPos = (modelMatrix * vec4(transformed, 1.0)).xz;\nvOldTown = oldTown;\nvSlab = quaySlab;\nvPlain = quayPlain;\nvWall = quayWall;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${NOISE}`)
       .replace('#include <map_fragment>', FRAGMENT);
@@ -179,10 +191,24 @@ function stationYard(proj) {
   return yardCache.get(proj);
 }
 
+// 岸壁の下の段の地面の種類を調べる関数（ローカル座標）: false・'slab'（灰色の板の河岸・灰色の広場）・
+// { wall: 壁からの距離 m }（config.js の PLAIN_QUAYS の所）。小舗石の岸壁（setts）と段差 2 m 以下は除く。skip(x, z): 除く所（写真で決める庭）
+export function quayGroundTest(terrain, inGreySquare, inPavedQuay, skip = () => false) {
+  return (x, z) => {
+    if (skip(x, z)) return false;
+    if (inGreySquare(x, z)) return 'slab';
+    const q = terrain.quayBelow?.(x, z, 40);
+    if (q == null || q.drop <= 2 || q.setts) return false;
+    const k = inPavedQuay(x, z);
+    return k === 'plain' ? { wall: q.d } : k;
+  };
+}
+
 // 1 枚の板: bounds（ローカル座標の範囲）を覆う。cover: { cols, rows, rle }、inOldTown(x, z): 旧市街か、
 // parsed: 地図（広場と並木道の名前で覆いを補正する。data/cover.js の coverStamps）
 // geometry: 地形のタイルの地面（terrainmesh.js。頂点はワールド座標）。あればそれに重ねて描く（同じ三角形なので地面とぴったり重なる）
-// lowQuay(x, z): 小舗石ではなく大きな灰色の花崗岩の板にする所か（利用者の写真: ラ・ドラードの下の段・ポン・ヌフの橋のたもと）
+// lowQuay(x, z): 岸壁の下の段の地面（quayGroundTest）。'slab'（true も同じ）は小舗石ではなく大きな灰色の花崗岩の板
+// （利用者の写真: ラ・ドラードの下の段・ポン・ヌフの橋のたもと）、{ wall } は壁沿いのコンクリートの遊歩道と芝（config.js の PLAIN_QUAYS）
 export function buildCoverMesh(cover, bounds, shared, inOldTown = () => false, parsed = null, geometry = null, lowQuay = null, steep = null) {
   const grid = decodeCover(cover);
   const w = bounds.maxX - bounds.minX, h = bounds.maxZ - bounds.minZ;
@@ -195,15 +221,34 @@ export function buildCoverMesh(cover, bounds, shared, inOldTown = () => false, p
     g.deleteAttribute('uv');
   }
   const pos = g.attributes.position;
-  const old = new Float32Array(pos.count), slab = new Float32Array(pos.count);
+  const old = new Float32Array(pos.count), slab = new Float32Array(pos.count), plain = new Float32Array(pos.count), wall = new Float32Array(pos.count).fill(99);
   let anyOld = false;
   for (let i = 0; i < pos.count; i++) {
     const x = cx + pos.getX(i), z = cz + pos.getZ(i), low = lowQuay ? lowQuay(x, z) : false;
-    slab[i] = low ? 1 : 0;
+    slab[i] = low === 'slab' || low === true ? 1 : 0;
+    if (low && low.wall != null) { plain[i] = 1; wall[i] = low.wall; } // 右岸の細い下の段: 壁からの距離で遊歩道と芝に分ける
     if ((old[i] = inOldTown(x, z) && !low ? 1 : 0)) anyOld = true;
+  }
+  // 下の段の縁の三角形（岸壁の上の段・遠くの川床の頂点）: 壁の側の頂点も遊歩道（壁からの距離 0。旧市街の小舗石にしない）、
+  // 川の側は遠く（芝）として、壁の足元に芝・小舗石の細い筋が出ないようにする
+  const idx = g.index ? g.index.array : null, nt = idx ? idx.length : pos.count, near = new Float32Array(pos.count).fill(Infinity);
+  for (let k = 0; k + 2 < nt; k += 3) {
+    const a = idx ? idx[k] : k, b = idx ? idx[k + 1] : k + 1, c = idx ? idx[k + 2] : k + 2;
+    const n = plain[a] + plain[b] + plain[c];
+    if (n === 0 || n === 3) continue;
+    const m = Math.min(plain[a] ? wall[a] : Infinity, plain[b] ? wall[b] : Infinity, plain[c] ? wall[c] : Infinity);
+    for (const v of [a, b, c]) if (!plain[v]) near[v] = Math.min(near[v], m);
+  }
+  for (let i = 0; i < pos.count; i++) {
+    if (plain[i] || !(near[i] < QUAY_PATH + 1)) continue;
+    plain[i] = 1;
+    wall[i] = 0;
+    old[i] = 0;
   }
   g.setAttribute('oldTown', new THREE.BufferAttribute(old, 1));
   g.setAttribute('quaySlab', new THREE.BufferAttribute(slab, 1));
+  g.setAttribute('quayPlain', new THREE.BufferAttribute(plain, 1));
+  g.setAttribute('quayWall', new THREE.BufferAttribute(wall, 1));
   // 旧市街にかかる板だけ、広場の中の印（公道を花崗岩の石畳にする所）を作る
   const mask = parsed && anyOld ? new Uint8Array(grid.cols * grid.rows) : null;
   if (parsed) stampCover(grid, bounds, coverStamps(parsed), mask, inOldTown);

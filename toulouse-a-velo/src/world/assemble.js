@@ -10,7 +10,7 @@ import { buildGround, makeWaterTest } from './ground.js';
 import { makeDeckTest } from './bridges.js';
 import { FLAT_TERRAIN, surfaceFns } from './terrain.js';
 import { buildTerrainTile } from './terrainmesh.js';
-import { buildCoverMesh } from './cover.js';
+import { buildCoverMesh, quayGroundTest } from './cover.js';
 import { tileBounds, tileLayout } from '../data/tiles.js';
 import { onRamblasCarriageway } from './ramblas.js';
 import { buildTrees, fillParkTrees, planeTreeTest, streetTrees, treelessTest, magnoliaTest, liftQuayTrees, underDeck, addPhotoTrees, curbTrees } from './trees.js';
@@ -116,10 +116,7 @@ export async function assembleWorld(data, bbox, { buildingMats, groundMats, prog
         const tile = buildTerrainTile(terrain, b, groundMats, { quayCentre, inWater });
         ground.group.add(tile.group);
         const cv = covers.find((cc) => cc.c.i === i && cc.c.j === j);
-        if (cv) ground.group.add(buildCoverMesh(cv.c, b, groundMats.cover, inOldTown, parsed, tile.geometry, (x, z) => {
-          const q = terrain.quayBelow?.(x, z, 40);
-          return inGreySquare(x, z) || (q != null && q.drop > 2 && !q.setts && inPavedQuay(x, z));
-        }, steepAt(terrain)));
+        if (cv) ground.group.add(buildCoverMesh(cv.c, b, groundMats.cover, inOldTown, parsed, tile.geometry, quayGroundTest(terrain, inGreySquare, inPavedQuay), steepAt(terrain)));
         ground.far?.setTile(i, j, true);
       }
     }

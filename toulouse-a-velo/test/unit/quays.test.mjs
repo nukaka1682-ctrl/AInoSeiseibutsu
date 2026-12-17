@@ -158,6 +158,13 @@ test('写真で決めた岸壁: 壁の前を平らに書き直し、小道では
   assert.ok(nearManualQuay(chains, mid.x + n[0] * 10, mid.z + n[1] * 10));
   assert.ok(!nearManualQuay(chains, mid.x - n[0] * 20, mid.z - n[1] * 20));
   assert.ok(!nearManualQuay(chains, a.x - (b.x - a.x) * 0.1, a.z - (b.z - a.z) * 0.1));
+  // 曲がった線（トゥニ河岸）: 距離は折れ線から測る。中ほどの曲がり（線の南の 1/3）の壁の足元 3 m・裏 5 m はそば、川の中 20 m は外
+  const tou = [chains.find((c) => c.spec.id === 'tounis')];
+  const tp = tou[0].pts, k = Math.floor(tp.length * 0.62), p0 = tp[k], p1 = tp[k + 1], Lk = Math.hypot(p1.x - p0.x, p1.z - p0.z);
+  const nk = [-(p1.z - p0.z) / Lk, (p1.x - p0.x) / Lk];
+  assert.ok(nearManualQuay(tou, p0.x + nk[0] * 3, p0.z + nk[1] * 3), '壁の足元');
+  assert.ok(nearManualQuay(tou, p0.x - nk[0] * 5, p0.z - nk[1] * 5), '壁の裏');
+  assert.ok(!nearManualQuay(tou, p0.x + nk[0] * 20, p0.z + nk[1] * 20), '川の中');
   // 地形: なまった斜面 → 壁の前は下の段に平ら、裏は上の段
   const g = latticeFor({ s: 43.598, w: 1.437, n: 43.603, e: 1.443 });
   const data = new Float32Array(g.cols * g.rows);

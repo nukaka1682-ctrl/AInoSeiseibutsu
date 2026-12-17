@@ -117,6 +117,9 @@ const ROAD_FIXES = [
   // 写真帖 L10-158〜197（2026 年 6 月）: Quai de Tounis は南行きの 2 車線（約 6.5 m。左＝建物の側がバスレーン、markings.js の
   // LANE_LIST）で、駐車はない（NO_PARKING）。IGN は幅 4 m。建物の側の歩道の縁はそのままに、川の側（進む向きの右）へ広げる
   { name: /^Quai de Tounis$/i, box: [43.5945, 1.4400, 43.5997, 1.4410], fix: { width: '6.5', lanes: '2', shift: 1.25 } },
+  // 写真帖 L10-110〜L10-135・K10-057（2026 年 5 月）: Tounis・Pont Neuf の下の段の遊歩道（OSM では Promenade Henri Martin）は
+  // 白っぽいコンクリート（灰色のアスファルトの帯に見えていた。下の段の覆いは cover.js の PLAIN_QUAYS の遊歩道）
+  { name: /^Promenade (Henri Martin|Fran[çc]ois Gauzy)$/i, box: [43.5930, 1.4389, 43.6009, 1.4412], when: (t) => t.highway === 'footway' || t.highway === 'path', fix: { surface: 'concrete' } },
 ];
 // tags: 道のタグ、a・b: 道の両端 [緯度, 経度]（一方通行は進む向きの順）
 export function roadFix(tags, a, b) {
@@ -133,7 +136,7 @@ export function roadFix(tags, a, b) {
   }
   return null;
 }
-const FIX_NAMES = /Grande[- ]Bretagne|^Rue Laganne$|Pont Saint[- ]Pierre|^Boulevard Richard Wagner$|^Boulevard de l'Embouchure$|^Avenue des Minimes$|^Rue du Faubourg Bonnefoy$|^Quai de Tounis$/i; // 補正のある通り（両端の緯度・経度を求めるのはこの通りだけ）
+const FIX_NAMES = /Grande[- ]Bretagne|^Rue Laganne$|Pont Saint[- ]Pierre|^Boulevard Richard Wagner$|^Boulevard de l'Embouchure$|^Avenue des Minimes$|^Rue du Faubourg Bonnefoy$|^Quai de Tounis$|^Promenade (Henri Martin|Fran[çc]ois Gauzy)$/i; // 補正のある通り（両端の緯度・経度を求めるのはこの通りだけ）
 
 // 地図の建物の一部を別の建物に分けて高さを直す（表面モデル・航空写真で確かめた）。at [緯度, 経度] を含む建物の、
 // box [南, 西, 北, 東] に入る部分を tags の建物にする（残りは元のまま）

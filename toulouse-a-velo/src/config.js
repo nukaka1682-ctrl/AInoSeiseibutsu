@@ -68,9 +68,25 @@ export function greySquareTest(proj) {
 // 利用者の写真 NCM_0136・0137）。外の岸壁（バザクルの北・川上）の下は、地面の覆いのまま（木の茂る土手・草地）。
 // 航空写真: Pont des Catalans の南西の左岸（Ramier du Bazacle）は、高い擁壁の下が木の茂る斜面なのに石の広場になっていた
 export const PAVED_QUAYS = [43.5994, 1.4385, 700];
+// その円の中でも、右岸の細い下の段（壁沿いの 3〜4 m のコンクリートの遊歩道と、水際までの芝・砂・川石）の所 [南, 西, 北, 東]。
+// 写真帖（2026 年 5 月）: Pont Neuf の南の Promenade François Gauzy（L10-110〜L10-135。Tounis の壁の下）と、Pont Neuf から
+// Port de la Daurade の石の広場の手前までの Promenade Henri Martin（K10-057・K10-080・L10-148）。石の板は、Port de la Daurade
+// （K10-046、利用者の写真 NCM_0136・0137）・Port Saint-Pierre の石段の広場（K09-030）・ポン・ヌフの橋のたもと（L10-130）
+export const PLAIN_QUAYS = [
+  [43.5930, 1.4392, 43.5991, 1.4412], // Promenade François Gauzy
+  [43.5998, 1.4389, 43.6009, 1.4405], // Promenade Henri Martin（Pont Neuf〜Port de la Daurade）
+];
+// (x, z) の岸壁の下の段の地面: 'slab'（大きな灰色の花崗岩の板）・'plain'（覆いのまま。公道は小舗石でなく灰色の舗装）・false（円の外）
 export function pavedQuayTest(proj) {
   const [cx, cz] = proj.project(PAVED_QUAYS[0], PAVED_QUAYS[1]), r = PAVED_QUAYS[2];
-  return (x, z) => (x - cx) ** 2 + (z - cz) ** 2 < r * r;
+  const boxes = PLAIN_QUAYS.map(([s, w, n, e]) => {
+    const [x0, z0] = proj.project(s, w), [x1, z1] = proj.project(n, e);
+    return [Math.min(x0, x1), Math.min(z0, z1), Math.max(x0, x1), Math.max(z0, z1)];
+  });
+  return (x, z) => {
+    if ((x - cx) ** 2 + (z - cz) ** 2 >= r * r) return false;
+    return boxes.some(([a, b, c, d]) => x >= a && x <= c && z >= b && z <= d) ? 'plain' : 'slab';
+  };
 }
 
 // ガロンヌ川の流れの真ん中の線 [緯度, 経度]（南から北へ。地図データの水面の両岸の真ん中から）。旧市街のうち

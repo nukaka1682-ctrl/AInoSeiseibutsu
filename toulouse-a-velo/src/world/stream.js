@@ -31,7 +31,7 @@ import { greySquareTest, historicCoreTest, oldTownTest, pavedQuayTest } from '..
 import { buildAbutments, makeDeckTest, setupDecks } from './bridges.js';
 import { FLAT_TERRAIN, surfaceFns, waterPass } from './terrain.js';
 import { buildTerrainTile } from './terrainmesh.js';
-import { buildCoverMesh } from './cover.js';
+import { buildCoverMesh, quayGroundTest } from './cover.js';
 import { photoGardenTest } from '../data/cover.js';
 import { buildFurniture } from './furniture.js';
 import { CollisionWorld } from '../game/collision.js';
@@ -252,11 +252,8 @@ class TileStreamer {
     const tile = T.flat ? null : buildTerrainTile(T, B, this.groundMats, { quayCentre: this.quayCentre, inWater: this.inWater });
     if (tile) ground.group.add(tile.group);
     // 岸壁の下の段（石の板の河岸。小舗石の岸壁 setts は除く）と灰色の広場
-    const lowQuay = (x, z) => {
-      if (this.inPhotoGarden(x, z)) return false; // 写真で決める庭の芝（data/cover.js の PHOTO_GARDENS。Place de la Daurade）
-      const q = T.quayBelow?.(x, z, 40);
-      return this.inGreySquare(x, z) || (q != null && q.drop > 2 && !q.setts && this.inPavedQuay(x, z));
-    };
+    // 写真で決める庭の芝（data/cover.js の PHOTO_GARDENS。Place de la Daurade）は除く
+    const lowQuay = quayGroundTest(T, this.inGreySquare, this.inPavedQuay, this.inPhotoGarden);
     if (data.cover) ground.group.add(buildCoverMesh(data.cover, B, this.groundMats.cover, this.inOldTown, this.parsed, tile?.geometry, lowQuay, T.flat ? null : steepFn(T)));
     group.add(ground.group);
     await pause();

@@ -422,13 +422,20 @@ export function manualChains(proj, step = 2.5) {
 }
 
 // 点 (x, z) が、手で決めた岸壁の線のそば（線の両端より内側で、前 front + 2 m・裏 back m 以内）か。
-// 地形モデルからなぞった線のうち、ここに入る部分は使わない
+// 地形モデルからなぞった線のうち、ここに入る部分は使わない。距離は折れ線のいちばん近い区間から測る（flattenManualQuays と同じ）。
+// 両端を結ぶ直線から測ると、曲がった線（トゥニ河岸。中ほどで直線から 17 m 川の側）のそばの、なぞった線の切れ端が残り、
+// その端のすぼみ（段の高さが 0 へ）が壁の足元の白い小山になっていた（写真帖 L10-135 には何もない）
 export function nearManualQuay(chains, x, z) {
   for (const { pts, spec } of chains) {
-    const a = pts[0], b = pts[pts.length - 1], dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz;
-    const t = ((x - a.x) * dx + (z - a.z) * dz) / L2;
+    const a0 = pts[0], b0 = pts[pts.length - 1], dx = b0.x - a0.x, dz = b0.z - a0.z, t = ((x - a0.x) * dx + (z - a0.z) * dz) / (dx * dx + dz * dz);
     if (t < 0.01 || t > 0.99) continue;
-    const L = Math.sqrt(L2), d = ((x - a.x) * -dz + (z - a.z) * dx) / L; // 下の段の側が正
+    let best = null;
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const cs = closestOnSegment(x, z, pts[i].x, pts[i].z, pts[i + 1].x, pts[i + 1].z);
+      if (!best || cs.d2 < best.d2) best = { d2: cs.d2, i, x: cs.x, z: cs.z };
+    }
+    const a = pts[best.i], b = pts[best.i + 1], L = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+    const d = ((x - best.x) * -(b.z - a.z) + (z - best.z) * (b.x - a.x)) / L; // 下の段の側が正
     if (d < spec.front + 2 && d > -spec.back) return true;
   }
   return false;
