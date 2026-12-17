@@ -267,6 +267,15 @@ test('バス停の待合所は旧市街の外の幹線道路の広い歩道に�
   const old = make(() => true).out;
   assert.equal(old.shelters.length, 0, '旧市街に待合所はない');
   assert.ok(old.columns.length > 0, '旧市街のモリス柱');
+  // 歩道に止めた二輪（写真帖 L11-213）: 旧市街の歩道だけ、縁石に直角（模型の前後 = x 軸が南北）に、ほかの小物と重ならない
+  assert.equal(out.motos.length, 0, '旧市街の外に二輪はない');
+  assert.ok(old.motos.length > 4, `旧市街の二輪 ${old.motos.length}`);
+  const oldRaised = make(() => true).raised;
+  for (const m of old.motos) {
+    assert.ok(oldRaised.heightAt(m.x, m.z) > 0, '歩道の上');
+    assert.ok(Math.abs(Math.sin(m.a)) > 0.95, `縁石に直角 ${m.a}`);
+    for (const o of [...old.bins, ...old.lights, ...old.columns]) assert.ok(Math.hypot(o.x - m.x, o.z - m.z) > 0.5, 'ほかの小物と重ならない');
+  }
 });
 
 test('旧市街の壁付けの角灯（夜の明かり）: 壁のある側だけ、22 m おきに左右交互、広場の中・旧市街の外には置かない', () => {

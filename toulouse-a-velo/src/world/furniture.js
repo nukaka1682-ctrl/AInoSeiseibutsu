@@ -82,6 +82,10 @@ const STADIUM = [-440, 1820], STADIUM_R = 650; // スタジアムの近くは円
 const DISC_TYPES = new Set(['trunk', 'trunk_link']);
 const MAST_NAME = /^(All[ée]es |Boulevard |Avenue de (la )?Grande[- ]Bretagne$|Route de Bayonne$)/i;
 const BIN_COLORS = ['#2f6a3c', '#2c5a94']; // ごみ収集容器（緑・青）
+// 歩道に止めた二輪（スクーター・オートバイ）: 旧市街の歩道の車道側に、約 MOTO_STEP m おきの 3 割ほどに 2〜5 台が縁石に直角に並ぶ
+// （写真帖 L11-213・L11-208・L12-525・J11-317: 旧市街の狭い通りの歩道に、スクーターがまとまって止まる）
+const MOTO_STEP = 38;
+const MOTO_COLORS = ['#1d1f22', '#e8e8e6', '#9aa0a6', '#2a3a5c', '#7a1f24', '#3d4a3a', '#d8d2c2', '#1d1f22', '#e8e8e6'];
 
 // ---------------------------------------------------------------- 位置の計算（純粋な関数）
 // 道の始点からの距離 [s0, s1] の中の、step おきの位置（phase だけずらす）。k: 何番目か（道全体で決まる）
@@ -352,7 +356,7 @@ export function planFurniture({ parsed, plan, clip, curbs = [], inOldTown = () =
     }
     return hi - lo <= CAR_TILT;
   };
-  const out = { lights: [], discs: [], candelabra: [], bollards: [], blocks: [], planters: [], cars: [], bins: [], containers: [], terraces: [], shelters: [], columns: [], colliders: [] };
+  const out = { lights: [], discs: [], candelabra: [], bollards: [], blocks: [], planters: [], cars: [], bins: [], containers: [], terraces: [], shelters: [], columns: [], motos: [], colliders: [] };
   const inClip = (x, z) => x >= clip.minX && x < clip.maxX && z >= clip.minZ && z < clip.maxZ;
   // バス・自転車レーンの帯（markings.js の断面）にかかる車は、どこから置いた車でも置かない（縁石の列は隣の区間の車道・
   // 駐車場の区画が車道にかかる所も。Avenue de Grande-Bretagne の自転車レーン）
@@ -537,6 +541,24 @@ export function planFurniture({ parsed, plan, clip, curbs = [], inOldTown = () =
       out.bins.push({ x, z, y: heightAt(x, z), a: yaw(p.nx, p.nz) });
       take(x, z, 0.35);
       circle(x, z, 0.28);
+    }
+
+    // ---- 歩道に止めた二輪（旧市街の 2.2 m 以上の歩道。縁石に直角に、前後の向きはまちまち）。歩く幅を残すため縁石の側に寄せる
+    for (const { k, s } of slotsAlong(s0 + 4, s1 - 4, MOTO_STEP, hash01(id, 110) * MOTO_STEP)) {
+      const h = (id ^ Math.imul(k + 211 * side, 0x7feb352d)) | 0;
+      if (hash01(h, 111) > 0.3) continue;
+      const n = 2 + Math.floor(hash01(h, 112) * 4);
+      for (let m = 0; m < n; m++) {
+        const q = curbAt(rows, s + (m - (n - 1) / 2) * 0.9);
+        if (q.e < 2.2) continue;
+        const x = q.cx + q.nx * 1.15, z = q.cz + q.nz * 1.15;
+        if (!inOldTown(x, z) || heightAt(x, z) < 0.02 || ctx.plazaAt(x, z) || ctx.crossingZone(road, x, z, 2) || ctx.nearJunction(x, z, 5) || !clear(x, z, 0.42)) continue;
+        if (!clear(x + q.nx * 0.75, z + q.nz * 0.75, 0.3) || !clear(x - q.nx * 0.75, z - q.nz * 0.75, 0.3)) continue;
+        const f = hash01(h, 113 + m) < 0.5 ? 1 : -1;
+        out.motos.push({ x, z, y: heightAt(x, z), a: yaw(q.nx * f, q.nz * f) + (hash01(h, 120 + m) - 0.5) * 0.3, color: MOTO_COLORS[Math.floor(hash01(h, 130 + m) * MOTO_COLORS.length)], sx: 0.9 + hash01(h, 140 + m) * 0.25 });
+        for (const t of [-0.6, 0, 0.6]) take(x + q.nx * t, z + q.nz * t, 0.32);
+        boxC(x, z, q.nx, q.nz, 0.9, 0.32);
+      }
     }
 
     // ---- バス停の待合所（旧市街の外の幹線道路の広い歩道に、片側ずつ 200 m おきの半分ほど。ガラスの背の壁・平らな屋根・広告の板・ベンチと
@@ -825,9 +847,27 @@ function extrude(w, prof, hw, color, paint, edge) {
   }
 }
 
-// 車輪（6 角の円柱、外側の面だけ）
-function wheel(w, x, zIn, zOut, r, color, cap) {
-  const n = 6, y = r;
+// extrude の幅を頂点ごとに変えた形（hw は数か頂点ごとの配列）。凸の輪郭、向きはどちら回りでもよい
+function taper(w, prof, hw, color, paint) {
+  let H = typeof hw === 'number' ? prof.map(() => hw) : hw;
+  let area = 0;
+  for (let i = 0; i < prof.length; i++) {
+    const [x0, y0] = prof[i], [x1, y1] = prof[(i + 1) % prof.length];
+    area += x0 * y1 - x1 * y0;
+  }
+  if (area < 0) [prof, H] = [[...prof].reverse(), [...H].reverse()];
+  for (const s of [1, -1]) face(w, prof.map(([x, y], i) => [x, y, s * H[i]]), [0, 0, s], color, paint);
+  for (let i = 0; i < prof.length; i++) {
+    const j = (i + 1) % prof.length;
+    const [x0, y0] = prof[i], [x1, y1] = prof[j];
+    const L = Math.hypot(x1 - x0, y1 - y0) || 1;
+    face(w, [[x0, y0, -H[i]], [x1, y1, -H[j]], [x1, y1, H[j]], [x0, y0, H[i]]], [(y1 - y0) / L, -(x1 - x0) / L, 0], color, paint);
+  }
+}
+
+// 車輪（既定は 6 角の円柱、外側の面だけ）
+function wheel(w, x, zIn, zOut, r, color, cap, n = 6) {
+  const y = r;
   const P = (i, z) => [x + Math.cos((i / n) * 2 * Math.PI + Math.PI / 6) * r, y + Math.sin((i / n) * 2 * Math.PI + Math.PI / 6) * r, z];
   const t = [0, 0];
   for (let i = 0; i < n; i++) {
@@ -1071,6 +1111,48 @@ export function binGeometry() {
   column(w, -0.27, 0, 0.035, 0.035, 0, 1.0, 4, black, { top: black });
   column(w, 0, 0, 0.21, 0.23, 0.32, 0.84, 8, bag);
   column(w, 0, 0, 0.255, 0.255, 0.84, 0.9, 8, black, { top: inside });
+  return toGeometry(w);
+}
+
+// 止めたスクーター（長さ約 1.9 m・幅 0.75 m・高さ 1.4 m。+x が前。車体の色はインスタンスの色）: 丸い後ろの胴と座席、\n// 下が広い前の脚の覆い、泥よけ、ハンドルとミラー、排気管と尾灯
+export function scooterGeometry() {
+  const w = new MeshWriter();
+  const paint = [1, 1, 1], dark = rgb('#26282a'), seat = rgb('#151617'), tyre = rgb('#161616'), hub = rgb('#5a5d60'), chrome = rgb('#9a9c9e');
+  for (const x of [-0.62, 0.66]) for (const s of [1, -1]) {
+    wheel(w, x, 0, s * 0.055, 0.24, tyre, tyre, 10); // 黒いタイヤと、内側の灰色のホイール
+    face(w, Array.from({ length: 10 }, (_, i) => [x + Math.cos((i / 10) * 2 * Math.PI) * 0.14, 0.24 + Math.sin((i / 10) * 2 * Math.PI) * 0.14, s * 0.057]), [0, 0, s], hub);
+  }
+  const P = { paint: 1 };
+  // 後ろの車体（座席の下で後輪の上半分を覆う丸い胴）と座席
+  taper(w, [[-0.05, 0.3], [0.05, 0.42], [0.02, 0.7], [-0.35, 0.77], [-0.78, 0.75], [-0.95, 0.6], [-0.9, 0.42], [-0.5, 0.32]],
+    [0.17, 0.18, 0.18, 0.19, 0.17, 0.12, 0.13, 0.18], paint, 1);
+  taper(w, [[-0.8, 0.73], [0.0, 0.69], [0.03, 0.75], [-0.1, 0.83], [-0.5, 0.86], [-0.78, 0.82]], [0.13, 0.15, 0.14, 0.15, 0.16, 0.13], seat, 0);
+  // 足を置く床（側面は車体の色、上は黒いゴム）
+  box(w, -0.06, 0.2, -0.17, 0.42, 0.32, 0.17, paint, P);
+  box(w, -0.04, 0.32, -0.16, 0.4, 0.335, 0.16, dark);
+  // 前の脚の覆い（下が広く上が細い、少し後ろへ傾く）と、ハンドルの覆い・前照灯
+  taper(w, [[0.38, 0.28], [0.56, 0.28], [0.62, 0.55], [0.67, 0.96], [0.57, 1.0], [0.44, 0.62]], [0.23, 0.23, 0.22, 0.15, 0.14, 0.2], paint, 1);
+  taper(w, [[0.5, 0.97], [0.7, 0.96], [0.77, 1.03], [0.71, 1.12], [0.53, 1.13], [0.46, 1.05]], [0.12, 0.13, 0.11, 0.1, 0.12, 0.13], paint, 1);
+  face(w, [[0.772, 1.0, -0.06], [0.772, 1.0, 0.06], [0.772, 1.06, 0.06], [0.772, 1.06, -0.06]], [1, 0, 0], rgb('#e8e6dc'));
+  // 前の泥よけ（前輪の上の弧）とフォーク
+  for (let i = 0; i < 4; i++) {
+    const A = (k) => ((25 + k * 25) * Math.PI) / 180;
+    const pt = (k, r) => [0.66 + Math.cos(A(k)) * r, 0.24 + Math.sin(A(k)) * r];
+    taper(w, [pt(i, 0.28), pt(i + 1, 0.28), pt(i + 1, 0.32), pt(i, 0.32)], 0.07, paint, 1);
+  }
+  bar(w, [0.58, 0.4, 0], [0.66, 0.24, 0], 0.03, chrome);
+  // ハンドルとグリップ、左右のミラー
+  bar(w, [0.6, 1.1, -0.36], [0.6, 1.1, 0.36], 0.018, dark);
+  for (const s of [1, -1]) {
+    bar(w, [0.6, 1.1, s * 0.27], [0.6, 1.1, s * 0.38], 0.026, seat);
+    bar(w, [0.58, 1.11, s * 0.24], [0.53, 1.27, s * 0.29], 0.01, dark);
+    box(w, 0.51, 1.26, Math.min(s * 0.24, s * 0.36), 0.54, 1.34, Math.max(s * 0.24, s * 0.36), dark);
+  }
+  // 片側のエンジンの腕と反対側の排気管、後ろの尾灯とナンバー板
+  box(w, -0.72, 0.16, -0.17, -0.12, 0.34, -0.08, dark);
+  bar(w, [-0.25, 0.24, 0.13], [-0.88, 0.34, 0.15], 0.045, rgb('#3c3e40'));
+  face(w, [[-0.955, 0.55, -0.08], [-0.955, 0.55, 0.08], [-0.94, 0.62, 0.08], [-0.94, 0.62, -0.08]], [-1, 0, 0], rgb('#9a1616'));
+  box(w, -0.97, 0.38, -0.09, -0.93, 0.48, 0.09, rgb('#e6e6e2'));
   return toGeometry(w);
 }
 
@@ -1400,6 +1482,7 @@ export function buildFurniture(opts, cw = null) {
   set.add('containers', containerGeometry(), mat, items.containers, { shadow: true });
   set.add('shelters', shelterGeometry(), mat, items.shelters, { shadow: true });
   set.add('morris', morrisGeometry(), mat, items.columns, { shadow: true });
+  set.add('motos', scooterGeometry(), mat, items.motos);
   set.addLamps(LAMP_WALL, items.wallLamps || []);
   if (cw) {
     for (const c of items.colliders) {
