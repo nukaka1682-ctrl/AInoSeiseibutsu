@@ -2,7 +2,7 @@
 // いまはキャピトル（市庁舎）: キャピトル広場に面した、いちばん長い建物の壁を正面とする。
 // あわせて、旧市街の建物・レンガ造りの歴史的な建物群・キャピトル広場を囲む建物に印を付ける（ファサードの様式を選ぶため）。
 import { Grid, closestOnSegment, hash01, pointInPolygon, pointInRing, signedArea } from '../geo.js';
-import { oldTownTest, saintCyprienTest } from '../config.js';
+import { oldTownTest, saintCyprienTest, westQuarterTest } from '../config.js';
 import { CAPITOLE_HEIGHT, STYLE } from './facades.js';
 
 /**
@@ -143,11 +143,13 @@ const SLATE_ROOFS = [{ name: 'Donjon du Capitole', lat: 43.60442, lon: 1.44478, 
 export function markBrickSites(proj, buildings, areas = []) {
   // 旧市街の中の建物（ファサードの様式の割合を変える。buildings.js の facadeStyle）
   // 左岸のサン・シプリアン（config.js の SAINT_CYPRIEN。旧市街の範囲の川沿いと、その西の Place du Ravelin のあたりまで）は
-  // leftBank も立てる
-  const inOld = oldTownTest(proj), scy = saintCyprienTest(proj);
+  // leftBank も立てる。ガロンヌ川より西と右岸の Amidonniers の建物は westQuarter（config.js の westQuarterTest。Patte d'Oie・
+  // Arènes・Rue Saint-Bruno の家並みも漆喰が多い）
+  const inOld = oldTownTest(proj), scy = saintCyprienTest(proj), west = westQuarterTest(proj);
   for (const b of buildings) {
     b.oldTown = inOld(b.inside[0], b.inside[1]);
     b.leftBank = scy(b.inside[0], b.inside[1]);
+    b.westQuarter = west(b.inside[0], b.inside[1]);
   }
   for (const s of BRICK_SITES) {
     const [x, z] = proj.project(s.lat, s.lon);

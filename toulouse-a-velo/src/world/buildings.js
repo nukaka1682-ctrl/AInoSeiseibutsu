@@ -108,6 +108,11 @@ const STYLE_MIX = {
 };
 // 郊外の様式にする、エリアの原点（ポン・ヌフのあたり）からの距離（m）。内側（環状の大通りのすぐ外まで）はレンガの家並み
 const SUBURB_R = 1600;
+// 郊外の家並みか: 中心から SUBURB_R m より外か、西の街並み（westQuarter: 左岸と右岸の Amidonniers）のサン・シプリアンより外。
+// 写真帖の Patte d'Oie・Arènes・Amidonniers の 24 枚（J07-203・J07-273・J07-376 Rue Saint-Bruno・L07-267・L07-189・K07-306
+// など。中心から 1.6 km まで）では、むき出しのレンガは 1 割ほどで、残りはクリーム色・ベージュ・ばら色・白の漆喰（以前は環状の
+// 大通りの近くと同じ STYLE_MIX.brickHouse・other で、Rue Saint-Bruno の漆喰の家並みがレンガの壁に）
+const suburban = (b) => !!b.inside && ((b.westQuarter && !b.leftBank) || Math.hypot(b.inside[0], b.inside[1]) > SUBURB_R);
 export function facadeStyle(b) {
   if (b.style != null) return b.style; // 決まった様式（landmarkfacades.js の歴史的な建物）
   if (b.styleOf) return facadeStyle(b.styleOf); // 大きな建物から分かれた小さな棟は本体と同じ様式（landmarkfacades.js の inheritYear）
@@ -143,8 +148,9 @@ export function facadeStyle(b) {
     const r = hash01(b.id, 21);
     return r < 0.4 ? STYLE.residence : r < 0.8 ? STYLE.modern : whiteStyle(b);
   }
-  // 中心から SUBURB_R m より外の、2 階建てまで（8 m まで）の家は郊外の様式（材料がレンガ・石と分かっている家は除く）
-  if (!b.oldTown && mat !== 'brick' && mat !== 'stone' && b.inside && Math.hypot(b.inside[0], b.inside[1]) > SUBURB_R && (lv || 1) <= 2 && (h || 6) <= 8) {
+  // 郊外（suburban: 中心から SUBURB_R m より外と、西の街並みのサン・シプリアンの外）の、2 階建てまで（8 m まで）の家は郊外の様式（材料が
+  // レンガ・石と分かっている家は除く）
+  if (!b.oldTown && mat !== 'brick' && mat !== 'stone' && suburban(b) && (lv || 1) <= 2 && (h || 6) <= 8) {
     let r = hash01(b.id, 21);
     for (const [style, p] of STYLE_MIX.suburb) if ((r -= p) < 0) return style;
     return STYLE.cream;
@@ -153,8 +159,10 @@ export function facadeStyle(b) {
   const key = mat === 'sandstone' || mat === 'limestone' ? 'stone' : mat === 'plaster' || mat === 'render' || (old && mat === 'concrete') ? 'other' : mat;
   let mix = (b.oldTown && (key === 'brick' || !STYLE_MIX[key]) ? (b.leftBank ? STYLE_MIX.leftBank : STYLE_MIX.oldTown) : STYLE_MIX[key]) || STYLE_MIX.other;
   if (!b.oldTown && mat === 'brick') {
-    mix = b.leftBank ? STYLE_MIX.leftBank : (lv || 1) > 3 || (h || 7) > 10 ? STYLE_MIX.brickTown : b.inside && Math.hypot(b.inside[0], b.inside[1]) > SUBURB_R ? STYLE_MIX.brickSuburb : STYLE_MIX.brickHouse;
+    mix = b.leftBank ? STYLE_MIX.leftBank : (lv || 1) > 3 || (h || 7) > 10 ? STYLE_MIX.brickTown : suburban(b) ? STYLE_MIX.brickSuburb : STYLE_MIX.brickHouse;
   }
+  // 西の街並みのサン・シプリアンの外の、材料の分からない建物も郊外のレンガの家の割合（STYLE_MIX.other は半分近くがむき出しのレンガ）
+  if (!b.oldTown && b.westQuarter && !b.leftBank && mix === STYLE_MIX.other) mix = STYLE_MIX.brickSuburb;
   let r = hash01(b.id, 21);
   for (const [style, p] of mix) {
     if ((r -= p) < 0) return style;
@@ -203,7 +211,7 @@ export function midRisePostwar(b) {
   const lv = b.info?.levels || 0, h = b.info?.height || 0;
   return lv >= 5 && lv <= 6 && h >= 12 && h / lv <= 3.2;
 }
-// 1 階を上の階と同じ窓の並びにする建物: 病院などの大きな建物（landmarkfacades.js）と、中心から SUBURB_R m より外の 2 階建てまで
+// 1 階を上の階と同じ窓の並びにする建物: 病院などの大きな建物（landmarkfacades.js）と、郊外（suburban）の 2 階建てまで
 // （8 m まで）の店でない家（写真帖 G10-158・H10-257・G08-199: 郊外の家の 1 階は窓と玄関・車庫の扉で、半円アーチの大きな馬車門や
 // 店のガラスの列はない）
 export function plainGroundFloor(b) {
@@ -212,7 +220,7 @@ export function plainGroundFloor(b) {
   const lv = b.info?.levels || 0, h = b.info?.height || 0;
   const house = (lv || 1) <= 2 && (h || 6) <= 8;
   if (house && builtPostwar(b)) return true; // 1950 年以降の家（旧市街の中はコンクリート・ブロックの家）
-  if (b.oldTown || !b.inside || Math.hypot(b.inside[0], b.inside[1]) <= SUBURB_R) return false;
+  if (b.oldTown || !suburban(b)) return false;
   return house;
 }
 // ファサードの色はテクスチャに描いてあるので、頂点カラーは建物ごとのわずかな明るさの違いだけ

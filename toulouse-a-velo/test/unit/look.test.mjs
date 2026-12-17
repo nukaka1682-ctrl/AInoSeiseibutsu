@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LocalProjection } from '../../src/geo.js';
-import { OLD_TOWN, oldTownTest, saintCyprienTest } from '../../src/config.js';
+import { OLD_TOWN, oldTownTest, saintCyprienTest, westQuarterTest } from '../../src/config.js';
 import { CROWN_ASPECT, crownLimit, planeLobes, shapeTrees } from '../../src/world/trees.js';
 import {
   TIME_OF_DAY, TIME_ORDER, TONE_MAPPING_GLSL, displayColor, environmentIntensity, linearToSrgb, neutralToneMap, probeEnvironment,
@@ -153,6 +153,9 @@ test('ファサード: 旧市街のレンガ・材料不明の建物は半分が
   const at = (lat, lon) => scy(...proj.project(lat, lon));
   assert.ok(at(43.5992, 1.4286) && at(43.5989, 1.4325) && at(43.5934, 1.4300), 'Place du Ravelin・Rue du Pont Saint-Pierre・Rue Sainte-Lucie');
   assert.ok(!at(43.6045, 1.4434) && !at(43.5985, 1.4205) && !at(43.5990, 1.4420), 'Capitole・Patte d\'Oie・右岸の河岸');
+  const wbt = westQuarterTest(proj), westAt = (lat, lon) => wbt(...proj.project(lat, lon));
+  assert.ok(westAt(43.6074, 1.4243) && westAt(43.5985, 1.4205) && westAt(43.5992, 1.4286), 'Amidonniers の Rue Saint-Bruno・Patte d\'Oie・Place du Ravelin');
+  assert.ok(!westAt(43.6045, 1.4434) && !westAt(43.5990, 1.4420) && !westAt(43.6135, 1.4300) && !westAt(43.6080, 1.4320), 'Capitole・右岸の河岸・Embouchure・運河の東の Compans');
   assert.equal(facadeStyle({ id: 5, tags: {}, style: STYLE.arcade }), STYLE.arcade);
   // 背の高い集合住宅は、白いバルコニーの帯の漆喰・白い漆喰・現代的な様式（レンガ・石の建物は除く）。旧市街では 8 階以上で 25 m 以上だけ
   const tall = [STYLE.residence, STYLE.whiteModern, STYLE.whiteHome, STYLE.modern];
@@ -303,6 +306,18 @@ test('旧市街の外の低いレンガの家は大半が漆喰（むき出し�
   assert.equal(plainGroundFloor({ ...house, tags: { building: 'commercial' } }), false, '店');
   assert.equal(plainGroundFloor({ ...house, inside: [900, 300] }), false, 'フォーブールの通りの家は店・馬車門のまま');
   assert.equal(plainGroundFloor({ ...house, info: { levels: 4, height: 13 } }), false);
+  // 西の街並みのサン・シプリアンの外（Patte d'Oie・Amidonniers の Rue Saint-Bruno。写真帖 J07・K07・L07 の 24 枚）は、中心に近くても郊外の割合
+  const west = (tags, extra = {}) => {
+    let n = 0;
+    for (let id = 1; id <= 4000; id++) if (bare.has(facadeStyle({ id, tags, oldTown: false, westQuarter: true, inside: [-1200, -600], info: { levels: 2, height: 7 }, ...extra }))) n++;
+    return n / 4000;
+  };
+  const wb = west({ 'building:material': 'brick' }), wn = west({}, { info: { levels: 3, height: 9 } });
+  assert.ok(wb > 0.11 && wb < 0.21, `左岸の西のレンガの家 ${wb}`);
+  assert.ok(wn > 0.11 && wn < 0.21, `左岸の西の材料の分からない 3 階建て ${wn}`);
+  assert.ok(west({ 'building:material': 'brick' }, { leftBank: true }) > 0.16, 'サン・シプリアンの中は STYLE_MIX.leftBank のまま');
+  assert.equal(plainGroundFloor({ ...house, inside: [-1200, -600], westQuarter: true }), true, '左岸の西の家の 1 階は窓と車庫の扉');
+  assert.equal(plainGroundFloor({ ...house, inside: [-500, 0], westQuarter: true, leftBank: true }), false, 'サン・シプリアンの家は店・馬車門のまま');
   assert.equal(plainGroundFloor({ ...house, oldTown: true }), false);
   assert.equal(plainGroundFloor({ ...house, inside: [900, 300], plainGround: true }), true);
 });
