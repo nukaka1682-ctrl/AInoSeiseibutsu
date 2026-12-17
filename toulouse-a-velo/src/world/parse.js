@@ -122,6 +122,9 @@ const ROAD_FIXES = [
   // の手前まで）は、片側 1 車線の真ん中に白い斜線の帯（導流帯）、両側の縁石沿いに縦列駐車。IGN は 10.5〜12 m の 3 車線で、
   // 3 車線の破線と片側の駐車になっていた
   { name: /^Boulevard de Suisse$/i, box: [43.6128, 1.4185, 43.6181, 1.4232], when: (t) => !t.oneway && +t.lanes === 3, fix: { width: '12.5', lanes: '2', parkLane: 2, median: '2' } },
+  // 写真帖 J09-063〜102・I09-058〜074（2026 年 4 月）: Boulevard Armand Duportal は、真ん中に破線のある両方向の 2 車線に、両側の
+  // 縁石沿いの縦列駐車（並木のあいだ。撮影の車は北へ走る）。IGN は南行きの一方通行の 1 車線・幅 4 m で、駐車のない細い道だった
+  { name: /^Boulevard Armand Duportal$/i, box: [43.6055, 1.4340, 43.6105, 1.4355], fix: { width: '10', lanes: '2', oneway: 'no', parkLane: 2 } },
   // 写真帖 L10-110〜L10-135・K10-057（2026 年 5 月）: Tounis・Pont Neuf の下の段の遊歩道（OSM では Promenade Henri Martin）は
   // 白っぽいコンクリート（灰色のアスファルトの帯に見えていた。下の段の覆いは cover.js の PLAIN_QUAYS の遊歩道）
   { name: /^Promenade (Henri Martin|Fran[çc]ois Gauzy)$/i, box: [43.5930, 1.4389, 43.6009, 1.4412], when: (t) => t.highway === 'footway' || t.highway === 'path', fix: { surface: 'concrete' } },
@@ -700,6 +703,7 @@ export function parseOsm(osm, proj, rect, bdtopo = []) {
   addParkingLanes(roads, proj); // フォーブールの狭い一方通行の通りの駐車の帯
   markNoParking(roads, proj); // 写真で駐車のない通り
   addMultiLaneParking(roads, proj); // 車線が 2 本以上の一方通行の、車線の外の片側の駐車の帯
+  alignParkSides(roads); // 駐車の側の決まっていない通りは、通りの同じ物理的な側に（furniture.js）
   markPlainPedestrian(roads, proj); // 旧市街の外の名前のない歩行者の道はアスファルト（ground.js の roadStyle）
   unifyWaterLevels(areas);
   paleBasins(areas, proj); // Grand Rond の噴水の浅い淡い水（parks.js）
@@ -721,6 +725,7 @@ const PARK_SIDES = [
   { name: /^Rue Raymond IV$/i, side: 'right' }, // 写真帖 I11-335〜I12-395（北東行きの右。左は逆向きの緑の自転車レーン）
   { name: /^Rue de Belfort$/i, side: 'right' }, // 写真帖 I11-171・J12-280・J12-281
   { name: /^Rue Roquelaine$/i, side: 'right' }, // 写真帖 I11-383・I11-384
+  { name: /^Rue Nicolas Bachelier$/i, side: 'right' }, // 写真帖 J12-484・J12-486（南東行きの右。左は車止めの並ぶ狭い歩道）
   // 車線が 2 本以上の一方通行（addMultiLaneParking）
   { name: /^Avenue Fr[ée]d[ée]ric Est[èe]be$/i, side: 'left' }, // 写真帖 G09-084〜G09-112（北行きの左、車止めの外）
   { name: /^Boulevard des Minimes$/i, side: 'left' }, // 写真帖 H10-038・H11-033・H11-045（東行きの左）
@@ -754,6 +759,37 @@ export function addParkingLanes(roads, proj) {
       r.bikeSide = r.parkSide === 'right' ? 'left' : 'right';
     }
     n++;
+  }
+  return n;
+}
+
+// 駐車の側が決まっていない名前のある通り（片側だけに止める幅の両方向の通りなど。furniture.js の parkMode が 'one'）は、
+// 通りの名前で物理的な側を決める（区間ごとに乱数で決めると、IGN の 50〜100 m の区間の継ぎ目ごとに左右が入れ替わった。写真帖の
+// 通りは一続きで同じ側）。同じ名前の区間の主な向き（長さで重みを付けた向きの平均。線の向きの逆な区間も同じ軸）に対して、
+// 区間の向きが逆なら左右を入れ替える
+export function alignParkSides(roads) {
+  const byName = new Map();
+  for (const r of roads) if (r.name && !r.parkSide && r.pts.length >= 2) (byName.get(r.name) || byName.set(r.name, []).get(r.name)).push(r);
+  let n = 0;
+  for (const [name, list] of byName) {
+    let c = 0, s = 0;
+    for (const r of list) {
+      for (let i = 0; i + 1 < r.pts.length; i++) {
+        const dx = r.pts[i + 1][0] - r.pts[i][0], dz = r.pts[i + 1][1] - r.pts[i][1], L = Math.hypot(dx, dz);
+        if (L < 1e-6) continue;
+        const a = Math.atan2(dz, dx);
+        c += Math.cos(2 * a) * L;
+        s += Math.sin(2 * a) * L;
+      }
+    }
+    const a = Math.atan2(s, c) / 2, ux = Math.cos(a), uz = Math.sin(a);
+    const base = hash01(strHash(name), 63) < 0.5;
+    for (const r of list) {
+      const [ax, az] = r.pts[0], [bx, bz] = r.pts[r.pts.length - 1];
+      const flip = (bx - ax) * ux + (bz - az) * uz < 0;
+      r.parkPrefer = base !== flip ? 'right' : 'left';
+      n++;
+    }
   }
   return n;
 }
@@ -851,6 +887,8 @@ export const NO_PARKING = [
   { name: /^Place Etienne Esquirol$/i, box: [43.5990, 1.4425, 43.6012, 1.4460] },
   { name: /^Rue du Languedoc$/i, box: [43.5945, 1.4425, 43.6002, 1.4475] },
   { name: /^Boulingrin$/i, box: [43.5930, 1.4490, 43.5985, 1.4565] },
+  // 写真帖 I12-045〜I12-033: Matabiau 駅に近い Boulevard de Bonrepos の南半分は車止めの並ぶ歩道で駐車なし（駐車は北の I12-029 から）
+  { name: /^Boulevard de Bonrepos$/i, box: [43.6085, 1.4515, 43.6116, 1.4545] },
   { ...METZ_REDONE, shared: true },
 ];
 export function markNoParking(roads, proj) {

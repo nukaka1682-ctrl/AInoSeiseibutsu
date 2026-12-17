@@ -140,6 +140,10 @@ test('ファサード: 旧市街のレンガ・材料不明の建物は半分が
   let nb = 0;
   for (let id = 1; id <= 4000; id++) if (bare.has(facadeStyle({ id, tags: {}, oldTown: true }))) nb++;
   assert.ok(nb / 4000 > 0.42 && nb / 4000 < 0.58, `旧市街のむき出しのレンガ ${nb / 4000}`);
+  // 左岸のサン・シプリアンは 2 割ほど（写真帖 L09-470〜474 など 24 枚）
+  let nl = 0;
+  for (let id = 1; id <= 4000; id++) if (bare.has(facadeStyle({ id, tags: { 'building:material': 'brick' }, oldTown: true, leftBank: true }))) nl++;
+  assert.ok(nl / 4000 > 0.16 && nl / 4000 < 0.28, `サン・シプリアンのむき出しのレンガ ${nl / 4000}`);
   assert.equal(facadeStyle({ id: 5, tags: {}, style: STYLE.arcade }), STYLE.arcade);
   // 背の高い集合住宅は、白いバルコニーの帯の漆喰・白い漆喰・現代的な様式（レンガ・石の建物は除く）。旧市街では 8 階以上で 25 m 以上だけ
   const tall = [STYLE.residence, STYLE.whiteModern, STYLE.whiteHome, STYLE.modern];

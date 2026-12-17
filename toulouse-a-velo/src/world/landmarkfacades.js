@@ -2,7 +2,7 @@
 // いまはキャピトル（市庁舎）: キャピトル広場に面した、いちばん長い建物の壁を正面とする。
 // あわせて、旧市街の建物・レンガ造りの歴史的な建物群・キャピトル広場を囲む建物に印を付ける（ファサードの様式を選ぶため）。
 import { Grid, closestOnSegment, hash01, pointInPolygon, pointInRing, signedArea } from '../geo.js';
-import { oldTownTest } from '../config.js';
+import { historicCoreTest, oldTownTest } from '../config.js';
 import { CAPITOLE_HEIGHT, STYLE } from './facades.js';
 
 /**
@@ -142,8 +142,12 @@ const SLATE_ROOFS = [{ name: 'Donjon du Capitole', lat: 43.60442, lon: 1.44478, 
 // areas: 広場など（キャピトル広場に面した建物を見つけるのに使う）
 export function markBrickSites(proj, buildings, areas = []) {
   // 旧市街の中の建物（ファサードの様式の割合を変える。buildings.js の facadeStyle）
-  const inOld = oldTownTest(proj);
-  for (const b of buildings) b.oldTown = inOld(b.inside[0], b.inside[1]);
+  // 左岸のサン・シプリアン（旧市街の範囲のうちガロンヌ川の流れの真ん中の線より西）は leftBank も立てる
+  const inOld = oldTownTest(proj), core = historicCoreTest(proj);
+  for (const b of buildings) {
+    b.oldTown = inOld(b.inside[0], b.inside[1]);
+    b.leftBank = b.oldTown && !core(b.inside[0], b.inside[1]);
+  }
   for (const s of BRICK_SITES) {
     const [x, z] = proj.project(s.lat, s.lon);
     for (const b of buildings) {

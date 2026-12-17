@@ -59,7 +59,7 @@ export function wallColor(b) {
   const mat = t['building:material'];
   if (mat === 'brick') {
     // 旧市街の外の漆喰を塗ったレンガの家（STYLE_MIX.brickHouse）は、窓のない壁も漆喰の色（旧市街は境の壁がむき出しのレンガのことが多い）
-    const plaster = b.oldTown ? null : stylePlainColor(facadeStyle(b));
+    const plaster = b.oldTown && !b.leftBank ? null : stylePlainColor(facadeStyle(b));
     return paletteColor(plaster ? [plaster] : BRICK, b.id, 1);
   }
   if (mat === 'stone' || mat === 'concrete' || mat === 'sandstone' || mat === 'limestone') return paletteColor(STONE, b.id, 1);
@@ -96,6 +96,11 @@ const STYLE_MIX = {
   // 旧市街のレンガ造り・材料の分からない建物: 街路写真帖の旧市街の細い通り（大通り・広場・19 世紀の切り石の通りを除く）の 80 枚では、
   // むき出しのレンガは半分ほどで、残りはばら色・サーモン色の漆喰（レンガの窓枠）と、黄土色・クリーム色の漆喰（灰色の鎧戸）
   oldTown: [[STYLE.brickStone, 0.24], [STYLE.brickShutters, 0.26], [STYLE.rose, 0.16], [STYLE.salmon, 0.1], [STYLE.ochre, 0.1], [STYLE.cream, 0.08], [STYLE.faubourg, 0.06]],
+  // 左岸のサン・シプリアン（旧市街の範囲のうちガロンヌ川より西）: 写真帖の細い通りの 24 枚（Rue du Pont Saint-Pierre L09-470〜474・
+  // Rue Villeneuve・Rue Sainte-Lucie・Rue Adolphe Coll・Rue Gamelsy・Rue des Arcs Saint-Cyprien・Rue Jean de Pins など）では、
+  // むき出しのレンガは 2 割ほど（M08-263・L08-474）で、残りはクリーム色・ベージュ・灰褐色・サーモン色・ばら色・白の漆喰。以前は
+  // 右岸と同じ STYLE_MIX.oldTown で半分がむき出しのレンガだった
+  leftBank: [[STYLE.brickStone, 0.1], [STYLE.brickShutters, 0.12], [STYLE.cream, 0.22], [STYLE.ochre, 0.12], [STYLE.salmon, 0.12], [STYLE.rose, 0.1], [STYLE.taupe, 0.1], [STYLE.faubourg, 0.12]],
   // 1950 年以降の 2 階建てまでの家（写真帖 N06-151・M14-233・E12-055: 漆喰の平らな壁に巻き上げシャッター。レンガの窓枠はない）
   // 写真帖 G08-209・G08-199（1961〜64 年の家並み）: 白〜淡い黄色の平らな漆喰に低く四角い窓（pavillon）。19 世紀の様式の石の窓枠・
   // 飾りはない
@@ -146,7 +151,7 @@ export function facadeStyle(b) {
   }
   // 1940 年より前のコンクリート・ブロックの壁（ファイル・フォンシエの記入の誤りか、後の改修）は、材料の分からない建物の扱い
   const key = mat === 'sandstone' || mat === 'limestone' ? 'stone' : mat === 'plaster' || mat === 'render' || (old && mat === 'concrete') ? 'other' : mat;
-  let mix = (b.oldTown && (key === 'brick' || !STYLE_MIX[key]) ? STYLE_MIX.oldTown : STYLE_MIX[key]) || STYLE_MIX.other;
+  let mix = (b.oldTown && (key === 'brick' || !STYLE_MIX[key]) ? (b.leftBank ? STYLE_MIX.leftBank : STYLE_MIX.oldTown) : STYLE_MIX[key]) || STYLE_MIX.other;
   if (!b.oldTown && mat === 'brick') {
     mix = (lv || 1) > 3 || (h || 7) > 10 ? STYLE_MIX.brickTown : b.inside && Math.hypot(b.inside[0], b.inside[1]) > SUBURB_R ? STYLE_MIX.brickSuburb : STYLE_MIX.brickHouse;
   }

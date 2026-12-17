@@ -468,7 +468,9 @@ export function planFurniture({ parsed, plan, clip, curbs = [], inOldTown = () =
       // 駐車の帯を足した通り（parse.js の addParkingLanes）は、決めた側に縁石のない所（鋭い角度で寄り添う別の道とのあいだの
       // くさび形の所など。写真帖 J12-345 Rue de la Colombette と Rue Amélie）では反対側に止める
       const alt = road.parkAuto && (road.parkSide === 'right') !== right;
-      if (alt || (road.parkSide ? (road.parkSide === 'right') === right : mode === 'both' || (hash01(id, 60) < 0.5) === right)) {
+      // 片側だけの通りは、通りの名前で決めた同じ物理的な側（parse.js の alignParkSides。名前のない道は区間ごと）
+      const prefRight = road.parkPrefer ? road.parkPrefer === 'right' : hash01(id, 60) < 0.5;
+      if (alt || (road.parkSide ? (road.parkSide === 'right') === right : mode === 'both' || prefRight === right)) {
         const kerb = mode === 'kerb', walk = mode === 'walk';
         // 縁石の車道側の縁から車の中心まで（車道の側へ。walk は縁石の外の舗装の上なので負）
         const off = walk ? -(CURB_W + CURB_GAP + CAR_W / 2) : kerb ? -KERB_OVER + CAR_W / 2 : CURB_GAP + CAR_W / 2;

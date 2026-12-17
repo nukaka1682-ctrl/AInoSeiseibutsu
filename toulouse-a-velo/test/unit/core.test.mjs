@@ -418,6 +418,9 @@ test('写真で決めた道の補正: 通りの名前・場所・データの値
   // Boulevard de Suisse の中ほど: 片側 1 車線と真ん中の導流帯、両側の駐車の帯
   const sui = { highway: 'secondary', name: 'Boulevard de Suisse', width: '10.5', lanes: '3' };
   assert.deepEqual(roadFix(sui, [43.61598, 1.42143], [43.61690, 1.42206]), { width: '12.5', lanes: '2', parkLane: 2, median: '2' });
+  // Boulevard Armand Duportal: IGN の南行きの一方通行 4 m は、両方向の 2 車線と両側の駐車の帯（写真帖 J09-063〜102）
+  const dup = { highway: 'tertiary', name: 'Boulevard Armand Duportal', width: '4', lanes: '1', oneway: 'yes' };
+  assert.deepEqual(roadFix(dup, [43.60855, 1.43483], [43.60583, 1.43466]), { width: '10', lanes: '2', oneway: 'no', parkLane: 2 });
   assert.equal(roadFix(sui, [43.6200, 1.4239], [43.6210, 1.4245]), null, '北の区間は直さない');
   // 高架の上から Place Lange へ下りる、そこには無い道（IGN）だけを捨てる
   const { dropRoad } = await import('../../src/world/parse.js');
@@ -567,7 +570,8 @@ test('複数車線の一方通行: 片側に 2 m の駐車の帯（狭い道は�
   const proj = new LocalProjection(43.5994, 1.4395);
   const line = (lat, lon) => { const [x, z] = proj.project(lat, lon); return [[x, z], [x + 40, z]]; };
   const road = (id, name, width, lanes, extra = {}) => ({ id, name, type: 'secondary', width, lanes, oneway: true, pts: line(43.6106, 1.4535), ...extra });
-  const narrow = road(1, 'Boulevard de Bonrepos', 5, 2); // 写真帖 I12-021: 2 車線の左に駐車
+  const narrow = road(1, 'Boulevard de Bonrepos', 5, 2, { pts: line(43.6125, 1.4505) }); // 写真帖 I12-021: 2 車線の左に駐車
+  const station = road(11, 'Boulevard de Bonrepos', 5, 2, { pts: line(43.6100, 1.4525) }); // 写真帖 I12-045〜033: 車止めの列
   const fits = road(2, 'Boulingrin', 7.5, 2);
   const wide3 = road(3, 'Boulevard Lascrosses', 9, 3);
   const two = road(4, 'Rue A', 6, 2, { oneway: false });
@@ -575,8 +579,9 @@ test('複数車線の一方通行: 片側に 2 m の駐車の帯（狭い道は�
   const core = road(6, 'Rue B', 5, 2, { pts: line(43.6008, 1.4430) });
   const chirac = road(7, 'Avenue Jacques Chirac', 5, 2, { pts: line(43.6093, 1.4708) });
   const all = [narrow, fits, wide3, two, tight, core, chirac];
-  markNoParking(all, proj);
+  markNoParking(all.concat(station), proj);
   assert.ok(chirac.noParking, '写真帖 H14-044〜K16-029: 駐車なし');
+  assert.ok(station.noParking && !narrow.noParking, 'Bonrepos は駅に近い南半分だけ駐車なし');
   assert.equal(addMultiLaneParking(all, proj), 4);
   assert.equal(narrow.width, 7);
   assert.equal(narrow.parkLane, 2);
@@ -660,4 +665,21 @@ test('岸壁の下の段の地面: 灰色の板・壁からの距離つきの遊
   assert.deepEqual(t(4, 0), { wall: 6 }, '右岸の細い下の段は壁からの距離');
   assert.equal(t(5, 0), 'slab');
   assert.equal(t(6, 0), false, '写真で決める庭');
+});
+
+test('片側だけの駐車: 同じ名前の通りは区間の向きをそろえて同じ物理的な側（区間の継ぎ目で左右が入れ替わらない）', async () => {
+  const { alignParkSides } = await import('../../src/world/parse.js');
+  const seg = (id, name, pts, extra = {}) => ({ id, name, pts, ...extra });
+  const a = seg(1, 'Rue Test', [[0, 0], [40, 5], [80, 8]]);
+  const b = seg(2, 'Rue Test', [[80, 8], [130, 10]]);
+  const c = seg(3, 'Rue Test', [[200, 12], [130, 10]]); // 線の向きが逆
+  const d = seg(4, 'Rue Autre', [[0, 50], [0, 90]]);
+  const fixed = seg(5, 'Rue Test', [[0, 0], [10, 0]], { parkSide: 'left' });
+  const anon = seg(6, '', [[0, 0], [10, 0]]);
+  assert.equal(alignParkSides([a, b, c, d, fixed, anon]), 4);
+  assert.ok(a.parkPrefer === 'right' || a.parkPrefer === 'left');
+  assert.equal(b.parkPrefer, a.parkPrefer);
+  assert.notEqual(c.parkPrefer, a.parkPrefer, '逆向きの区間は左右を入れ替えて同じ側');
+  assert.ok(d.parkPrefer);
+  assert.ok(!fixed.parkPrefer && !anon.parkPrefer, '写真で決めた側の道・名前のない道はそのまま');
 });
