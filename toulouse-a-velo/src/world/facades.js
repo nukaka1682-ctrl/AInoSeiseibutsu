@@ -246,36 +246,20 @@ function glass(ctx, x, y, w, h, rnd, curtains) {
   ctx.fill();
 }
 
-// 店のショーウィンドウ（街路写真帖の旧市街の店: 窓は暗い鏡でなく、明かりの点いた店の中が見える。奥の壁・棚と品物・
-// 手前の陳列台、上の方だけ向かいの建物と空が映る）
+// 店のショーウィンドウ（街路写真帖の旧市街の店: 窓は暗い鏡でなく、明かりの点いた店の中が見える。上の方だけ向かいの建物と空が映る）。
+// 店の中は店ごとに違う（写真帖 L11-213・J10-177・L11-106 など: 雑貨・本の棚の店ばかりでなく、暗い木の内装のカフェ・
+// 明るい服の店、閉まった灰色の金属の巻き上げシャッター〔落書きのあるものも〕。以前はどの店も色とりどりの品物の棚で、
+// 通りが本屋の並びに見えていた）
 const GOODS = ['#a8553f', '#d8c7a3', '#4f6b7a', '#e9e4da', '#6d5a46', '#b08a4e', '#3d4a3f', '#c9a2a0', '#8c8f93'];
+const CLOTHES = ['#2b2f36', '#6b6f75', '#d9d4ca', '#8a5a44', '#3d4f63', '#b9a58a', '#7a2f35', '#efece6'];
+const TAGS = ['#2b2b2b', '#c23b3b', '#3b6fc2', '#e0c040', '#ffffff', '#4aa35a'];
 function shopInterior(ctx, x, y, w, h, rnd) {
+  const kind = rnd();
+  if (kind < 0.2) return rollerShutter(ctx, x, y, w, h, rnd);
   litGlass(ctx, x, y, w, h);
-  const wall = ['#c9bda8', '#bfb6a8', '#d3c6b0', '#b5a996'][Math.floor(rnd() * 4)];
-  const g = ctx.createLinearGradient(x, y, x, y + h);
-  g.addColorStop(0, shade(wall, 0.72));
-  g.addColorStop(0.5, wall);
-  g.addColorStop(1, shade(wall, 0.62));
-  ctx.fillStyle = g;
-  ctx.fillRect(x, y, w, h);
-  // 棚の段と品物
-  for (let yy = y + h * 0.22; yy < y + h * 0.78; yy += h * 0.17) {
-    ctx.fillStyle = 'rgba(70,55,40,0.45)';
-    ctx.fillRect(x + 4, yy + h * 0.12, w - 8, 3);
-    for (let xx = x + 6; xx < x + w - 8; ) {
-      const iw = 6 + rnd() * 14, ih = h * (0.05 + rnd() * 0.07);
-      ctx.fillStyle = GOODS[Math.floor(rnd() * GOODS.length)];
-      ctx.fillRect(xx, yy + h * 0.12 - ih, iw, ih);
-      xx += iw + 2 + rnd() * 6;
-    }
-  }
-  // 手前の陳列台
-  ctx.fillStyle = shade(wall, 0.5);
-  ctx.fillRect(x + w * 0.1, y + h * 0.8, w * 0.8, h * 0.2);
-  for (let i = 0; i < 4; i++) {
-    ctx.fillStyle = GOODS[Math.floor(rnd() * GOODS.length)];
-    ctx.fillRect(x + w * (0.14 + i * 0.19), y + h * 0.74, w * 0.12, h * 0.06);
-  }
+  if (kind < 0.42) cafeInterior(ctx, x, y, w, h, rnd);
+  else if (kind < 0.66) boutiqueInterior(ctx, x, y, w, h, rnd);
+  else shelvesInterior(ctx, x, y, w, h, rnd);
   // 映り込み: 上が少し暗く青い（向かいの建物と空）、斜めの光
   const r = ctx.createLinearGradient(x, y, x, y + h * 0.5);
   r.addColorStop(0, 'rgba(60,75,90,0.55)');
@@ -289,6 +273,148 @@ function shopInterior(ctx, x, y, w, h, rnd) {
   ctx.lineTo(x + w * 0.55, y);
   ctx.lineTo(x, y + h * 0.65);
   ctx.fill();
+}
+
+// 閉まった店: 灰色の金属の巻き上げシャッター（細い横の溝、下の框）。ときどき落書き（tag）
+function rollerShutter(ctx, x, y, w, h, rnd) {
+  const base = ['#8e9091', '#9a9b98', '#7f8486', '#a3a29d'][Math.floor(rnd() * 4)];
+  const g = ctx.createLinearGradient(x, y, x, y + h);
+  g.addColorStop(0, shade(base, 0.85));
+  g.addColorStop(0.3, base);
+  g.addColorStop(1, shade(base, 0.8));
+  ctx.fillStyle = g;
+  ctx.fillRect(x, y, w, h);
+  for (let yy = y + 3; yy < y + h - 6; yy += 6) {
+    ctx.fillStyle = 'rgba(0,0,0,0.16)';
+    ctx.fillRect(x, yy, w, 1.5);
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fillRect(x, yy + 1.5, w, 1);
+  }
+  ctx.fillStyle = shade(base, 0.55);
+  ctx.fillRect(x, y + h - 6, w, 6);
+  if (rnd() < 0.45) {
+    // 落書き: 太い線の文字のような曲線
+    ctx.lineCap = 'round';
+    for (let k = 0, n = 1 + Math.floor(rnd() * 3); k < n; k++) {
+      ctx.strokeStyle = TAGS[Math.floor(rnd() * TAGS.length)];
+      ctx.lineWidth = 3 + rnd() * 4;
+      ctx.beginPath();
+      let px = x + w * (0.1 + rnd() * 0.3), py = y + h * (0.35 + rnd() * 0.4);
+      ctx.moveTo(px, py);
+      for (let i = 0; i < 6; i++) {
+        const nx = px + w * (0.05 + rnd() * 0.1), ny = y + h * (0.3 + rnd() * 0.5);
+        ctx.quadraticCurveTo((px + nx) / 2, py - h * 0.15 * rnd(), nx, ny);
+        px = nx;
+        py = ny;
+      }
+      ctx.stroke();
+    }
+    ctx.lineCap = 'butt';
+  }
+}
+
+// カフェ・食堂: 暗い木の内装、奥のカウンターと瓶の棚、暖かい吊り灯、手前のテーブルと椅子の影
+function cafeInterior(ctx, x, y, w, h, rnd) {
+  const g = ctx.createLinearGradient(x, y, x, y + h);
+  g.addColorStop(0, '#2e241d');
+  g.addColorStop(0.6, '#4a3a2e');
+  g.addColorStop(1, '#2a211b');
+  ctx.fillStyle = g;
+  ctx.fillRect(x, y, w, h);
+  // 奥の瓶の棚
+  for (let yy = y + h * 0.3; yy < y + h * 0.5; yy += h * 0.1) {
+    ctx.fillStyle = 'rgba(20,14,10,0.6)';
+    ctx.fillRect(x + 4, yy + h * 0.07, w - 8, 2);
+    for (let xx = x + 8; xx < x + w - 8; xx += 5 + rnd() * 4) {
+      ctx.fillStyle = ['#6b8a5a', '#a87a3a', '#d8d0b8', '#7a3a2a'][Math.floor(rnd() * 4)];
+      ctx.fillRect(xx, yy + h * 0.07 - h * (0.03 + rnd() * 0.03), 3, h * 0.04);
+    }
+  }
+  // カウンター
+  ctx.fillStyle = '#5b4231';
+  ctx.fillRect(x + w * 0.05, y + h * 0.55, w * 0.9, h * 0.1);
+  ctx.fillStyle = '#7a5a40';
+  ctx.fillRect(x + w * 0.05, y + h * 0.55, w * 0.9, 3);
+  // 吊り灯
+  for (let i = 0; i < 3; i++) {
+    const lx = x + w * (0.2 + i * 0.3);
+    ctx.fillStyle = 'rgba(255,214,150,0.9)';
+    ctx.beginPath();
+    ctx.arc(lx, y + h * 0.18, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,200,120,0.12)';
+    ctx.beginPath();
+    ctx.arc(lx, y + h * 0.18, 16, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // 手前のテーブルと椅子
+  for (let i = 0; i < 2; i++) {
+    const tx = x + w * (0.18 + i * 0.42);
+    ctx.fillStyle = '#1e1612';
+    ctx.fillRect(tx, y + h * 0.78, w * 0.22, 4);
+    ctx.fillRect(tx + w * 0.1, y + h * 0.78, 3, h * 0.22);
+    ctx.fillRect(tx - 8, y + h * 0.72, 4, h * 0.28);
+    ctx.fillRect(tx + w * 0.22 + 4, y + h * 0.72, 4, h * 0.28);
+  }
+}
+
+// 服・雑貨の店: 明るい白い内装、掛けた服の列とマネキン
+function boutiqueInterior(ctx, x, y, w, h, rnd) {
+  const g = ctx.createLinearGradient(x, y, x, y + h);
+  g.addColorStop(0, '#d9d4cb');
+  g.addColorStop(0.5, '#ece8e1');
+  g.addColorStop(1, '#bdb6ab');
+  ctx.fillStyle = g;
+  ctx.fillRect(x, y, w, h);
+  // 服の掛け棒と服
+  ctx.fillStyle = '#6d6a66';
+  ctx.fillRect(x + 6, y + h * 0.3, w - 12, 2);
+  for (let xx = x + 8; xx < x + w - 14; ) {
+    const cw = 9 + rnd() * 7;
+    ctx.fillStyle = CLOTHES[Math.floor(rnd() * CLOTHES.length)];
+    ctx.fillRect(xx, y + h * 0.3 + 2, cw, h * (0.22 + rnd() * 0.14));
+    xx += cw + 2 + rnd() * 3;
+  }
+  // マネキン
+  const mx = x + w * (0.25 + rnd() * 0.5), top = y + h * 0.42;
+  ctx.fillStyle = '#e6dccd';
+  ctx.beginPath();
+  ctx.arc(mx, top, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = CLOTHES[Math.floor(rnd() * CLOTHES.length)];
+  ctx.fillRect(mx - 9, top + 6, 18, h * 0.3);
+  ctx.fillStyle = '#8a8580';
+  ctx.fillRect(mx - 1, top + 6 + h * 0.3, 2, h * 0.58 - h * 0.3 - 6);
+  // 床
+  ctx.fillStyle = 'rgba(120,110,100,0.35)';
+  ctx.fillRect(x, y + h * 0.88, w, h * 0.12);
+}
+
+// 雑貨・食品・本の店: 棚の段と色とりどりの品物、手前の陳列台
+function shelvesInterior(ctx, x, y, w, h, rnd) {
+  const wall = ['#c9bda8', '#bfb6a8', '#d3c6b0', '#b5a996'][Math.floor(rnd() * 4)];
+  const g = ctx.createLinearGradient(x, y, x, y + h);
+  g.addColorStop(0, shade(wall, 0.72));
+  g.addColorStop(0.5, wall);
+  g.addColorStop(1, shade(wall, 0.62));
+  ctx.fillStyle = g;
+  ctx.fillRect(x, y, w, h);
+  for (let yy = y + h * 0.22; yy < y + h * 0.78; yy += h * 0.17) {
+    ctx.fillStyle = 'rgba(70,55,40,0.45)';
+    ctx.fillRect(x + 4, yy + h * 0.12, w - 8, 3);
+    for (let xx = x + 6; xx < x + w - 8; ) {
+      const iw = 6 + rnd() * 14, ih = h * (0.05 + rnd() * 0.07);
+      ctx.fillStyle = GOODS[Math.floor(rnd() * GOODS.length)];
+      ctx.fillRect(xx, yy + h * 0.12 - ih, iw, ih);
+      xx += iw + 2 + rnd() * 6;
+    }
+  }
+  ctx.fillStyle = shade(wall, 0.5);
+  ctx.fillRect(x + w * 0.1, y + h * 0.8, w * 0.8, h * 0.2);
+  for (let i = 0; i < 4; i++) {
+    ctx.fillStyle = GOODS[Math.floor(rnd() * GOODS.length)];
+    ctx.fillRect(x + w * (0.14 + i * 0.19), y + h * 0.74, w * 0.12, h * 0.06);
+  }
 }
 
 // 窓（両開きのフランス窓。小さなガラスに分かれた桟）
