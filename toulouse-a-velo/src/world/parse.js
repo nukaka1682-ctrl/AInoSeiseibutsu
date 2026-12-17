@@ -714,6 +714,10 @@ const PARK_SIDES = [
   { name: /^Rue de Belfort$/i, side: 'right' }, // 写真帖 I11-171・J12-280・J12-281
   { name: /^Rue Roquelaine$/i, side: 'right' }, // 写真帖 I11-383・I11-384
 ];
+// 写真で逆向きの自転車レーンの分かる一方通行の通り（駐車の反対側の縁石沿いに、緑に塗った 1.8 m の帯。markings.js の bikeSide）。
+// 車道はその分広い（写真帖 I11-336〜338・I12-395 Rue Raymond IV: 左から 緑の逆向きのレーン・1 車線・右の縦列駐車）
+const CONTRA_BIKE = /^Rue Raymond IV$/i;
+const CONTRA_W = 1.8;
 const PARK_LANE_TYPES = new Set(['residential', 'tertiary', 'unclassified']);
 export function addParkingLanes(roads, proj) {
   if (!proj) return 0;
@@ -732,6 +736,10 @@ export function addParkingLanes(roads, proj) {
     // 30 m ほどの短い区間では交差点の前後をあけると車がほとんど並ばなかった）
     r.parkSide = PARK_SIDES.find((q) => q.name.test(r.name))?.side || (hash01(r.name ? strHash(r.name) : r.id ?? Math.round(m[0] * 7 + m[1] * 13), 61) < 0.5 ? 'right' : 'left');
     r.parkAuto = true; // 決めた側に縁石のない所は反対側（furniture.js）
+    if (CONTRA_BIKE.test(r.name)) {
+      r.width += CONTRA_W;
+      r.bikeSide = r.parkSide === 'right' ? 'left' : 'right';
+    }
     n++;
   }
   return n;

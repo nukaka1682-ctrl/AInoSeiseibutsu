@@ -539,6 +539,15 @@ test('駐車の帯: 旧市街の中心の外の狭い一方通行の住宅街の
     sides.add(r.parkSide);
   }
   assert.equal(sides.size, 2);
+  // Rue Raymond IV（写真帖 I11-336）: 右に駐車、左に逆向きの緑の自転車レーン（車道はその分広い）
+  const ray = named(40, 'Rue Raymond IV', 1.4535);
+  addParkingLanes([ray], proj);
+  assert.equal(ray.parkSide, 'right');
+  assert.equal(ray.bikeSide, 'left');
+  assert.ok(Math.abs(ray.width - 6.8) < 1e-9);
+  const { laneLayout } = await import('../../src/world/markings.js');
+  const lay = laneLayout(ray);
+  assert.ok(lay.left && !lay.right && lay.lines.some((l) => l.kind === 'fill' && l.off < 0), '左の縁石沿いに緑の帯');
 });
 
 test('運河を覆う広場: 水域から覆われた区間を切り取り、両側の水面だけ残す（Matabiau 駅前）', async () => {
