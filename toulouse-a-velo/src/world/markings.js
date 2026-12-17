@@ -54,8 +54,9 @@ export function laneLayout(road, { x = 0, z = 0, old = false } = {}) {
   const W = road.width, h = W / 2, two = !road.oneway;
   let lo = -h, hi = h;
   // 縁石沿いの駐車の帯（parkLane m）は車線に数えず、その内側の縁に路側線（T3 の破線）を引く（写真帖 G09-043・F09-026）
-  // 駐車する側が決まっている道（parkSide）は、その側だけ
-  const pl = road.parkLane > 0 && W - (road.parkSide ? 1 : 2) * road.parkLane >= 6 ? road.parkLane : 0;
+  // 駐車する側が決まっている道（parkSide）は、その側だけ。一方通行は 3 m が残れば（parse.js の addMultiLaneParking。車線は下で入るだけ）
+  const plRoom = two ? 6 : 3;
+  const pl = road.parkLane > 0 && W - (road.parkSide ? 1 : 2) * road.parkLane >= plRoom ? road.parkLane : 0;
   if (pl) {
     if (road.parkSide !== 'right') {
       lo += pl;

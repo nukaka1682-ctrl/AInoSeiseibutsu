@@ -554,6 +554,52 @@ test('駐車の帯: 旧市街の中心の外の狭い一方通行の住宅街の
   assert.ok(lay.left && !lay.right && lay.lines.some((l) => l.kind === 'fill' && l.off < 0), '左の縁石沿いに緑の帯');
 });
 
+test('複数車線の一方通行: 片側に 2 m の駐車の帯（狭い道は足す。広げられない道は車線を減らす。写真で駐車のない通りは止めない）', async () => {
+  const { addMultiLaneParking, markNoParking } = await import('../../src/world/parse.js');
+  const { laneLayout } = await import('../../src/world/markings.js');
+  const { parkMode } = await import('../../src/world/furniture.js');
+  const { LocalProjection } = await import('../../src/geo.js');
+  const proj = new LocalProjection(43.5994, 1.4395);
+  const line = (lat, lon) => { const [x, z] = proj.project(lat, lon); return [[x, z], [x + 40, z]]; };
+  const road = (id, name, width, lanes, extra = {}) => ({ id, name, type: 'secondary', width, lanes, oneway: true, pts: line(43.6106, 1.4535), ...extra });
+  const narrow = road(1, 'Boulevard de Bonrepos', 5, 2); // 写真帖 I12-021: 2 車線の左に駐車
+  const fits = road(2, 'Boulingrin', 7.5, 2);
+  const wide3 = road(3, 'Boulevard Lascrosses', 9, 3);
+  const two = road(4, 'Rue A', 6, 2, { oneway: false });
+  const tight = road(5, 'Rue du Taur', 4, 2, { type: 'residential' }); // 車線の数が幅に合わない
+  const core = road(6, 'Rue B', 5, 2, { pts: line(43.6008, 1.4430) });
+  const chirac = road(7, 'Avenue Jacques Chirac', 5, 2, { pts: line(43.6093, 1.4708) });
+  const all = [narrow, fits, wide3, two, tight, core, chirac];
+  markNoParking(all, proj);
+  assert.ok(chirac.noParking, '写真帖 H14-044〜K16-029: 駐車なし');
+  assert.equal(addMultiLaneParking(all, proj), 4);
+  assert.equal(narrow.width, 7);
+  assert.equal(narrow.parkLane, 2);
+  assert.ok(narrow.parkSide === 'right' || narrow.parkSide === 'left');
+  assert.equal(fits.width, 7.5, '帯の残る道は広げない');
+  assert.equal(fits.parkLane, 2);
+  assert.ok(!wide3.noParking && wide3.width === 9 && wide3.parkLane === 2, '広い道は広げずに帯を取る');
+  const lay3 = laneLayout(wide3);
+  assert.equal(lay3.lines.filter((l) => l.kind === 't1').length, 1, '残りの 7 m に 2 車線');
+  // 上下線の分かれた通り: 平行な同じ名前の車道が近いと広げない
+  const [ax, az] = proj.project(43.6106, 1.4535);
+  const up = road(8, 'Avenue Léon Blum', 5, 2, { pts: [[ax, az], [ax + 40, az]] });
+  const down = road(9, 'Avenue Léon Blum', 5, 2, { pts: [[ax + 40, az + 7], [ax, az + 7]] });
+  addMultiLaneParking([up, down], proj);
+  assert.ok(up.width === 5 && up.parkLane === 2 && down.width === 5, '7 m 離れた上下線は広げない（分離帯が残らない）');
+  assert.equal(laneLayout(up).lines.filter((l) => l.kind === 't1').length, 0, '1 車線と駐車の帯');
+  assert.ok(parkMode(up, 3));
+  assert.ok(!core.noParking && core.width === 5 && core.parkLane === 2, '旧市街の中心は広げずに帯を取る');
+  assert.equal(chirac.width, 5);
+  assert.ok(!two.parkLane && !two.noParking && two.width === 6);
+  assert.ok(!tight.parkLane && !tight.noParking && tight.width === 4);
+  // 標示: 駐車の側の縁から 2 m に路側線、残りの 5 m に 2 車線（真ん中に車線の破線）
+  const lay = laneLayout(narrow);
+  const sgn = narrow.parkSide === 'right' ? 1 : -1;
+  assert.ok(lay.lines.some((l) => l.kind === 't3' && Math.abs(l.off - sgn * 1.5) < 1e-9), '駐車の帯の内側の縁');
+  assert.ok(lay.lines.some((l) => l.kind === 't1' && Math.abs(l.off + sgn * 1) < 1e-9), '2 車線の境');
+});
+
 test('運河を覆う広場: 水域から覆われた区間を切り取り、両側の水面だけ残す（Matabiau 駅前）', async () => {
   const { cutCoveredWater } = await import('../../src/world/parse.js');
   // 南北に長い 10 m 幅の水路と、真ん中の 40 m を横切る覆い

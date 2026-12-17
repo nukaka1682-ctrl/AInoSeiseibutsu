@@ -5,6 +5,7 @@ import {
   Grid, centroid, clipRingToRect, closestOnSegment, hash01, pointInPolygon, pointInRing, ringBounds, signedArea, simplifyRing, strHash,
 } from '../geo.js';
 import { reshapeRoads } from './ramblas.js';
+import { LANE_LIST } from './markings.js';
 import { gardenPaths } from './squares.js';
 import { paleBasins, parkPaths } from './parks.js';
 import { historicCoreTest, oldTownTest } from '../config.js';
@@ -608,9 +609,9 @@ export function parseOsm(osm, proj, rect, bdtopo = []) {
         cycleway: t.cycleway || '', // OSM の自転車レーン（lane など）
         parkSide: fix?.parkSide || '', // 路上駐車する側（写真で決めた道だけ）
         bare: !!fix?.bare, // 路面の標示を描かない（写真で決めた道だけ）
-        parkLane: +fix?.parkLane || 0,
+        parkLane: +fix?.parkLane || 0, // 縁石沿いの駐車の帯の幅（m）。車線の標示はその内側だけ（写真で決めた道と addMultiLaneParking）
         median: +fix?.median || 0, // 真ん中の白い斜線の帯（導流帯）の幅（m）。写真で決めた道だけ（markings.js の laneLayout）
-        bikeSide: fix?.bikeSide || '', // 片側だけの自転車レーン（写真で決めた道だけ。markings.js の laneLayout） // 縁石沿いの駐車の帯の幅（m）。車線の標示はその内側だけ（写真で決めた道だけ）
+        bikeSide: fix?.bikeSide || '', // 片側だけの自転車レーン（写真で決めた道だけ。markings.js の laneLayout）
       });
       if (t.name) named.push({ name: t.name, tags: t, x: pts[0][0], z: pts[0][1], pts, line: true });
     } else if (t.railway && !(t.tunnel && t.tunnel !== 'no')) {
@@ -698,6 +699,7 @@ export function parseOsm(osm, proj, rect, bdtopo = []) {
   parkPaths(roads, areas); // 公園の中の小道は砂の園路（parks.js）
   addParkingLanes(roads, proj); // フォーブールの狭い一方通行の通りの駐車の帯
   markNoParking(roads, proj); // 写真で駐車のない通り
+  addMultiLaneParking(roads, proj); // 車線が 2 本以上の一方通行の、車線の外の片側の駐車の帯
   markPlainPedestrian(roads, proj); // 旧市街の外の名前のない歩行者の道はアスファルト（ground.js の roadStyle）
   unifyWaterLevels(areas);
   paleBasins(areas, proj); // Grand Rond の噴水の浅い淡い水（parks.js）
@@ -719,6 +721,9 @@ const PARK_SIDES = [
   { name: /^Rue Raymond IV$/i, side: 'right' }, // 写真帖 I11-335〜I12-395（北東行きの右。左は逆向きの緑の自転車レーン）
   { name: /^Rue de Belfort$/i, side: 'right' }, // 写真帖 I11-171・J12-280・J12-281
   { name: /^Rue Roquelaine$/i, side: 'right' }, // 写真帖 I11-383・I11-384
+  // 車線が 2 本以上の一方通行（addMultiLaneParking）
+  { name: /^Avenue Fr[ée]d[ée]ric Est[èe]be$/i, side: 'left' }, // 写真帖 G09-084〜G09-112（北行きの左、車止めの外）
+  { name: /^Boulevard des Minimes$/i, side: 'left' }, // 写真帖 H10-038・H11-033・H11-045（東行きの左）
 ];
 // 写真で逆向きの自転車レーンの分かる一方通行の通り（駐車の反対側の縁石沿いに、緑に塗った 1.8 m の帯。markings.js の bikeSide）。
 // 車道はその分広い（写真帖 I11-336〜338・I12-395 Rue Raymond IV: 左から 緑の逆向きのレーン・1 車線・右の縦列駐車）
@@ -740,12 +745,83 @@ export function addParkingLanes(roads, proj) {
     // 駐車する側は通りの名前で決める（一方通行の通りは区間の向きがそろうので、通りの同じ側にずっと並ぶ。写真帖 J12-333・J12-345
     // Rue de la Colombette・I11-211 Rue de la Concorde は左側にずっと駐車。区間ごとに決めると交差点ごとに左右が入れ替わり、
     // 30 m ほどの短い区間では交差点の前後をあけると車がほとんど並ばなかった）
-    r.parkSide = PARK_SIDES.find((q) => q.name.test(r.name))?.side || (hash01(r.name ? strHash(r.name) : r.id ?? Math.round(m[0] * 7 + m[1] * 13), 61) < 0.5 ? 'right' : 'left');
+    r.parkSide = parkSideOf(r, m);
     r.parkAuto = true; // 決めた側に縁石のない所は反対側（furniture.js）
     if (CONTRA_BIKE.test(r.name)) {
       r.width += CONTRA_W;
       r.bikeSide = r.parkSide === 'right' ? 'left' : 'right';
     }
+    n++;
+  }
+  return n;
+}
+
+const parkSideOf = (r, m) => PARK_SIDES.find((q) => q.name.test(r.name))?.side || (hash01(r.name ? strHash(r.name) : r.id ?? Math.round(m[0] * 7 + m[1] * 13), 61) < 0.5 ? 'right' : 'left');
+
+// 車線が 2 本以上の一方通行（IGN の nombre_de_voies。幅は走る車線だけのことが多く、5〜6 m で 2 車線）: 写真帖では駐車は片側だけ、
+// 車線の外の帯に並ぶ（L12-102 Allées François Verdier・I12-021 Boulevard de Bonrepos・H13-015 Avenue Léon Blum・H09-021 Avenue des
+// Minimes・M09-074 Allées Charles de Fitte）。furniture.js の parkMode のままだと片側か両側の車線の上に止まり、2 車線の通りが
+// 車のあいだの 1 車線に見えていた。車線のほかに 2 m の帯の残る道はその帯に、残らない 6.5 m 以下の道は帯を足して片側に止める。
+// 広げられない道（広い道・広場のまわり・旧市街の中心・上下線の分かれた通りで広げると真ん中の分離帯がなくなる所: Allées Charles de
+// Fitte・Avenue Léon Blum など）は、幅の中に帯を取り、車線を 1 本減らす（markings.js の laneLayout が残りの幅に入るだけ引く。
+// 写真帖 I11-032 Boulevard de Strasbourg・I10-078 Boulevard d'Arcole: 2 車線と片側の駐車）。
+// 名前のない道（立体交差の取り付け道路など）・ロータリー・橋の名前の道と、写真で駐車のない通り（NO_PARKING）は止めない。車線の数が幅に合わない道（旧市街の 4 m で 2 車線など）と、バス・自転車レーンの一覧の通り（markings.js の LANE_LIST:
+// Jean Jaurès など）は今まで
+const MULTI_LANE_W = 2.5; // 1 車線の最小の幅（markings.js の LANE_MIN）
+const MULTI_WIDEN_MAX = 6.5; // 駐車の帯を足す道の最大の幅
+const MULTI_MIN_LANE = 3; // 幅の中に帯を取るとき残す車道の最小の幅（m）
+const MULTI_PARK_TYPES = new Set(['residential', 'unclassified', 'tertiary', 'secondary', 'road']); // furniture.js の PARK_TYPES
+const MULTI_NO_PARK = /^(Rond-?point|Pont|Carrefour)\b/i;
+const MULTI_NO_WIDEN = /^(Place|Square)\b/i;
+const MEDIAN_KEEP = 1.5; // 広げても残す分離帯の幅（m）
+// r の線分の中点から、同じ名前の平行な別の道（線分の内側に垂線の足が落ちる所だけ）までのいちばん近い距離
+export function twinGap(r, same) {
+  let best = Infinity;
+  for (let i = 0; i + 1 < r.pts.length; i++) {
+    const [ax, az] = r.pts[i], [bx, bz] = r.pts[i + 1];
+    const L = Math.hypot(bx - ax, bz - az);
+    if (L < 1) continue;
+    const x = (ax + bx) / 2, z = (az + bz) / 2, ux = (bx - ax) / L, uz = (bz - az) / L;
+    for (const o of same) {
+      if (o === r || o.bridge || o.tunnel) continue;
+      for (let j = 0; j + 1 < o.pts.length; j++) {
+        const [cx, cz] = o.pts[j], [dx, dz] = o.pts[j + 1];
+        const M = Math.hypot(dx - cx, dz - cz);
+        if (M < 1 || Math.abs((ux * (dx - cx) + uz * (dz - cz)) / M) < 0.8) continue;
+        const t = ((x - cx) * (dx - cx) + (z - cz) * (dz - cz)) / (M * M);
+        if (t <= 0.02 || t >= 0.98) continue;
+        best = Math.min(best, Math.hypot(cx + (dx - cx) * t - x, cz + (dz - cz) * t - z));
+      }
+    }
+  }
+  return best;
+}
+export function addMultiLaneParking(roads, proj) {
+  if (!proj) return 0;
+  const core = historicCoreTest(proj);
+  const byName = new Map();
+  for (const r of roads) if (r.name && !r.bridge && !r.tunnel) (byName.get(r.name) || byName.set(r.name, []).get(r.name)).push(r);
+  let n = 0;
+  for (const r of roads) {
+    if (!r.oneway || !(r.lanes >= 2) || !MULTI_PARK_TYPES.has(r.type) || r.bridge || r.tunnel || r.noParking || r.parkSide || r.parkLane || r.bikeSide || r.pts.length < 2) continue;
+    const need = r.lanes * MULTI_LANE_W;
+    if (r.width < need || LANE_LIST.some((l) => l.match.test(r.name))) continue;
+    const m = r.pts[r.pts.length >> 1];
+    if (!r.name || MULTI_NO_PARK.test(r.name) || r.width - PARK_LANE < MULTI_MIN_LANE) {
+      r.noParking = true;
+      n++;
+      continue;
+    }
+    const twin = () => {
+      const g = twinGap(r, byName.get(r.name));
+      return g < Infinity && byName.get(r.name).some((o) => o !== r && g < (r.width + (o.width - (o.widened || 0))) / 2 + PARK_LANE + MEDIAN_KEEP);
+    };
+    if (r.width < need + PARK_LANE && r.width <= MULTI_WIDEN_MAX && !MULTI_NO_WIDEN.test(r.name) && !core(m[0], m[1]) && !twin()) {
+      r.width += PARK_LANE;
+      r.widened = PARK_LANE; // 足した駐車の帯の幅（m）
+    }
+    r.parkLane = PARK_LANE;
+    r.parkSide = parkSideOf(r, m);
     n++;
   }
   return n;
@@ -757,6 +833,20 @@ export function addParkingLanes(roads, proj) {
 export const NO_PARKING = [
   { name: /^Boulevard Pierre S[ée]mard$/i, box: [43.6100, 1.4525, 43.6125, 1.4545] },
   { name: /^Quai de Tounis$/i, box: [43.5945, 1.4400, 43.5997, 1.4410] }, // 写真帖 L10-158〜197（2026 年 6 月）: 2 車線とバスレーンで駐車なし
+  // 2 車線の一方通行で駐車のない通り（写真帖 H14-044〜K16-029 Avenue Jacques Chirac: 自転車レーンと植え込み・塀。O10-041 Allée Jacques
+  // Lacassagne・N10-035〜O10-136 Boulevard du Maréchal Juin の南: 駐車場は車道の外）
+  { name: /^Avenue Jacques Chirac$/i, box: [43.5995, 1.4640, 43.6165, 1.4775] },
+  { name: /^All[ée]e Jacques Lacassagne$/i, box: [43.5835, 1.4365, 43.5865, 1.4385] },
+  { name: /^Boulevard du Mar[ée]chal Juin$/i, box: [43.5835, 1.4385, 43.5905, 1.4430] },
+  // 旧市街のまわりの、車の流れる 2〜3 車線の通り（写真帖 J11-165〜186 Place Wilson のまわり・J11-008〜014 Allées Roosevelt・
+  // J11-383 Rue Lafayette・K11-026 Place Esquirol・L11-131・M11-024 Rue du Languedoc: 車止めの列で駐車なし。L12-177・M12-188
+  // Boulingrin: Grand Rond のまわりも車止めの列）
+  { name: /^Place du Pr[ée]sident Thomas Woodrow Wilson$/i, box: [43.6035, 1.4455, 43.6062, 1.4490] },
+  { name: /^All[ée]es du Pr[ée]sident Franklin Roosevelt$/i, box: [43.6035, 1.4465, 43.6070, 1.4505] },
+  { name: /^Rue Lafayette$/i, box: [43.6035, 1.4415, 43.6058, 1.4480] },
+  { name: /^Place Etienne Esquirol$/i, box: [43.5990, 1.4425, 43.6012, 1.4460] },
+  { name: /^Rue du Languedoc$/i, box: [43.5945, 1.4425, 43.6002, 1.4475] },
+  { name: /^Boulingrin$/i, box: [43.5930, 1.4490, 43.5985, 1.4565] },
   { ...METZ_REDONE, shared: true },
 ];
 export function markNoParking(roads, proj) {
