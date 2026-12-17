@@ -894,6 +894,8 @@ export const NO_PARKING = [
   { name: /^Boulingrin$/i, box: [43.5930, 1.4490, 43.5985, 1.4565] },
   // 写真帖 I12-045〜I12-033: Matabiau 駅に近い Boulevard de Bonrepos の南半分は車止めの並ぶ歩道で駐車なし（駐車は北の I12-029 から）
   { name: /^Boulevard de Bonrepos$/i, box: [43.6085, 1.4515, 43.6116, 1.4545] },
+  // 写真帖 L09-470〜486（2024 年 9 月）: Rue du Pont Saint-Pierre（サン・シプリアン。都心へ向かう一方通行の 20 km/h の通り）は駐車なし
+  { name: /^Rue du Pont Saint[- ]Pierre$/i, box: [43.5978, 1.4316, 43.6005, 1.4340] },
   { ...METZ_REDONE, shared: true },
 ];
 export function markNoParking(roads, proj) {
