@@ -49,6 +49,11 @@ test('車線の並び: 中央線・住宅街・バスレーン・自転車レー
   assert.ok(bon.left && !bon.right && bon.bike && bon.lw === 1.8);
   assert.ok(bon.pics.every((p) => p.dir === -1), '左のレーンは逆向き');
   assert.equal(laneLayout(road({ width: 5, bikeSide: 'right' })).bike, false, '狭い道には引かない');
+  // 真ん中の導流帯（Boulevard de Suisse）: 帯の縁の実線 2 本だけ（車線の破線・中央線なし）、両側に駐車の帯
+  const sui = laneLayout(road({ type: 'secondary', width: 12.5, lanes: 2, parkLane: 2, median: 1.6 }));
+  assert.deepEqual(sui.lines.map((l) => +l.off.toFixed(2)).sort((a, b) => a - b), [-4.25, -0.8, 0.8, 4.25]);
+  assert.deepEqual(sui.hatch, { off0: -0.8, off1: 0.8 });
+  assert.equal(laneLayout(road({ width: 6, lanes: 2, median: 1.6 })).hatch, undefined, '狭い道には帯を取らない');
   assert.equal(laneLayout(road({ type: 'residential', width: 5 }), { x: -400, z: 130 }).speed, 'n20', 'サン・シプリアンは 20');
   assert.equal(laneLayout(road({ type: 'residential', width: 5 }), { x: 400, z: -300 }).speed, 'n30');
   assert.equal(laneLayout(road({ type: 'footway' })).lines.length, 0);

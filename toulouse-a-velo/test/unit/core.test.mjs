@@ -415,6 +415,10 @@ test('写真で決めた道の補正: 通りの名前・場所・データの値
   assert.deepEqual(roadFix(bon, [43.621282, 1.457907], [43.620962, 1.457742]), { width: '10', lanes: '2', parkLane: 2.1, parkSide: 'right', bikeSide: 'left' });
   assert.equal(roadFix(bon, [43.620962, 1.457742], [43.621282, 1.457907]).bikeSide, 'right', '北へ向かう way の右が東');
   assert.equal(roadFix(bon, [43.6165, 1.4537], [43.6168, 1.4540]), null, '南の区間は直さない');
+  // Boulevard de Suisse の中ほど: 片側 1 車線と真ん中の導流帯、両側の駐車の帯
+  const sui = { highway: 'secondary', name: 'Boulevard de Suisse', width: '10.5', lanes: '3' };
+  assert.deepEqual(roadFix(sui, [43.61598, 1.42143], [43.61690, 1.42206]), { width: '12.5', lanes: '2', parkLane: 2, median: '2' });
+  assert.equal(roadFix(sui, [43.6200, 1.4239], [43.6210, 1.4245]), null, '北の区間は直さない');
   // 高架の上から Place Lange へ下りる、そこには無い道（IGN）だけを捨てる
   const { dropRoad } = await import('../../src/world/parse.js');
   assert.equal(dropRoad({ highway: 'residential' }, [43.600942, 1.433904], [43.600887, 1.434023]), true);

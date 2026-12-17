@@ -117,6 +117,10 @@ const ROAD_FIXES = [
   // 写真帖 L10-158〜197（2026 年 6 月）: Quai de Tounis は南行きの 2 車線（約 6.5 m。左＝建物の側がバスレーン、markings.js の
   // LANE_LIST）で、駐車はない（NO_PARKING）。IGN は幅 4 m。建物の側の歩道の縁はそのままに、川の側（進む向きの右）へ広げる
   { name: /^Quai de Tounis$/i, box: [43.5945, 1.4400, 43.5997, 1.4410], fix: { width: '6.5', lanes: '2', shift: 1.25 } },
+  // 写真帖 I07-259〜H07-070（2026 年 4 月）: Boulevard de Suisse の中ほど（Rue de la Pourvoirie のあたりから Avenue des États-Unis
+  // の手前まで）は、片側 1 車線の真ん中に白い斜線の帯（導流帯）、両側の縁石沿いに縦列駐車。IGN は 10.5〜12 m の 3 車線で、
+  // 3 車線の破線と片側の駐車になっていた
+  { name: /^Boulevard de Suisse$/i, box: [43.6128, 1.4185, 43.6181, 1.4232], when: (t) => !t.oneway && +t.lanes === 3, fix: { width: '12.5', lanes: '2', parkLane: 2, median: '2' } },
   // 写真帖 L10-110〜L10-135・K10-057（2026 年 5 月）: Tounis・Pont Neuf の下の段の遊歩道（OSM では Promenade Henri Martin）は
   // 白っぽいコンクリート（灰色のアスファルトの帯に見えていた。下の段の覆いは cover.js の PLAIN_QUAYS の遊歩道）
   { name: /^Promenade (Henri Martin|Fran[çc]ois Gauzy)$/i, box: [43.5930, 1.4389, 43.6009, 1.4412], when: (t) => t.highway === 'footway' || t.highway === 'path', fix: { surface: 'concrete' } },
@@ -136,7 +140,8 @@ export function roadFix(tags, a, b) {
   }
   return null;
 }
-const FIX_NAMES = /Grande[- ]Bretagne|^Rue Laganne$|Pont Saint[- ]Pierre|^Boulevard Richard Wagner$|^Boulevard de l'Embouchure$|^Avenue des Minimes$|^Rue du Faubourg Bonnefoy$|^Quai de Tounis$|^Promenade (Henri Martin|Fran[çc]ois Gauzy)$/i; // 補正のある通り（両端の緯度・経度を求めるのはこの通りだけ）
+// 補正のある通り（両端の緯度・経度を求めるのはこの通りだけ）。ROAD_FIXES の名前から作る（別に書くと書き忘れる）
+const FIX_NAMES = new RegExp(ROAD_FIXES.map((f) => `(?:${f.name.source})`).join('|'), 'i');
 
 // 地図の建物の一部を別の建物に分けて高さを直す（表面モデル・航空写真で確かめた）。at [緯度, 経度] を含む建物の、
 // box [南, 西, 北, 東] に入る部分を tags の建物にする（残りは元のまま）
@@ -604,6 +609,7 @@ export function parseOsm(osm, proj, rect, bdtopo = []) {
         parkSide: fix?.parkSide || '', // 路上駐車する側（写真で決めた道だけ）
         bare: !!fix?.bare, // 路面の標示を描かない（写真で決めた道だけ）
         parkLane: +fix?.parkLane || 0,
+        median: +fix?.median || 0, // 真ん中の白い斜線の帯（導流帯）の幅（m）。写真で決めた道だけ（markings.js の laneLayout）
         bikeSide: fix?.bikeSide || '', // 片側だけの自転車レーン（写真で決めた道だけ。markings.js の laneLayout） // 縁石沿いの駐車の帯の幅（m）。車線の標示はその内側だけ（写真で決めた道だけ）
       });
       if (t.name) named.push({ name: t.name, tags: t, x: pts[0][0], z: pts[0][1], pts, line: true });

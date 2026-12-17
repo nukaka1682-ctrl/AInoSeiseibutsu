@@ -33,6 +33,7 @@ const MINOR = new Set(['residential', 'unclassified', 'living_street', 'road', '
 const SPEED_TYPES = new Set(['residential', 'unclassified', 'tertiary', 'road']);
 const SPEED_R = 1700; // 路面に「30」を書く中心部（原点＝Pont Neuf からの距離）
 const SPEED_GAP = 150; // 同じ道の「30」の最小の間隔（m）
+const HATCH_STEP = 2.2; // 導流帯の斜線の間隔（m）
 // サン・シプリアンの「ゾーン 20」（ユーザーの写真 1・5 の路面の「20」）
 export const zone20 = (x, z) => x > -1000 && x < -150 && z > -150 && z < 650;
 
@@ -131,6 +132,13 @@ export function laneLayout(road, { x = 0, z = 0, old = false } = {}) {
   if (two) n = Math.max(2, n - (n % 2));
   while (n > (two ? 2 : 1) && span / n < LANE_MIN) n -= two ? 2 : 1;
   const centre = two && W >= 6 && span >= (cur.bike ? 4 : 2 * LANE_MIN) && (!MINOR.has(road.type) || W >= 8);
+  // 真ん中の導流帯（road.median m、写真で決めた道だけ）: 縁の実線と斜線（writeRoadMarkings）。車線は片側 1 本
+  if (two && road.median > 0 && span - road.median >= 2 * LANE_MIN) {
+    const mid = (lo + hi) / 2, m0 = mid - road.median / 2, m1 = mid + road.median / 2;
+    lines.push({ off: m0, kind: 'solid', w: 0.15 }, { off: m1, kind: 'solid', w: 0.15 });
+    out.hatch = { off0: m0, off1: m1 };
+    n = 0;
+  }
   for (let i = 1; i < n; i++) {
     const off = lo + (i * span) / n;
     if (two && i === n / 2) {
@@ -331,6 +339,21 @@ export function writeRoadMarkings(road, cum, lay, cuts, clip, lineW, picW, { y =
           lineW.quad([A.x - nA[0], y, A.z - nA[1]], [B.x - nB[0], y, B.z - nB[1]], [B.x + nB[0], y, B.z + nB[1]], [A.x + nA[0], y, A.z + nA[1]], UP, lineUV[0], lineUV[0], lineUV[1], lineUV[1], ln.color || WHITE);
           count++;
         }
+      }
+    }
+  }
+  // 導流帯の斜線（HATCH_STEP m おき、道に沿って帯の幅の 2 倍で横切る約 27° の斜め。太さ約 25 cm）。線を止める区間にかかる物は書かない
+  if (lay.hatch) {
+    const { off0, off1 } = lay.hatch, d = 2 * (off1 - off0), sw = 0.55;
+    for (const [r0, r1] of ranges) {
+      for (let k = Math.max(0, Math.floor(r0 / HATCH_STEP)); k * HATCH_STEP < Math.min(r1, total); k++) {
+        const s = k * HATCH_STEP;
+        if (s + sw + d > total || cuts.some(([c0, c1]) => c1 > s - 0.5 && c0 < s + sw + d + 0.5)) continue;
+        const m = P(s + (sw + d) / 2, (off0 + off1) / 2);
+        if (!inClip(m.x, m.z)) continue;
+        const A0 = P(s, off0), A1 = P(s + sw, off0), B1 = P(s + sw + d, off1), B0 = P(s + d, off1);
+        lineW.quad([A0.x, y, A0.z], [A1.x, y, A1.z], [B1.x, y, B1.z], [B0.x, y, B0.z], UP, lineUV[0], lineUV[0], lineUV[1], lineUV[1], WHITE);
+        count++;
       }
     }
   }
