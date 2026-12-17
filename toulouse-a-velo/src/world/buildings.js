@@ -96,7 +96,7 @@ const STYLE_MIX = {
   // 旧市街のレンガ造り・材料の分からない建物: 街路写真帖の旧市街の細い通り（大通り・広場・19 世紀の切り石の通りを除く）の 80 枚では、
   // むき出しのレンガは半分ほどで、残りはばら色・サーモン色の漆喰（レンガの窓枠）と、黄土色・クリーム色の漆喰（灰色の鎧戸）
   oldTown: [[STYLE.brickStone, 0.24], [STYLE.brickShutters, 0.26], [STYLE.rose, 0.16], [STYLE.salmon, 0.1], [STYLE.ochre, 0.1], [STYLE.cream, 0.08], [STYLE.faubourg, 0.06]],
-  // 左岸のサン・シプリアン（旧市街の範囲のうちガロンヌ川より西）: 写真帖の細い通りの 24 枚（Rue du Pont Saint-Pierre L09-470〜474・
+  // 左岸のサン・シプリアン（config.js の SAINT_CYPRIEN。旧市街の範囲の外のレンガの家も）: 写真帖の細い通りの 24 枚（Rue du Pont Saint-Pierre L09-470〜474・
   // Rue Villeneuve・Rue Sainte-Lucie・Rue Adolphe Coll・Rue Gamelsy・Rue des Arcs Saint-Cyprien・Rue Jean de Pins など）では、
   // むき出しのレンガは 2 割ほど（M08-263・L08-474）で、残りはクリーム色・ベージュ・灰褐色・サーモン色・ばら色・白の漆喰。以前は
   // 右岸と同じ STYLE_MIX.oldTown で半分がむき出しのレンガだった
@@ -153,7 +153,7 @@ export function facadeStyle(b) {
   const key = mat === 'sandstone' || mat === 'limestone' ? 'stone' : mat === 'plaster' || mat === 'render' || (old && mat === 'concrete') ? 'other' : mat;
   let mix = (b.oldTown && (key === 'brick' || !STYLE_MIX[key]) ? (b.leftBank ? STYLE_MIX.leftBank : STYLE_MIX.oldTown) : STYLE_MIX[key]) || STYLE_MIX.other;
   if (!b.oldTown && mat === 'brick') {
-    mix = (lv || 1) > 3 || (h || 7) > 10 ? STYLE_MIX.brickTown : b.inside && Math.hypot(b.inside[0], b.inside[1]) > SUBURB_R ? STYLE_MIX.brickSuburb : STYLE_MIX.brickHouse;
+    mix = b.leftBank ? STYLE_MIX.leftBank : (lv || 1) > 3 || (h || 7) > 10 ? STYLE_MIX.brickTown : b.inside && Math.hypot(b.inside[0], b.inside[1]) > SUBURB_R ? STYLE_MIX.brickSuburb : STYLE_MIX.brickHouse;
   }
   let r = hash01(b.id, 21);
   for (const [style, p] of mix) {
@@ -170,9 +170,15 @@ export function buildYear(b) {
 // （写真帖: 旧市街で 2000 年以降とされた材料の分からない建物や、1970 年とされたレンガの建物の多くは 19 世紀の家並み。年は改修や
 // 登録の年らしい。J08-185 Allée du Niger の 2000〜2002 年の 8〜9 階の集合住宅〔レンガ造り〕は現代の棟。旧市街でこの大きさの
 // 1950 年以降の棟は 14 棟）
+// 左岸のサン・シプリアン（leftBank）は、5 階以上で階の高さが戦後の低い階（1 階あたり 2.9 m まで）の棟も（写真帖 M09-465〜469
+// Rue Peyrolade の 1978 年の 7 階・17.8 m の白い棟、L09-442・K08-229・L09-062・M09-110・K09-300 の 1990〜2000 年代の棟。
+// 19 世紀の家は 1 階あたり 3.3 m 以上ある。右岸は IGN の階数の多すぎる 19 世紀の建物〔J11-238 Alsace-Lorraine・K10-248
+// Gambetta〕が多いので使わない）
 export function builtPostwar(b) {
   if (!(buildYear(b) >= 1950)) return false;
-  return !b.oldTown || b.tags['building:material'] === 'concrete' || ((b.info?.height || 0) >= 20 && (b.info?.area || 0) >= 400);
+  const h = b.info?.height || 0, lv = b.info?.levels || 0;
+  if (b.leftBank && lv >= 5 && h > 0 && h / lv <= 2.9) return true;
+  return !b.oldTown || b.tags['building:material'] === 'concrete' || (h >= 20 && (b.info?.area || 0) >= 400);
 }
 // 1950 年以降の建物の様式: 3 階以上（9 m 以上）は集合住宅・事務所（レンガは現代のレンガの様式。背の高い棟は半分強がサーモン色の
 // 漆喰と白いバルコニーの帯）、2 階建てまでの家は漆喰（crépi）のクリーム色・黄土色・サーモン色・灰褐色と、巻き上げシャッターの現代の家

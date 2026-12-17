@@ -97,18 +97,33 @@ export const GARONNE_AXIS = [
   [43.598, 1.4390], [43.600, 1.4387], [43.602, 1.4340], [43.6045, 1.4300], [43.607, 1.4240], [43.620, 1.4150],
 ];
 
-// ローカル座標 (x, z) が旧市街の右岸（歴史的な中心）かを調べる関数を作る（街の小物の分け方に使う）
-export function historicCoreTest(proj) {
-  const old = oldTownTest(proj);
+// ローカル座標 (x, z) が GARONNE_AXIS より東（右岸）かを調べる関数を作る
+function eastOfGaronne(proj) {
   const axis = GARONNE_AXIS.map(([lat, lon]) => proj.project(lat, lon)); // z は北へ行くほど小さい
-  const east = (x, z) => {
+  return (x, z) => {
     for (let i = 0; i + 1 < axis.length; i++) {
       const [ax, az] = axis[i], [bx, bz] = axis[i + 1];
       if (z <= az && z >= bz) return x > ax + ((bx - ax) * (z - az)) / (bz - az || 1);
     }
     return true;
   };
+}
+
+// ローカル座標 (x, z) が旧市街の右岸（歴史的な中心）かを調べる関数を作る（街の小物の分け方に使う）
+export function historicCoreTest(proj) {
+  const old = oldTownTest(proj), east = eastOfGaronne(proj);
   return (x, z) => old(x, z) && east(x, z);
+}
+
+// 左岸のサン・シプリアンの街並み [南, 西, 北, 東]（このうちガロンヌ川より西）: 川から Rue Villeneuve・Place du Ravelin・
+// Rue Adolphe Coll のあたりまで（旧市街の範囲 OLD_TOWN は左岸では川沿いだけ）。写真帖の 24 枚では、19 世紀の家並みは漆喰が
+// 8 割（buildings.js の STYLE_MIX.leftBank）。その西（Patte d'Oie・Arènes。写真帖 K07・L07・M07）は戦後の棟とレンガの家の
+// 混ざる郊外の街並み
+export const SAINT_CYPRIEN = [43.5900, 1.4255, 43.6045, 1.4400];
+export function saintCyprienTest(proj) {
+  const [s, w, n, e] = SAINT_CYPRIEN, east = eastOfGaronne(proj);
+  const [x0, z0] = proj.project(n, w), [x1, z1] = proj.project(s, e);
+  return (x, z) => x >= x0 && x <= x1 && z >= z0 && z <= z1 && !east(x, z);
 }
 
 // 名所。match は OSM の name タグに対する正規表現。

@@ -404,7 +404,10 @@ test('写真で決めた道の補正: 通りの名前・場所・データの値
   // Boulevard de l'Embouchure（Compans の運河の北西の車道。北東へ進む）: 建物の側（北西＝進む向きの左）だけに止める
   const emb = { highway: 'secondary', name: "Boulevard de l'Embouchure", width: '7', lanes: '2', oneway: '-1' };
   assert.equal(roadFix(emb, [43.61424, 1.432104], [43.61491, 1.433073]).parkSide, 'left', '北東へ進む車道の左が北西');
-  assert.equal(roadFix(emb, [43.6125, 1.4265], [43.6128, 1.4277]), null, 'Ponts-Jumeaux の側の区間は直さない');
+  assert.equal(roadFix(emb, [43.61251, 1.42652], [43.61299, 1.42881]).parkSide, 'left', '写真帖 I08-005〜046: Ponts-Jumeaux の東も建物の側');
+  assert.equal(roadFix(emb, [43.61228, 1.42504], [43.61221, 1.42448]), null, 'Ponts-Jumeaux の西の区間は直さない');
+  const side = { highway: 'residential', name: "Boulevard de l'Embouchure", width: '3', lanes: '1', oneway: 'yes' };
+  assert.deepEqual(roadFix(side, [43.61251, 1.42652], [43.61281, 1.42766]), { width: '5', lanes: '1', parkSide: 'left' }, '建物の側の脇の道');
   // Avenue des Minimes: 両方向 9 m の区間は 4 車線と両側の駐車の帯
   const min = { highway: 'secondary', name: 'Avenue des Minimes', width: '9', lanes: '3' };
   assert.deepEqual(roadFix(min, [43.623379, 1.434394], [43.624446, 1.434176]), { width: '15', lanes: '4', parkLane: 2.1 });
@@ -682,4 +685,23 @@ test('片側だけの駐車: 同じ名前の通りは区間の向きをそろえ
   assert.notEqual(c.parkPrefer, a.parkPrefer, '逆向きの区間は左右を入れ替えて同じ側');
   assert.ok(d.parkPrefer);
   assert.ok(!fixed.parkPrefer && !anon.parkPrefer, '写真で決めた側の道・名前のない道はそのまま');
+});
+
+test('南の Garonne の右岸の堤防の上の遊歩道は白っぽいコンクリート（写真帖 O10-051・P10-021 など）。ほかの名前のない歩道はそのまま', async () => {
+  const { markConcretePaths } = await import('../../src/world/parse.js');
+  const { roadStyle } = await import('../../src/world/ground.js');
+  const { LocalProjection } = await import('../../src/geo.js');
+  const proj = new LocalProjection(43.5994, 1.4395);
+  const P = (la, lo) => proj.project(la, lo);
+  const path = (id, pts, extra = {}) => ({ id, type: 'footway', name: '', width: 2.5, surface: '', pts, ...extra });
+  const dike = path(1, [P(43.58219, 1.43861), P(43.58151, 1.43814), P(43.58119, 1.43799)]);
+  const west = path(2, [P(43.58211, 1.43688), P(43.58268, 1.43729)]); // 60 m 西の道
+  const named = path(3, [P(43.58219, 1.43861), P(43.58119, 1.43799)], { name: 'Allée X' });
+  const bike = path(4, [P(43.5869, 1.4390), P(43.5853, 1.4393)], { type: 'cycleway' });
+  assert.equal(markConcretePaths([dike, west, named, bike], proj), 2);
+  assert.ok(dike.surface === 'concrete' && dike.width === 3);
+  assert.ok(!west.surface && !named.surface);
+  assert.equal(bike.type, 'footway', '赤茶色の自転車道にしない');
+  const st = roadStyle(dike);
+  assert.ok(st.color[0] > 1.5, '白っぽい');
 });

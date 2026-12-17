@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LocalProjection } from '../../src/geo.js';
-import { OLD_TOWN, oldTownTest } from '../../src/config.js';
+import { OLD_TOWN, oldTownTest, saintCyprienTest } from '../../src/config.js';
 import { CROWN_ASPECT, crownLimit, planeLobes, shapeTrees } from '../../src/world/trees.js';
 import {
   TIME_OF_DAY, TIME_ORDER, TONE_MAPPING_GLSL, displayColor, environmentIntensity, linearToSrgb, neutralToneMap, probeEnvironment,
@@ -144,6 +144,15 @@ test('ファサード: 旧市街のレンガ・材料不明の建物は半分が
   let nl = 0;
   for (let id = 1; id <= 4000; id++) if (bare.has(facadeStyle({ id, tags: { 'building:material': 'brick' }, oldTown: true, leftBank: true }))) nl++;
   assert.ok(nl / 4000 > 0.16 && nl / 4000 < 0.28, `サン・シプリアンのむき出しのレンガ ${nl / 4000}`);
+  // 旧市街の範囲の外の Place du Ravelin のあたりの 4 階建ても同じ（以前は brickTown で 4 割）
+  let nt = 0;
+  for (let id = 1; id <= 4000; id++) if (bare.has(facadeStyle({ id, tags: { 'building:material': 'brick', start_date: '1890' }, oldTown: false, leftBank: true, info: { levels: 4, height: 13 } }))) nt++;
+  assert.ok(nt / 4000 > 0.16 && nt / 4000 < 0.28, `Place du Ravelin のむき出しのレンガ ${nt / 4000}`);
+  const proj = new LocalProjection(43.5994, 1.4395);
+  const scy = saintCyprienTest(proj);
+  const at = (lat, lon) => scy(...proj.project(lat, lon));
+  assert.ok(at(43.5992, 1.4286) && at(43.5989, 1.4325) && at(43.5934, 1.4300), 'Place du Ravelin・Rue du Pont Saint-Pierre・Rue Sainte-Lucie');
+  assert.ok(!at(43.6045, 1.4434) && !at(43.5985, 1.4205) && !at(43.5990, 1.4420), 'Capitole・Patte d\'Oie・右岸の河岸');
   assert.equal(facadeStyle({ id: 5, tags: {}, style: STYLE.arcade }), STYLE.arcade);
   // 背の高い集合住宅は、白いバルコニーの帯の漆喰・白い漆喰・現代的な様式（レンガ・石の建物は除く）。旧市街では 8 階以上で 25 m 以上だけ
   const tall = [STYLE.residence, STYLE.whiteModern, STYLE.whiteHome, STYLE.modern];
@@ -421,6 +430,11 @@ test('年の分からない小さな棟は、接する年の分かる一番大�
   // 旧市街（サン・シプリアンを含む）: 年の新しいレンガの棟は、高さ 20 m 以上・面積 400 m² 以上の大きな棟だけ戦後に
   const oldTown = (h, area) => ({ id: 9, oldTown: true, tags: { start_date: '2002', 'building:material': 'brick' }, info: { height: h, area, levels: 8 } });
   assert.ok(builtPostwar(oldTown(26.5, 627)) && !builtPostwar(oldTown(14, 627)) && !builtPostwar(oldTown(26.5, 150)));
+  // 左岸のサン・シプリアンは、5 階以上で 1 階あたり 2.9 m までの棟も（写真帖 M09-465〜469 Rue Peyrolade の 1978 年の 7 階・17.8 m）
+  const left = (h, lv, year = '1978') => ({ id: 10, oldTown: true, leftBank: true, tags: { start_date: year, 'building:material': 'brick' }, info: { height: h, area: 700, levels: lv } });
+  assert.ok(builtPostwar(left(17.8, 7)), '7 階・17.8 m');
+  assert.ok(!builtPostwar(left(17.8, 5)) && !builtPostwar(left(11, 4)) && !builtPostwar(left(17.8, 7, '1880')), '19 世紀の高い階・4 階まで・古い年');
+  assert.ok(!builtPostwar({ ...left(17.8, 7), leftBank: false }), '右岸は IGN の階数を信じない');
   const { facadeStyle } = await import('../../src/world/buildings.js');
   assert.equal(facadeStyle(small), facadeStyle(main), '様式も本体と同じ');
   assert.ok(!apart.tags.start_date && !big.tags.start_date, '離れた棟・大きな棟はそのまま');

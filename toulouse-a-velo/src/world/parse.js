@@ -104,8 +104,11 @@ const ROAD_FIXES = [
   // 写真帖 K07-081〜121（2026 年 4 月）: Boulevard Richard Wagner の川側（北）は堤防の裾の壁が車道の縁まで来て、駐車はない。
   // 車は南（建物の側）にだけ止まる。データは幅 7 m で、両側に駐車していた。park: 駐車する側 [緯度, 経度] の向き（way の向きによらない）
   { name: /^Boulevard Richard Wagner$/i, box: [43.6026, 1.4200, 43.6040, 1.4252], park: [-1, 0], fix: {} },
-  // 写真帖 H09-111〜161（2026 年 4 月）: Compans の Boulevard de l'Embouchure（運河の北西の車道、北東へ 2 車線）は、建物の側
-  // （北西）にだけ縦列駐車があり、運河の側は生け垣と並木。運河の側に止まっていた
+  // 写真帖 H09-111〜161・I08-005〜046・H08-122〜124（2026 年 4 月）: Boulevard de l'Embouchure（運河の北西の車道、北東へ 2 車線。
+  // Ponts-Jumeaux の東から Compans まで）は、建物の側（北西）にだけ縦列駐車があり、運河の側は生け垣と並木。運河の側に止まっていた。
+  // 建物の側の脇の細い道（IGN の 3 m。I08-022 の駐車の並ぶ道）も建物の側に止める
+  { name: /^Boulevard de l'Embouchure$/i, box: [43.6118, 1.4252, 43.6150, 1.4331], when: (t) => t.highway === 'secondary', park: [1, -1], fix: {} },
+  { name: /^Boulevard de l'Embouchure$/i, box: [43.6118, 1.4252, 43.6150, 1.4331], when: (t) => t.highway === 'residential' && +t.width <= 3, park: [1, -1], fix: { width: '5', lanes: '1' } },
   { name: /^Boulevard de l'Embouchure$/i, box: [43.6138, 1.4312, 43.6150, 1.4331], park: [1, -1], fix: {} },
   // 写真帖 G09・F09（2026 年 3〜4 月）・航空写真: Avenue des Minimes（Pont des Minimes の北から Barrière de Paris の手前まで）は、
   // 片側 2 車線の 4 車線に、両側の縁石沿いの縦列駐車（並木のあいだ）。建物から建物まで約 23 m。IGN は 9 m・3 車線で、
@@ -705,6 +708,7 @@ export function parseOsm(osm, proj, rect, bdtopo = []) {
   addMultiLaneParking(roads, proj); // 車線が 2 本以上の一方通行の、車線の外の片側の駐車の帯
   alignParkSides(roads); // 駐車の側の決まっていない通りは、通りの同じ物理的な側に（furniture.js）
   markPlainPedestrian(roads, proj); // 旧市街の外の名前のない歩行者の道はアスファルト（ground.js の roadStyle）
+  markConcretePaths(roads, proj); // 南の Garonne の右岸の堤防の上の遊歩道は白っぽいコンクリート
   unifyWaterLevels(areas);
   paleBasins(areas, proj); // Grand Rond の噴水の浅い淡い水（parks.js）
   fillWaterUnderBridges(areas, roads);
@@ -841,7 +845,8 @@ export function addMultiLaneParking(roads, proj) {
   for (const r of roads) if (r.name && !r.bridge && !r.tunnel) (byName.get(r.name) || byName.set(r.name, []).get(r.name)).push(r);
   let n = 0;
   for (const r of roads) {
-    if (!r.oneway || !(r.lanes >= 2) || !MULTI_PARK_TYPES.has(r.type) || r.bridge || r.tunnel || r.noParking || r.parkSide || r.parkLane || r.bikeSide || r.pts.length < 2) continue;
+    // 写真で駐車の側を決めた道（ROAD_FIXES の park: Boulevard de l'Embouchure など）も、その側に帯を取る
+    if (!r.oneway || !(r.lanes >= 2) || !MULTI_PARK_TYPES.has(r.type) || r.bridge || r.tunnel || r.noParking || r.parkLane || r.bikeSide || r.pts.length < 2) continue;
     const need = r.lanes * MULTI_LANE_W;
     if (r.width < need || LANE_LIST.some((l) => l.match.test(r.name))) continue;
     const m = r.pts[r.pts.length >> 1];
@@ -859,7 +864,7 @@ export function addMultiLaneParking(roads, proj) {
       r.widened = PARK_LANE; // 足した駐車の帯の幅（m）
     }
     r.parkLane = PARK_LANE;
-    r.parkSide = parkSideOf(r, m);
+    r.parkSide = r.parkSide || parkSideOf(r, m);
     n++;
   }
   return n;
@@ -911,6 +916,35 @@ export function markNoParking(roads, proj) {
 // 模様の石畳ではなく、歩道と同じアスファルト（ground.js の roadStyle）。写真帖 H10-044・H11-052（Boulevard des Minimes の運河の
 // 曳舟道）、G09・K07・N10 の団地の通路など 24 枚: どれもアスファルトの歩道・自転車道か砂利の小道で、石畳の模様はない。
 // 名前のある歩行者の通り・旧市街の中（石畳の通り）・橋はそのまま
+// 南の Garonne の右岸（Empalot の東の堤防の上から Passerelle Anita Conti まで）の名前のない遊歩道は、明るいベージュがかった
+// 白のコンクリート（写真帖 N10-042・O10-051・O10-121・P10-021・P09-069、2026 年 5 月。幅 3 m ほどで、両側は刈っていない草）。
+// IGN の 2.5 m の歩道で、灰色のアスファルトになっていた。北の河岸（J07・K07 の Amidonniers）と Île du Ramier の道は
+// アスファルト・砂利のまま。CONCRETE_PATHS の線 line [緯度, 経度] から r m 以内に頂点がみな入る、名前のない歩道・小道
+export const CONCRETE_PATHS = [
+  {
+    line: [[43.5902, 1.4409], [43.5889, 1.4398], [43.5878, 1.4392], [43.5869, 1.4390], [43.5853, 1.4393], [43.5842, 1.4392], [43.5829, 1.4389],
+      [43.5822, 1.4386], [43.5812, 1.4380], [43.5803, 1.4373], [43.5793, 1.4368]],
+    r: 10,
+    width: 3,
+  },
+];
+export function markConcretePaths(roads, proj) {
+  if (!proj) return 0;
+  const lines = CONCRETE_PATHS.map((c) => ({ ...c, pts: c.line.map(([la, lo]) => proj.project(la, lo)) }));
+  const near = (x, z, L) => L.pts.some((q, k) => k > 0 && closestOnSegment(x, z, ...L.pts[k - 1], ...q).d2 <= L.r * L.r);
+  let n = 0;
+  for (const r of roads) {
+    if (r.name || r.bridge || r.surface || !(r.type === 'footway' || r.type === 'path' || r.type === 'cycleway') || r.pts.length < 2) continue;
+    const L = lines.find((c) => r.pts.every(([x, z]) => near(x, z, c)));
+    if (!L) continue;
+    r.type = 'footway'; // 自転車道の赤茶色の舗装にしない
+    r.surface = 'concrete';
+    r.width = Math.max(r.width, L.width);
+    n++;
+  }
+  return n;
+}
+
 export function markPlainPedestrian(roads, proj) {
   if (!proj) return 0;
   const old = oldTownTest(proj);
