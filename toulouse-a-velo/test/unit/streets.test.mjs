@@ -307,3 +307,28 @@ test('歩道の舗装: 旧市街の外は大半が灰色のアスファルト（
   assert.ok(inn.both > 0.55 && inn.both < 0.72, `旧市街の両側とも赤茶 ${inn.both}`);
   assert.ok(inn.none > 0.18 && inn.none < 0.34, `旧市街の両側とも灰色 ${inn.none}`);
 });
+
+test('進入禁止の標識: 一方通行の出口の交差点に、逆向きに入る車の右の歩道へ（幹線でない道は「sauf vélos」の板つき）', () => {
+  const ew = road(1, 'tertiary', 8, [[-100, 0], [0, 0], [100, 0]]);
+  // 北から交差点へ向かう一方通行（頂点の順 = 車の進む向き）: 交差点の側が出口
+  const out = road(2, 'residential', 5, [[0, 100], [0, 0]], { oneway: true });
+  const plan = planStreets({ roads: [ew, out] }, () => false);
+  assert.equal(plan.noEntry.length, 1);
+  const g = plan.noEntry[0];
+  assert.equal(g.road, out);
+  assert.equal(g.bike, true);
+  // 交差点から道の中へ 4 + 0.2 + 1.2 m。逆向きに入る車（+z へ進む）の右 = -x の側に立てる
+  assert.ok(Math.abs(g.z - 5.4) < 1e-9 && Math.abs(g.x) < 1e-9, `${g.x},${g.z}`);
+  assert.ok(g.uz > 0.99, "標識の向きの基準は道の中へ向かう向き");
+  const writers = {};
+  const stats = writeStreets({ roads: [ew, out] }, plan, { minX: -100, minZ: -100, maxX: 100, maxZ: 100 }, { buildings: [] }, (k) => (writers[k] ||= new MeshWriter()), new RaisedIndex());
+  assert.equal(stats.signs, 1);
+  const [px, pz] = stats.postPts.at(-1);
+  assert.ok(px < -2.5 && Math.abs(pz - 5.4) < 1e-9, `標識の柱 ${px},${pz}`);
+  // 交差点から出ていく向きの一方通行（入口）と、対面通行の道には立てない
+  const inn = road(2, 'residential', 5, [[0, 0], [0, 100]], { oneway: true });
+  assert.equal(planStreets({ roads: [ew, inn] }, () => false).noEntry.length, 0);
+  assert.equal(planStreets({ roads: [ew, { ...out, oneway: false }] }, () => false).noEntry.length, 0);
+  // 幹線の一方通行には「sauf vélos」の板をつけない
+  assert.equal(planStreets({ roads: [ew, { ...out, type: 'secondary' }] }, () => false).noEntry[0].bike, false);
+});

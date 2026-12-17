@@ -244,6 +244,24 @@ export function planStreets(parsed, inOld = notOld) {
       crossings.push({ road: a.road, ...c, half: a.road.width / 2, len, stop, posts, lights, centre, room: a.len - d, s: ia.cum[a.i] + a.dir * d, sNode: ia.cum[a.i], dir: a.dir });
     }
   }
+  // 進入禁止の標識（B1: 赤い円に白い横棒）: 一方通行の道の出口の交差点（ほかの車道から逆向きに入れる所）で、逆向きに
+  // 入ろうとする車の右（腕の向き u の右 = +n 側）の歩道に、交差点の方へ向けて。横断歩道があればその先に。
+  // 幹線でない道（ゾーン 30 の通り。自転車は逆向きに走れる）には下に「sauf vélos」の白い板
+  const noEntry = [];
+  for (const n of junctions) {
+    for (const a of n.arms) {
+      const r = a.road, ia = info.get(r);
+      if (!r.oneway || a.dir > 0 || !CAR_ROADS.has(r.type) || r.type === 'service' || ia.kind !== 'curb') continue;
+      if (!n.arms.some((b) => b.road !== r && CAR_ROADS.has(b.road.type) && b.road.type !== 'service' && (!b.road.oneway || b.dir < 0))) continue;
+      let reach = 0;
+      for (const b of n.arms) if (b.road !== r && !ia.cont.has(b.road)) reach = Math.max(reach, info.get(b.road).band);
+      const cr = crossings.find((c) => c.road === r && c.dir === a.dir && c.sNode === ia.cum[a.i]);
+      const d = cr ? Math.abs(cr.s - cr.sNode) + cr.len / 2 + 1 : reach + CURB_W + 1.2;
+      if (a.len < d + 4) continue;
+      const c = alongFrom(r.pts, a.i, a.dir, d);
+      if (c) noEntry.push({ road: r, x: c.x, z: c.z, ux: c.ux, uz: c.uz, half: r.width / 2, bike: !MAIN.has(r.type) });
+    }
+  }
   // 車道の標示（markings.js）の並び（道ごとに 1 回、使う時に）と、線を止める区間（道の始点からの距離）:
   // 交差点の中（交差する車道の帯＋2 m）と、横断歩道・停止線の手前（停止線の 2 m 先まで。自転車の待機ボックスの道はさらに 4.5 m）
   const layout = (road) => {
@@ -316,7 +334,7 @@ export function planStreets(parsed, inOld = notOld) {
     roadGrid.query(clip.minX - pad, clip.minZ - pad, clip.maxX + pad, clip.maxZ + pad, (k) => set.add(roadList[k]));
     return roadList.filter((r) => set.has(r)); // 元の順番のまま（作る順が変わらないように）
   };
-  plan = { inOld, info, junctions, crossings, ramps, rampGrid, curbHeight, roadsNear, layout };
+  plan = { inOld, info, junctions, crossings, noEntry, ramps, rampGrid, curbHeight, roadsNear, layout };
   plans.set(parsed, plan);
   return plan;
 }
@@ -730,7 +748,7 @@ export function* streetSteps(parsed, plan, clip, { buildings = [], walls = [], w
   const inClip = (x, z) => x >= clip.minX && x < clip.maxX && z >= clip.minZ && z < clip.maxZ;
   const H = plan.curbHeight;
   // postPts: 車止めの位置（当たり判定用）。curbs: 書いた縁石の区間（街の小物を縁石に沿って置くため。furniture.js）
-  const stats = { stations: 0, crossings: 0, posts: 0, postPts: [], curbs: [], marks: 0, signals: 0 };
+  const stats = { stations: 0, crossings: 0, posts: 0, postPts: [], curbs: [], marks: 0, signals: 0, signs: 0 };
   // 石の色は日陰の青い空の光で冷たく見えるので、頂点カラーで少し暖かく（写真: 小舗石の日陰 #5d5656、Rue du Taur の
   // 石の板はばら色のベージュ）。slabWide: 広い歩行者の通りの石の板は少し暗く灰色寄り（Rue de la Pomme・Alsace-Lorraine）。
   // 側溝の石は日なたで赤く見えないよう、ほぼ無彩色（写真 sidewalk-curb: 灰色の花崗岩）
@@ -1099,6 +1117,30 @@ export function* streetSteps(parsed, plan, clip, { buildings = [], walls = [], w
     stats.signals++;
     stats.postPts.push([px, pz]);
   }
+  // 進入禁止の標識（計画の noEntry）: 右の歩道の縁石から 45 cm（狭ければ 25・12 cm）、右に歩道がなければ左の歩道。
+  // 一段高い歩道の上で、柱の後ろに建物の壁まで 15 cm 以上ある所だけ（歩道の面は壁の中まで延びていることがある）。
+  // その所の中心線の点がある範囲のタイルが立てる
+  for (const g of plan.noEntry) {
+    if (!inClip(g.x, g.z)) continue;
+    const nx = -g.uz, nz = g.ux;
+    let px = 0, pz = 0, h = 0;
+    for (const side of [1, -1]) {
+      const cx = g.x + nx * side * (g.half + CURB_W), cz = g.z + nz * side * (g.half + CURB_W);
+      // 壁は道の中心から探す（縁石の所まで張り出した建物の外形もある）
+      const wall = obstacles.ray(g.x, g.z, nx * side, nz * side, g.half + CURB_W + 3);
+      const room = wall ? (wall.inside ? 0 : wall.t - g.half - CURB_W) : 3;
+      for (const o of [0.45, 0.25, 0.12]) {
+        if (h >= 0.02 || o + 0.15 > room) continue;
+        px = cx + nx * side * o;
+        pz = cz + nz * side * o;
+        h = raised.heightAt(px, pz);
+      }
+    }
+    if (h < 0.02) continue;
+    writeNoEntry(out('post'), px, pz, h, -g.ux, -g.uz, g.bike);
+    stats.signs++;
+    stats.postPts.push([px, pz]);
+  }
   // 横断歩道の脇の歩道の縁に、黒い細い車止め（potelets、9 cm 角・高さ 1 m）を 2 本ずつ（写真 sidewalk-curb-2・
   // ユーザーの写真 chateau-deau）。中心部の横断歩道の、計画で選んだ角（c.posts のビット）だけ。
   // 歩道の上（一段高い所）にだけ立てる。その所の縁石を書くタイル（車止めの横の中心線の点がある範囲）が立てる
@@ -1164,6 +1206,39 @@ export function writeSignal(w, x, z, y0, ux, uz, color) {
     const yc = y0 + 2.78 - k * 0.3;
     w.quad([fx - nx * r, yc - r, fz - nz * r], [fx + nx * r, yc - r, fz + nz * r], [fx + nx * r, yc + r, fz + nz * r], [fx - nx * r, yc + r, fz - nz * r], [ux, 0, uz], [0, 0], [0, 0], [0, 0], [0, 0], col);
   });
+}
+
+// 進入禁止の標識（B1）: 灰色の柱（高さ 2.75 m）の上に直径 65 cm の円（白い縁・赤・白い横棒）。表は (fx, fz) の向き。
+// bike: 下に「sauf vélos」の白い板（黒い自転車の絵）。裏は灰色
+const SIGN_RED = c3n(0xc8102e), SIGN_WHITE = c3n(0xf4f4f0), SIGN_BACK = c3n(0x8c9093), SIGN_INK = c3n(0x1c1c1c);
+export function writeNoEntry(w, x, z, y0, fx, fz, bike) {
+  const nx = -fz, nz = fx;
+  writePrism(w, x, z, fx, fz, 0.03, 0.03, y0, y0 + 2.75, SIGN_BACK);
+  const yc = y0 + 2.4;
+  // 板の面の点: 柱の前 d、横 a、高さ b
+  const P = (d, a, b) => [x + fx * d + nx * a, b, z + fz * d + nz * a];
+  const disc = (d, r, ca, cy, col, n = 16, back = false) => {
+    const c = P(d, ca, cy);
+    for (let i = 0; i < n; i++) {
+      const t0 = (i / n) * 2 * Math.PI, t1 = ((i + 1) / n) * 2 * Math.PI;
+      w.tri(c, P(d, ca + Math.cos(t0) * r, cy + Math.sin(t0) * r), P(d, ca + Math.cos(t1) * r, cy + Math.sin(t1) * r), back ? [-fx, 0, -fz] : [fx, 0, fz], [0, 0], [0, 0], [0, 0], col);
+    }
+  };
+  const quad = (d, a0, a1, b0, b1, col, back = false) => w.quad(P(d, a0, b0), P(d, a1, b0), P(d, a1, b1), P(d, a0, b1), back ? [-fx, 0, -fz] : [fx, 0, fz], [0, 0], [0, 0], [0, 0], [0, 0], col);
+  disc(0.035, 0.325, 0, yc, SIGN_BACK, 16, true);
+  disc(0.04, 0.325, 0, yc, SIGN_WHITE);
+  disc(0.043, 0.3, 0, yc, SIGN_RED);
+  quad(0.046, -0.21, 0.21, yc - 0.05, yc + 0.05, SIGN_WHITE);
+  if (!bike) return;
+  const t = yc - 0.4, b = t - 0.2;
+  quad(0.035, -0.25, 0.25, b, t, SIGN_BACK, true);
+  quad(0.04, -0.25, 0.25, b, t, SIGN_WHITE);
+  // 自転車の絵: 2 つの車輪（黒い輪）と枠
+  for (const a of [-0.07, 0.07]) {
+    disc(0.043, 0.045, a, b + 0.07, SIGN_INK, 8);
+    disc(0.046, 0.028, a, b + 0.07, SIGN_WHITE, 8);
+  }
+  quad(0.046, -0.07, 0.07, b + 0.1, b + 0.125, SIGN_INK);
 }
 
 // 中心 (x, z)、長い向き (ux, uz) に半長 a・半幅 b の長方形（路面標示）

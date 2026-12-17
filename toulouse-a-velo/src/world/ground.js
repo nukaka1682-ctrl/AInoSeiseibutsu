@@ -1581,6 +1581,26 @@ function* groundDetailSteps(parsed, clip, mats, waterDepthAt, opts) {
   // 車道の面・中央の破線はここで、縁石・歩道・旧市街の石畳・横断歩道は streets.js で作る
   const bridges = [];
   const groups = bridgeGroups(parsed.roads);
+  // 石畳の通り（shared・taur）に突き当たって終わる車道は、石畳の帯の手前で切り、端の丸い面も描かない
+  // （石畳は車道の下に描くので、そのままでは交差点の石畳の上にアスファルトの丸い舌が出る）。
+  // 同じ交差点からほかのアスファルトの車道が続く所は今まで通り
+  const setts = (r) => {
+    const k = plan.info.get(r)?.kind;
+    return k === 'shared' || k === 'taur';
+  };
+  const trims = new Map();
+  for (const n of plan.junctions) {
+    const sa = n.arms.filter((a) => setts(a.road));
+    if (!sa.length) continue;
+    const band = Math.max(...sa.map((a) => plan.info.get(a.road).band));
+    for (const a of n.arms) {
+      if (!a.end || setts(a.road) || a.road.bridge || !plan.info.get(a.road)) continue;
+      if (n.arms.some((b) => b.road !== a.road && !setts(b.road) && CAR_ROADS.has(b.road.type))) continue;
+      const t = trims.get(a.road) || [0, 0];
+      t[a.i === 0 ? 0 : 1] = band;
+      trims.set(a.road, t);
+    }
+  }
   for (const road of parsed.roads) {
     if (road.tunnel) continue;
     if (road.bridge) {
@@ -1592,15 +1612,23 @@ function* groundDetailSteps(parsed, clip, mats, waterDepthAt, opts) {
     }
     const kind = plan.info.get(road)?.kind;
     if (kind === 'shared' || kind === 'taur') continue; // 旧市街の石畳は streets.js
-    const parts = clipPolylineToRect(road.pts, ...clipRect);
+    const trim = trims.get(road);
+    let line = road.pts;
+    if (trim) {
+      const cum = plan.info.get(road).cum, total = cum[cum.length - 1];
+      if (total - trim[0] - trim[1] < 0.5) continue;
+      line = slicePolyline(road.pts, cum, trim[0], total - trim[1]);
+    }
+    const parts = clipPolylineToRect(line, ...clipRect);
     if (!parts.length) continue;
     const st = roadStyle(road);
     const half = road.width / 2;
     for (const pts of parts) {
       const w = W(st.order, st.tex);
       writeRibbon(w, pts, half, 0, st.color);
-      writeDisc(w, pts[0], half, 0, st.color);
-      writeDisc(w, pts[pts.length - 1], half, 0, st.color);
+      // 端の丸い面: 切った端（石畳の帯の縁）には描かない
+      if (!(trim && trim[0] && pts[0] === line[0])) writeDisc(w, pts[0], half, 0, st.color);
+      if (!(trim && trim[1] && pts[pts.length - 1] === line[line.length - 1])) writeDisc(w, pts[pts.length - 1], half, 0, st.color);
     }
   }
   // 縁石・一段高い歩道（建物の壁まで）・旧市街の石畳・側溝・横断歩道と停止線
