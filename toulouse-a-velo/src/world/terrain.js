@@ -445,7 +445,8 @@ export class Terrain {
   }
 
   // (x, z) の上の橋の面の高さ（y、車道の面は + DECK_TOP）。yHint: これより 1.2 m 以上高い橋は無視する（橋の下を走るとき）。なければ null
-  deck(x, z, yHint = Infinity) {
+  // hit を渡すと、その橋の縦断面 d・始点からの距離 s・横の位置 t（左が正）を入れる
+  deck(x, z, yHint = Infinity, hit = null) {
     let best = null;
     this.deckGrid.queryPoint(x, z, Math.max(25, this.maxHalf + 1), (i) => { // 幅の広い橋（並んだ way をまとめた橋）も
       const sg = this.deckSegs[i], d = this.decks[sg.k];
@@ -453,11 +454,27 @@ export class Terrain {
       if (c.d2 > d.half * d.half) return;
       // 橋の両端より外（線の端の先）は橋ではない
       if ((c.t <= 0 && sg.s0 === 0) || (c.t >= 1 && sg.s0 + sg.len >= d.length - 1e-6)) return;
+      // 親の way の左右で橋の幅が違う（extL・extR）
+      const t = (-(x - sg.ax) * (sg.bz - sg.az) + (z - sg.az) * (sg.bx - sg.ax)) / (sg.len || 1);
+      if (d.extL != null && (t > d.extL || t < -d.extR)) return;
       const y = this.deckY(d, sg.s0 + c.t * sg.len);
       if (y > yHint + 1.2) return;
-      if (best == null || y > best) best = y;
+      if (best == null || y > best) {
+        best = y;
+        if (hit) {
+          hit.d = d;
+          hit.s = sg.s0 + c.t * sg.len;
+          hit.t = t;
+        }
+      }
     });
     return best;
+  }
+
+  // 橋の上の一段高い歩道・トラムの帯の、橋の車道の面からの高さ（decks.js。車道・橋のない所は 0）
+  deckLift(x, z, yHint = Infinity) {
+    const hit = {};
+    return this.deck(x, z, yHint, hit) == null ? 0 : hit.d.lift?.(hit.s, hit.t) || 0;
   }
 
   // 三角形 A, B, C（頂点 [x, y, z, ...]）の 3 頂点の地面の高さを結んだ平面と、三角形の中の地面との差の最大が tol 以下か。
@@ -597,8 +614,8 @@ export function surfaceFns(terrain, liftAt) {
   const top = terrain.top ? (x, z) => terrain.top(x, z) : (x, z) => terrain.h(x, z);
   const surfaceY = (x, z, yHint = Infinity) => {
     const g = top(x, z) + liftAt(x, z);
-    const d = terrain.deck(x, z, yHint);
-    return d == null ? g : Math.max(g, d + DECK_TOP);
+    const hit = {}, d = terrain.deck(x, z, yHint, hit);
+    return d == null ? g : Math.max(g, d + DECK_TOP + (hit.d?.lift?.(hit.s, hit.t) || 0));
   };
   // 歩道の段を除いた面（勾配・崖の判定に使う）
   const rideY = (x, z, yHint = Infinity) => {

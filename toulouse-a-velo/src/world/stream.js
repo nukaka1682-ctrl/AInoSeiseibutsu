@@ -65,7 +65,7 @@ export async function assembleStreamWorld({ base, bbox, presetId, buildingMats, 
   group.name = 'stream-city';
   const ground = buildGroundBase(parsed, rect, groundMats, terrain, layout);
   group.add(ground.group);
-  setupDecks(terrain, parsed.roads, proj, ground.waterDepthAt); // 橋の縦断面
+  setupDecks(terrain, parsed.roads, proj, ground.waterDepthAt, parsed.rails); // 橋の縦断面
   if (terrain.abutments?.length) group.add(buildAbutments(terrain.abutments, groundMats)); // 高架の下の擁壁
   if (terrain.rail) group.add(buildRailWorks(terrain, groundMats, (x, z) => ground.waterDepthAt(x, z) > 0)); // 鉄道の擁壁・橋・柵
   const inWater = makeWaterTest(parsed.areas);

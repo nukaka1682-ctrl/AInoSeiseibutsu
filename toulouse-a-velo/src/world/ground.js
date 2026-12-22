@@ -233,6 +233,8 @@ export function createGroundMaterials(tex) {
     // 草の土手（運河・街の外れの川岸の斜面）
     bank: new THREE.MeshLambertMaterial({ map: tex.grass, vertexColors: true }),
     deck: new THREE.MeshStandardMaterial({ map: tex.asphalt, vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -6 }),
+    // 近代の橋の一段高い歩道・縁石・トラムの帯（decks.js。街の歩道と同じ細かいざらつき）
+    deckPave: new THREE.MeshLambertMaterial({ map: tex.sidewalk, vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -6 }),
     // 石の橋の歩道（淡い花崗岩の板）と、橋面の標示（線も絵もアトラス 1 枚で）
     deckWalk: new THREE.MeshStandardMaterial({ map: tex.granite, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -6 }),
     deckMarks: new THREE.MeshLambertMaterial({ map: tex.marks, vertexColors: true, alphaTest: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -8 }),
@@ -243,7 +245,8 @@ export function createGroundMaterials(tex) {
   mats.metro = createMetroMaterials(tex);
   // 地面の上の面（道路・歩道・縁石など）は、水とメトロの吹き抜けの穴（ステンシル 1）には描かない
   const holeTest = { stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp };
-  for (const m of [...Object.values(mats.flat), ...Object.values(mats.raised)]) Object.assign(m, holeTest);
+  // （立っている物〔raised.post: 車止め・柵・架線柱〕は除く。後ろに水が見える所で消えて、運河沿いの柵の根元が青い筋になっていた）
+  for (const m of [...Object.values(mats.flat), ...Object.values(mats.raised)]) if (m !== mats.raised.post) Object.assign(m, holeTest);
   return mats;
 }
 
@@ -637,7 +640,7 @@ const MASK_SAMPLES = [[1 / 3, 1 / 3], [0.5, 0], [0, 0.5], [0.5, 0.5], [0.15, 0.1
 // 地図から生成する地面（エリア全体をまとめて作る）
 export function buildGround(parsed, rect, mats, opts = {}) {
   const base = buildGroundBase(parsed, rect, mats, opts.terrain, opts.layout);
-  if (opts.terrain && !opts.terrain.flat) setupDecks(opts.terrain, parsed.roads, opts.proj, base.waterDepthAt); // 橋の縦断面
+  if (opts.terrain && !opts.terrain.flat) setupDecks(opts.terrain, parsed.roads, opts.proj, base.waterDepthAt, parsed.rails); // 橋の縦断面
   if (opts.terrain?.abutments?.length) base.group.add(buildAbutments(opts.terrain.abutments, mats)); // 高架の下の擁壁
   if (opts.terrain?.rail) base.group.add(buildRailWorks(opts.terrain, mats, (x, z) => base.waterDepthAt(x, z) > 0)); // 鉄道の擁壁・橋・柵
   const pad = 120;
@@ -781,8 +784,9 @@ function buildQuayWalls(list, mats, proj = null) {
     const am = Math.min(1.6, 1 / Math.max(0.3, aex * nx + aez * nz)), bm = Math.min(1.6, 1 / Math.max(0.3, bex * nx + bez * nz));
     const [anx, anz, bnx, bnz] = [aex * am, aez * am, bex * bm, bez * bm];
     // 壁の面は上の河岸の高さ + 胸壁（QUAY_PARAPET m）まで（写真: ドラード河岸・トゥニ河岸は上の歩道の縁にレンガの手すり壁）
-    // noParapet: 手すり壁なし（橋面の下の橋台の壁。壁の面は上の段の高さまで）
-    const P = q.noParapet ? 0 : QUAY_PARAPET, ta = at + P, tb = bt + P;
+    // noParapet: 手すり壁なし（橋面の下の橋台の壁。壁の面は上の段の高さまで。高架の橋面の下〔deck〕は 0.3 m 低くし、
+    // 上の路面に笠の筋が出ないように。隙間は桁の側面に隠れる）
+    const P = q.deck ? -0.3 : q.noParapet ? 0 : QUAY_PARAPET, ta = at + P, tb = bt + P;
     if (q.concrete) {
       // 高速道路の下の切り通し（bridges.js の擁壁と同じ、細いテラコッタの帯のあるコンクリート。利用者のストリートビュー 225619）
       const T = 0.4, A = [ax - anx * T, az - anz * T], B = [bx - bnx * T, bz - bnz * T], C = [0.02, 0.6];
@@ -985,7 +989,7 @@ export function buildGroundBase(parsed, rect, mats, terrain = FLAT_TERRAIN, layo
       for (const k of T.cliffLevels.keys()) T.quayMask[k] = 1; // despike が段の縁の点を「とげ」として戻さないように
       // 壁の上端・下端は、切れた地面の両側の高さ（端へ向けてすぼむ）。壁の上の歩道の板は要らない（wa = wb = 0）
       const cliffs = segs.map((q) => ({
-        ax: q.ax, az: q.az, bx: q.bx, bz: q.bz, nx: q.nx, nz: q.nz, wa: 0, wb: 0, cliff: true, wet: q.wet, stone: q.stone, concrete: q.concrete, setts: q.plain, noParapet: q.noParapet, rail: q.rail,
+        ax: q.ax, az: q.az, bx: q.bx, bz: q.bz, nx: q.nx, nz: q.nz, wa: 0, wb: 0, cliff: true, wet: q.wet, stone: q.stone, concrete: q.concrete, setts: q.plain, noParapet: q.noParapet, deck: q.deck, rail: q.rail,
         at: T.h(q.ax, q.az, -1), ab: T.h(q.ax, q.az, 1), bt: T.h(q.bx, q.bz, -1), bb: T.h(q.bx, q.bz, 1),
       }));
       T.setQuayWalls(cliffs.filter((q) => !q.rail).concat(manual));
@@ -1760,7 +1764,7 @@ function* groundDetailSteps(parsed, clip, mats, waterDepthAt, opts) {
 
   // ---- 橋 ----
   const big = [clip.minX - 2000, clip.minZ - 2000, clip.maxX + 2000, clip.maxZ + 2000];
-  group.add(buildBridges(bridges, parsed.roads, mats, waterDepthAt, big, terrain));
+  group.add(buildBridges(bridges, parsed.roads, mats, waterDepthAt, big, terrain, parsed.rails));
 
   // posts: 横断歩道の脇の車止めの位置（当たり判定に足す）
   return { group, bridges, heightAt: (x, z) => raised.heightAt(x, z), streetStats, raised, posts: streetStats.postPts };

@@ -144,8 +144,9 @@ test('橋: 高速道路の横のランプは本線の下につき、まとまり
 });
 
 test('橋: 石のアーチ橋は実物が石積みの橋だけ（住宅地の道・歩道橋・高速道路は近代の橋）', () => {
-  assert.ok(MASONRY_NAME.test('Pont Neuf') && MASONRY_NAME.test('Pont des Catalans') && MASONRY_NAME.test('Pont de la Croix de Pierre'));
-  assert.ok(!MASONRY_NAME.test('Pont du Halage de Tounis') && !MASONRY_NAME.test('Pont Saint-Pierre') && !MASONRY_NAME.test('Avenue du Grand Ramier'));
+  // Pont du Halage de Tounis は石の欄干と水切りのある橋、Pont de la Croix de Pierre は平らなコンクリートの桁の橋（写真帖）
+  assert.ok(MASONRY_NAME.test('Pont Neuf') && MASONRY_NAME.test('Pont des Catalans') && MASONRY_NAME.test('Pont du Halage de Tounis'));
+  assert.ok(!MASONRY_NAME.test('Pont de la Croix de Pierre') && !MASONRY_NAME.test('Pont Saint-Pierre') && !MASONRY_NAME.test('Avenue du Grand Ramier'));
   const res = { id: 1, type: 'residential', name: 'Avenue du Grand Ramier', width: 6, bridge: true, pts: [[0, 0], [120, 0]] };
   const cat = { id: 2, type: 'secondary', name: 'Pont des Catalans', width: 12, bridge: true, pts: [[0, 500], [240, 500]] };
   const roads = [res, cat];

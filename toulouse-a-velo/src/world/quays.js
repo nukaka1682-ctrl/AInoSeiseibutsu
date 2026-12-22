@@ -111,7 +111,7 @@ export function quaySegments(chains, roads = [], { minLen = 6, taper = 6, crossS
           if (L < 1e-6) continue;
           out.push({
             ax: a.x, az: a.z, bx: b.x, bz: b.z, nx: -(b.z - a.z) / L, nz: (b.x - a.x) / L,
-            at: a.top, bt: b.top, ab: a.bot, bb: b.bot, ea: Math.max(0, e(S[k])), eb: Math.max(0, e(S[k + 1])), wet: a.wet && b.wet, stone: !!spec?.stone, concrete: !!spec?.concrete, plain: !!spec?.plain, noParapet: spec?.parapet === false || !!deck[k],
+            at: a.top, bt: b.top, ab: a.bot, bb: b.bot, ea: Math.max(0, e(S[k])), eb: Math.max(0, e(S[k + 1])), wet: a.wet && b.wet, stone: !!spec?.stone, concrete: !!spec?.concrete, plain: !!spec?.plain, noParapet: spec?.parapet === false || !!deck[k], deck: !!deck[k],
           });
         }
       }
