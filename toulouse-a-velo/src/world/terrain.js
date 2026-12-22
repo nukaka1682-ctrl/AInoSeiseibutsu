@@ -177,6 +177,8 @@ export class Terrain {
     this.conditioned = false; // 道路・岸壁で格子を手直ししたか（terraincond.js、ground.js の buildGroundBase）
     this.quayWalls = [];
     this.metroRaw = data.metro || []; // メトロの出入口（緯度経度。<エリア>-metro.json）
+    this.railRaw = data.rail || null; // 鉄道の擁壁と橋（緯度経度。<エリア>-rail.json）
+    this.rail = null; // ローカル座標にしたもの（ground.js の buildGroundBase。world/railbridges.js の prepareRail）
     this.metro = []; // ローカル座標にして、穴を埋めたもの（ground.js の buildGroundBase。world/metro.js）
     this.decks = [];
     this.maxHalf = 0;

@@ -561,7 +561,7 @@ export function curbTrees(points, roadnet, ok = () => true) {
 // 橋面の下（橋の幅の中）か。河岸から生えた木の幹が橋面を突き抜けて、橋の上の当たり判定になるのを防ぐ（Pont Saint-Pierre の
 // 西の端で、橋の下の木の幹に自転車が止められた）
 export function underDeck(terrain, x, z) {
-  return !!(terrain && !terrain.flat && terrain.deckGrid && terrain.deck(x, z) != null);
+  return !!(terrain && !terrain.flat && ((terrain.deckGrid && terrain.deck(x, z) != null) || terrain.rail?.inDeck(x, z)));
 }
 
 // 写真で決まる木（LiDAR で見つからなかった並木）。[緯度, 経度]、h: 高さ m、r: 樹冠の半径 m。

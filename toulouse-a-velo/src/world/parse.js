@@ -632,7 +632,8 @@ export function parseOsm(osm, proj, rect, bdtopo = []) {
         const n = Math.max(1, Math.min(4, parseInt(t.tracks, 10) || 1)), gap = t.railway === 'tram' ? 3.1 : 3.6;
         for (let k = 0; k < n; k++) {
           const off = (k - (n - 1) / 2) * gap;
-          rails.push({ type: t.railway, pts: off ? offsetLine(pts, off) : pts, bridge: !!(t.bridge && t.bridge !== 'no'), siding: t.service === 'siding' || t.service === 'yard' });
+          // axis・tracks: 元の線と線路の数（複線の橋の桁を 1 つにまとめる。railbridges.js）
+          rails.push({ type: t.railway, pts: off ? offsetLine(pts, off) : pts, bridge: !!(t.bridge && t.bridge !== 'no'), siding: t.service === 'siding' || t.service === 'yard', axis: pts, tracks: n });
         }
       }
     } else if (t.waterway === 'canal' || t.waterway === 'river') {

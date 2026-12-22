@@ -172,6 +172,9 @@ export function bridgeGroups(roads) {
       seen.add(j);
       // 同じ名前の平行な道（2 本に分かれた車道）は、もう少し離れていても 1 つの本体に（間の水にすき間ができないように）
       const lim = it.half + o.half + 3 + (it.r.name && it.r.name === o.r.name ? 8 : 0);
+      // 真ん中が相手の線の端より先にある way は、並んだ橋ではなく縦の続き（Rue du Pont Guilhemery・Pont Garigliano: 運河・川の
+      // 橋の途中の区間が前の区間の「横」に数えられ、橋が描かれていなかった）
+      if (near(o.r.pts, ss[1].p[0], ss[1].p[1]).clamped) return;
       let sum = 0;
       for (const s of ss) {
         const c = near(o.r.pts, s.p[0], s.p[1]);
@@ -365,7 +368,8 @@ export function archRise(a, depth, ring, ratio = 0.3) {
 // を盛り上げる。その後の conditionRoads が、続く道をこの高さからなだらかにつなぐ。
 // 対象: 測った縦断面があり、端が橋でない道につながり、端の地面が橋面より minDrop〜maxDrop m 低い橋。返り値: 上げた端の一覧
 // skip(x, z): 盛り上げない橋の端（写真で決めた盛り土の取り付けの端。quays.js の early）
-export function raiseBridgeEnds(terrain, roads, proj, { minDrop = 1.5, maxDrop = 8.5, inner = 10, outer = 18, skip = null } = {}) {
+// hold: 格子点ごとの盛り上げの強さ（railbridges.js の railHold。線路の上は盛り上げない）
+export function raiseBridgeEnds(terrain, roads, proj, { minDrop = 1.5, maxDrop = 8.5, inner = 10, outer = 18, skip = null, hold = null } = {}) {
   if (!terrain || terrain.flat || !terrain.near || !proj) return [];
   const g = terrain.near, D = g.data, DAT = terrain.datum;
   const land = new Grid(20);
@@ -377,6 +381,8 @@ export function raiseBridgeEnds(terrain, roads, proj, { minDrop = 1.5, maxDrop =
     });
     return hit;
   };
+  // 歩道橋の階段の下（Impasse de la Baraquette の線路をまたぐ歩道橋）は盛り上げない。下から階段で上がる（setupDecks）
+  const stairs = roads.filter((r) => r.bridge && r.type === 'steps').flatMap((r) => [r.pts[0], r.pts[r.pts.length - 1]]);
   const out = [];
   for (const b of terrain.profiles || []) {
     if (!b.y || b.y.length < 4) continue;
@@ -384,7 +390,7 @@ export function raiseBridgeEnds(terrain, roads, proj, { minDrop = 1.5, maxDrop =
     if (!ys) continue;
     for (const [ll, y] of [[b.a, ys[0]], [b.b, ys[ys.length - 1]]]) {
       const p = proj.project(...ll), drop = y - terrain.h(p[0], p[1]);
-      if (!(drop > minDrop && drop < maxDrop) || !onLand(p) || (skip && skip(p[0], p[1]))) continue;
+      if (!(drop > minDrop && drop < maxDrop) || !onLand(p) || (skip && skip(p[0], p[1])) || stairs.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < 1.5)) continue;
       const c0 = Math.max(0, Math.floor(g.ax * (p[0] - outer) + g.bx)), c1 = Math.min(g.cols - 1, Math.ceil(g.ax * (p[0] + outer) + g.bx));
       const r0 = Math.max(0, Math.floor(g.az * (p[1] - outer) + g.bz)), r1 = Math.min(g.rows - 1, Math.ceil(g.az * (p[1] + outer) + g.bz));
       for (let r = r0; r <= r1; r++) {
@@ -394,13 +400,100 @@ export function raiseBridgeEnds(terrain, roads, proj, { minDrop = 1.5, maxDrop =
           if (d >= outer || Number.isNaN(D[k])) continue;
           const f = d <= inner ? 1 : 1 - (d - inner) / (outer - inner), w = f * f * (3 - 2 * f);
           const cur = D[k] - DAT;
-          if (cur < y) D[k] = cur + (y - cur) * w + DAT;
+          if (cur < y) D[k] = cur + (y - cur) * w * (hold ? hold[k] : 1) + DAT;
         }
       }
       out.push({ name: b.name || '', x: p[0], z: p[1], y, drop });
     }
   }
   return out;
+}
+
+// 橋の両端の高さ [[始点, 終点]…]。list: [{ r（way）, p0, p1, h0, h1（端の地面）, y, L, step, measured }…] まとまりの親、
+// onLand(p): ふつうの道路につながる端か、members: [{ r, i }…] 並んだ way（親は list[i]。端が親の線の途中にあれば親の橋面の高さ、
+// 親の線の端より先なら、その way の続き）
+export function jointHeights(list, onLand, members = []) {
+  const nodes = [], grid = new Grid(20);
+  const node = (p) => {
+    let n = -1;
+    grid.queryPoint(p[0], p[1], 2, (i) => {
+      if (n < 0 && Math.hypot(nodes[i].p[0] - p[0], nodes[i].p[1] - p[1]) < 2) n = i;
+    });
+    if (n >= 0) return n;
+    grid.insertPoint(p[0], p[1], nodes.length);
+    return nodes.push({ p, land: [], own: [], edges: [], ground: [] }) - 1;
+  };
+  const idx = list.map((e) => [e.p0, e.p1].map((p, k) => {
+    const n = node(p), q = nodes[n], h = k ? e.h1 : e.h0;
+    q.ground.push(h);
+    if (onLand(p)) q.land.push(h);
+    if (e.measured) q.own.push(k ? e.y[e.y.length - 1] : e.y[0]);
+    return n;
+  }));
+  const link = (a, b, L) => {
+    const w = 1 / Math.max(1, L);
+    if (a === b) return;
+    nodes[a].edges.push([b, b, 0, w]);
+    nodes[b].edges.push([a, a, 0, w]);
+  };
+  list.forEach((e, i) => {
+    if (!e.measured) link(...idx[i], e.L);
+  });
+  for (const { r, i } of members) {
+    const e = list[i];
+    if (!e) continue;
+    const ends = [r.pts[0], r.pts[r.pts.length - 1]].map((p) => {
+      const n = node(p), { s, L, t } = alongLine(e.r.pts, p);
+      if (!idx[i].includes(n) && t > 1e-6 && t < 1 - 1e-6) {
+        if (e.measured) nodes[n].own.push(e.y[Math.min(e.y.length - 1, Math.round(s / e.step))]);
+        else nodes[n].edges.push([...idx[i], s / L, 4 / Math.max(1, L)]);
+      }
+      return n;
+    });
+    link(...ends, alongLine(r.pts, r.pts[0]).L);
+  }
+  // 高さの手がかりのない行き止まり（並んだ way の、親の線から外れた端）は、つながる先の高さに使わない
+  const known0 = (q) => q.land.length || q.own.length || q.ground.length;
+  for (let again = true; again;) {
+    again = false;
+    for (const q of nodes) {
+      q.edges = q.edges.filter(([a, b]) => !nodes[a].dead && !nodes[b].dead);
+      if (q.dead || known0(q) || new Set(q.edges.flatMap(([a, b]) => [a, b])).size > 1) continue;
+      q.dead = again = true;
+    }
+  }
+  const mean = (v) => v.reduce((s, x) => s + x, 0) / v.length;
+  for (const q of nodes) {
+    q.fixed = q.land.length > 0 || q.own.length > 0 || new Set(q.edges.flatMap(([a, b]) => [a, b])).size < 2;
+    q.h = q.land.length ? mean(q.land) : q.own.length ? mean(q.own) : q.ground.length ? mean(q.ground) : 0;
+  }
+  // 測っていない橋どうしの継ぎ目: つながる先の高さの、長さの逆数の重みの平均になるまで
+  const free = nodes.filter((q) => !q.fixed), known = nodes.filter((q) => q.fixed && known0(q));
+  if (known.length) for (const q of free) q.h = known.reduce((b, o) => (Math.hypot(o.p[0] - q.p[0], o.p[1] - q.p[1]) < Math.hypot(b.p[0] - q.p[0], b.p[1] - q.p[1]) ? o : b)).h;
+  for (let n = 0; n < 200 && free.length; n++) {
+    for (const q of free) {
+      let s = 0, w = 0;
+      for (const [a, b, t, k] of q.edges) {
+        s += (nodes[a].h + (nodes[b].h - nodes[a].h) * t) * k;
+        w += k;
+      }
+      q.h = s / w;
+    }
+  }
+  return idx.map(([a, b]) => [nodes[a].h, nodes[b].h]);
+}
+// 点 p にいちばん近い、折れ線 pts の始点からの長さ s・全長 L・割合 t
+function alongLine(pts, p) {
+  let best = Infinity, s = 0, L = 0;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const c = closestOnSegment(p[0], p[1], ...pts[i], ...pts[i + 1]), l = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+    if (c.d2 < best) {
+      best = c.d2;
+      s = L + c.t * l;
+    }
+    L += l;
+  }
+  return { s, L, t: L > 0 ? s / L : 0 };
 }
 
 // ---- 地形があるときの橋の高さ ----
@@ -440,15 +533,10 @@ export function setupDecks(terrain, roads, proj, waterDepthAt = () => 0) {
     }
     raw.push({ r, y, L, step, p0, p1, h0, h1, measured: !!b });
   }
-  // 両端の高さ: ふつうの道路につながる端は地面（取り付ける道路の高さ）、ほかの橋の端とだけつながる所（高架の続き）は両方の端の平均。
+  // 両端の高さ: ふつうの道路につながる端は地面（取り付ける道路の高さ）。ほかの橋の端とだけつながる所（高架・川の橋の続き）は、
+  // 測った橋面の高さ、測っていない短い橋どうしなら、つながる先の高さを長さで割り振った値（jointHeights）。橋の下の地面は使わない
+  // （Pont Pompidou・Port Saint-Étienne・Pont Garigliano: 継ぎ目が下の線路・運河へ向かって 3〜4 m 沈んでいた）。
   // 差が大きいときは橋の中に長い坂を作る（fitDeckEnds）。どの橋も、端では必ず道路とつながる
-  const ends = [];
-  raw.forEach((e, i) => {
-    ends.push({ i, k: 0, p: e.p0, y: e.y[0] });
-    ends.push({ i, k: 1, p: e.p1, y: e.y[e.y.length - 1] });
-  });
-  const endGrid = new Grid(20);
-  ends.forEach((e, j) => endGrid.insertPoint(e.p[0], e.p[1], j));
   // 橋ではない道路の点（橋の端がふつうの道路につながるか）
   const roadNodes = new Grid(20);
   for (const o of roads) if (!o.bridge && !o.tunnel) for (const q of o.pts) roadNodes.insertPoint(q[0], q[1], q);
@@ -459,22 +547,19 @@ export function setupDecks(terrain, roads, proj, waterDepthAt = () => 0) {
     });
     return hit;
   };
-  const target = (e, i, k) => {
-    const p = k ? e.p1 : e.p0;
-    if (onLand(p)) return k ? e.h1 : e.h0;
-    const mates = [];
-    endGrid.queryPoint(p[0], p[1], 2, (j) => {
-      const o = ends[j];
-      if (o.i !== i && Math.hypot(o.p[0] - p[0], o.p[1] - p[1]) < 2) mates.push(o.y);
-    });
-    if (!mates.length) return k ? e.h1 : e.h0;
-    const own = k ? e.y[e.y.length - 1] : e.y[0];
-    return (own + mates.reduce((s, v) => s + v, 0)) / (mates.length + 1);
-  };
-  const targets = raw.map((e, i) => [target(e, i, 0), target(e, i, 1)]);
+  const members = [];
+  for (const [m, v] of info) if (m !== v.root) members.push({ r: m, i: raw.findIndex((e) => e.r === v.root) });
+  const targets = jointHeights(raw, onLand, members);
   raw.forEach((e, i) => {
     const { r } = e;
-    const y = fitDeckEnds(e.y, e.step, e.L, targets[i][0], targets[i][1]);
+    const [t0, t1] = targets[i], nY = e.y.length;
+    // 測っていない橋は、両端の高さを結ぶ線 + ゆるいアーチ
+    const y = e.measured
+      ? fitDeckEnds(e.y, e.step, e.L, t0, t1, r.type === 'steps' ? { grade: 0.45, minLen: 5 } : undefined) // 歩道橋の階段は急に
+      : e.y.map((_, k) => {
+        const t = nY > 1 ? Math.min(e.L, k * e.step) / (e.L || 1) : 0;
+        return t0 + (t1 - t0) * t + Math.min(1.2, 0.01 * e.L) * 4 * t * (1 - t);
+      });
     const { step, L } = e;
     // 半幅: 並んだ way（歩道橋など）も含めた橋全体
     let half = deckHalf(r);
@@ -659,9 +744,10 @@ function findUnderpassWalls(terrain, roads, inWater) {
     return !hit;
   });
 }
-export function conditionUnderpasses(terrain, roads, inWater = () => false) {
+// skip(x, z): ここには壁を立てない（標高から見つけた掘割りの壁がある所。railbridges.js の nearRailWall）
+export function conditionUnderpasses(terrain, roads, inWater = () => false, { skip = null } = {}) {
   if (!terrain || terrain.flat || !terrain.near) return [];
-  const kept = findUnderpassWalls(terrain, roads, inWater);
+  const kept = findUnderpassWalls(terrain, roads, inWater).filter((w) => !skip || !skip((w.ax + w.bx) / 2, (w.az + w.bz) / 2));
   // 格子点: 壁の前（3 m まで）と壁の裏 UNDER_BACK m を道の高さに下げ、その裏 6 m を壁の上端までそろえる。壁の裏の車道
   // （盛り土の上を通る道。conditionRoads の重み 1）は触らない。下げる方を後に書く（道の側を平らに保つ）
   const g = terrain.near, D = g.data, DAT = terrain.datum, roadW = terrain.roadW;
@@ -725,7 +811,21 @@ export function abutmentWalls(terrain, roads, waterDepthAt = () => 0) {
 }
 
 // 擁壁の形: 道の側の面（ベージュのコンクリートに、上から 0.5 m と 0.83 m の細いテラコッタの帯）、厚さ 0.4 m の笠と裏の面
-const ABUT_COL = { face: T('#cbc2b2'), band: T('#b5654c'), cap: T('#d0ccc4') }; // 利用者の Street View 225619: ベージュのコンクリートに細いテラコッタの帯 2 本
+const ABUT_COL = { face: c3('#d6cbb8', 1.25), band: c3('#b5654c', 1.2), cap: c3('#d9d4ca', 1.2) }; // 利用者の Street View 225619: ベージュのコンクリートに細いテラコッタの帯 2 本
+// 帯のあるコンクリートの面: 上端から下へ、面 0.5 m・帯 0.12 m・面 0.21 m・帯 0.12 m・残りは面（壁が低ければ下端で切る）。
+// a・b: 両端 [x, z]（表が n を向く並び）、ta・tb: 上端、ba・bb: 下端の高さ。模様は打ち放しのコンクリート（4 m で 1 周）
+// bands: false なら帯のない灰色の面
+export function writeBandedConcrete(w, a, b, ta, tb, ba, bb, n, bands = true) {
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, s = (a[0] * (b[0] - a[0]) + a[1] * (b[1] - a[1])) / L;
+  const F = ABUT_COL.face, B = ABUT_COL.band;
+  for (const [d0, d1, color] of bands ? [[0, 0.5, F], [0.5, 0.62, B], [0.62, 0.83, F], [0.83, 0.95, B], [0.95, Infinity, F]] : [[0, Infinity, PLAIN_CONCRETE]]) {
+    const y0a = Math.max(ba, ta - d1), y0b = Math.max(bb, tb - d1), y1a = Math.max(ba, ta - d0), y1b = Math.max(bb, tb - d0);
+    if (y1a <= y0a && y1b <= y0b) continue;
+    w.quad([a[0], y0a, a[1]], [b[0], y0b, b[1]], [b[0], y1b, b[1]], [a[0], y1a, a[1]], n, [s / 4, y0a / 4], [(s + L) / 4, y0b / 4], [(s + L) / 4, y1b / 4], [s / 4, y1a / 4], color);
+  }
+}
+const PLAIN_CONCRETE = c3('#c4bfb5');
+export const CONCRETE_CAP = ABUT_COL.cap;
 export function buildAbutments(list, mats) {
   const w = new MeshWriter();
   for (const q of list) {
@@ -733,20 +833,12 @@ export function buildAbutments(list, mats) {
     const { nx, nz } = q;
     // 表の面（反時計回り）が n を向く並び
     if ((bx - ax) * nz - (bz - az) * nx < 0) [ax, az, at, ab, bx, bz, bt, bb] = [bx, bz, bt, bb, ax, az, at, ab];
-    const L = Math.hypot(bx - ax, bz - az), th = 0.4, px = -nx * th, pz = -nz * th;
-    const face = (y0a, y0b, y1a, y1b, color) => {
-      if (y1a <= y0a && y1b <= y0b) return;
-      w.quad([ax, y0a, az], [bx, y0b, bz], [bx, y1b, bz], [ax, y1a, az], [nx, 0, nz], FLAT_UV, FLAT_UV, FLAT_UV, FLAT_UV, color); // 打ち放しのコンクリート（模様なし）
-    };
-    // 上端から下へ: 面 0.5 m・帯 0.12 m・面 0.21 m・帯 0.12 m・残りは面（壁が低ければ下端で切る）
-    const F = ABUT_COL.face, B = ABUT_COL.band;
-    for (const [d0, d1, color] of [[0, 0.5, F], [0.5, 0.62, B], [0.62, 0.83, F], [0.83, 0.95, B], [0.95, Infinity, F]]) {
-      face(Math.max(ab, at - d1), Math.max(bb, bt - d1), Math.max(ab, at - d0), Math.max(bb, bt - d0), color);
-    }
+    const th = 0.4, px = -nx * th, pz = -nz * th;
+    writeBandedConcrete(w, [ax, az], [bx, bz], at, bt, ab, bb, [nx, 0, nz]);
     w.quad([ax, at, az], [ax + px, at, az + pz], [bx + px, bt, bz + pz], [bx, bt, bz], [0, 1, 0], FLAT_UV, FLAT_UV, FLAT_UV, FLAT_UV, ABUT_COL.cap);
     w.quad([bx + px, bb, bz + pz], [ax + px, ab, az + pz], [ax + px, at, az + pz], [bx + px, bt, bz + pz], [-nx, 0, -nz], FLAT_UV, FLAT_UV, FLAT_UV, FLAT_UV, ABUT_COL.face);
   }
-  const m = new THREE.Mesh(w.toGeometry(), mats.bridge);
+  const m = new THREE.Mesh(w.toGeometry(), mats.concrete || mats.bridge);
   m.castShadow = true;
   m.receiveShadow = true;
   m.name = 'abutments';

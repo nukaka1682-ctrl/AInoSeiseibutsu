@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DATUM, LATTICE, Terrain } from '../../src/world/terrain.js';
 import { conditionRoads } from '../../src/world/terraincond.js';
-import { quayChains, quaySegments, snapPathsToQuays } from '../../src/world/quays.js';
+import { linkQuayEnds, quayChains, quaySegments, snapPathsToQuays } from '../../src/world/quays.js';
 import { clipLines, quayLines, simplifyLine, traceCliffs } from '../../src/data/quaybake.js';
 import { latticeFor } from '../../src/data/terrainbake.js';
 import { MeshWriter } from '../../src/world/meshwriter.js';
@@ -121,6 +121,29 @@ test('岸壁の線分: 橋の下・横切る道で切り、端はすぼめる。
   const out = [road(9, 'footway', 2, [[-20, -4], [-10, -4], [-5, 3], [5, 3], [10, -4], [20, -4]])];
   snapPathsToQuays(out, chains);
   for (const [, z] of out[0].pts) assert.ok(z < -1.5, `z = ${z}`);
+});
+
+test('岸壁の端をつなぐ: 手で決めた岸壁の端と、手前で終わるなぞった線のあいだに壁。高架の路面の幅では手すり壁を立てない', () => {
+  const pt = (x, z, top = 0, bot = -8) => ({ x, z, top, bot, wet: false });
+  const line = (x0, x1, z) => Array.from({ length: Math.round((x1 - x0) / 2.5) + 1 }, (_, i) => pt(x0 + i * 2.5, z));
+  const make = () => quaySegments([{ pts: line(0, 40, 0) }, { pts: line(43, 63, 1), solid: true, spec: {} }]);
+  const len = (list) => list.reduce((s, q) => s + Math.hypot(q.bx - q.ax, q.bz - q.az), 0);
+  const base = make(), segs = linkQuayEnds(make());
+  assert.ok(base.find((q) => q.bx === 40).eb === 0, 'つなぐ前はすぼむ');
+  const link = segs.find((q) => q.ax === 40 && q.bx === 43);
+  assert.ok(link && link.ea === 1 && link.eb === 1 && link.nz > 0.9, 'すき間の壁');
+  assert.equal(segs.find((q) => q.bx === 40).eb, 1, '相手の端のすぼみをなくす');
+  assert.equal(segs[0].ea, 0, '反対の端のすぼみは残る');
+  // 相手のない端は 6 m 延ばしてすぼめる
+  const far = segs.find((q) => q.ax === 63);
+  assert.ok(far && Math.abs(far.bx - 69) < 1e-6 && far.ea === 1 && far.eb === 0);
+  assert.ok(Math.abs(len(segs) - len(base) - Math.hypot(3, 1) - 6) < 1e-6);
+  // 小道が通り抜ける所はつながない
+  const path = { type: 'footway', width: 2, pts: [[41.5, -10], [41.5, 10]] };
+  assert.ok(!linkQuayEnds(make(), [path]).some((q) => q.ax === 40 && q.bx === 43));
+  // 高架の下の擁壁（spec.bridge）: 橋面の幅（車道の半分 + 2 m）の中だけ手すり壁なし
+  const under = quaySegments([{ pts: line(0, 40, 0), solid: true, spec: { bridge: true } }], [{ type: 'primary', width: 10, bridge: true, pts: [[20, -30], [20, 30]] }]);
+  for (const q of under) assert.equal(q.noParapet, Math.abs((q.ax + q.bx) / 2 - 20) < 7, `x = ${(q.ax + q.bx) / 2}`);
 });
 
 test('道のならし: 自転車道・歩道も縦断面でならし、横に傾かない', () => {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MASONRY_NAME, PONT_NEUF, archLayout, archRise, bridgeGroups, bridgeStyle, columns, conditionUnderpasses, pontNeufApproaches, raiseBridgeEnds, wetIntervals } from '../../src/world/bridges.js';
+import { MASONRY_NAME, PONT_NEUF, archLayout, archRise, bridgeGroups, bridgeStyle, columns, conditionUnderpasses, jointHeights, pontNeufApproaches, raiseBridgeEnds, wetIntervals, writeBandedConcrete } from '../../src/world/bridges.js';
 import { fillWaterUnderBridges, unifyWaterLevels } from '../../src/world/parse.js';
 import { pointInRing } from '../../src/geo.js';
 import { bankVertexWidths, naturalHeight, subdivideRing } from '../../src/world/ground.js';
@@ -69,6 +69,40 @@ test('橋: 車道の橋に並ぶ歩道の橋は親にまとめ、アーチは親
   assert.ok(Math.abs(v.extL - 9.8) < 1e-6 && Math.abs(v.extR - 9.8) < 1e-6, `幅 ${v.extL} ${v.extR}`);
   assert.ok(info.onDeck(100, 9));
   assert.ok(!info.onDeck(100, 12));
+  // 縦に続く橋の way（Rue du Pont Guilhemery・Pont Garigliano）は並んだ橋ではない: それぞれが自分の橋
+  const W = [[0, 40], [40, 52], [52, 90]].map(([a, b], i) => ({ id: 10 + i, type: 'secondary', name: 'Pont', width: 12, bridge: true, pts: [[a, 0], [b, 0]] }));
+  const seq = bridgeGroups(W);
+  for (const w of W) assert.equal(seq.get(w).root, w, `続きの way ${w.id}`);
+});
+
+test('橋の継ぎ目の高さ: 道につながる端は地面、橋どうしの継ぎ目は橋の下の地面でなく両側の高さから', () => {
+  const way = (a, b, h0, h1, o = {}) => ({ r: { pts: [a, b] }, p0: a, p1: b, h0, h1, L: Math.hypot(b[0] - a[0], b[1] - a[1]), step: 5, measured: false, ...o });
+  const land = (p) => p[0] < 1 || p[0] > 59;
+  // 5 m の岸から 7 m の岸へ、20 m と 40 m の 2 本の橋。継ぎ目の下の地面は -4 m（運河・線路）
+  const [a, b] = jointHeights([way([0, 0], [20, 0], 5, -4), way([20, 0], [60, 0], -4, 7)], land);
+  assert.ok(a[0] === 5 && b[1] === 7);
+  assert.ok(Math.abs(a[1] - (5 + 2 / 3)) < 0.01 && a[1] === b[0], `継ぎ目 ${a[1]}（長さで割り振る）`);
+  // 測った橋につながる継ぎ目は、測った橋面の高さ
+  const [, c] = jointHeights([way([0, 0], [20, 0], 5, -4, { measured: true, y: [5.2, 5.6, 6, 6.2, 6.4] }), way([20, 0], [60, 0], -4, 7)], land);
+  assert.equal(c[0], 6.4);
+  // 並んだ way の端が親の線の途中にあれば、その継ぎ目は親の橋面の高さ
+  const parent = way([0, 0], [60, 0], 5, 8), side = { pts: [[0, 6], [30, 1]] };
+  const [d, e] = jointHeights([parent, way([30, 1], [30, 40], -4, 7)], (p) => p[0] < 1 || p[0] > 59 || p[1] > 39, [{ r: side, i: 0 }]);
+  assert.deepEqual(d, [5, 8]);
+  assert.ok(e[0] > 6.4 && e[0] < 7, `途中の継ぎ目 ${e[0]}（親の橋面 6.5 m と、つながる岸 7 m のあいだ）`);
+});
+
+test('擁壁の面: 上から 0.5 m と 0.83 m にテラコッタの帯。低い壁は下端で切り、帯なしなら 1 枚', () => {
+  const run = (h, bands) => {
+    const q = [];
+    writeBandedConcrete({ quad: (...a) => q.push({ y: [a[0][1], a[2][1]], color: a[9] }) }, [0, 0], [4, 0], h, h, 0, 0, [0, 0, 1], bands);
+    return q;
+  };
+  const tall = run(5, true);
+  assert.deepEqual(tall.map(({ y }) => y.map((v) => +v.toFixed(2))), [[4.5, 5], [4.38, 4.5], [4.17, 4.38], [4.05, 4.17], [0, 4.05]]);
+  assert.ok(tall[1].color[0] > tall[1].color[1] * 2 && tall[1].color === tall[3].color, '帯は赤い');
+  assert.equal(run(0.6, true).length, 2);
+  assert.equal(run(5, false).length, 1);
 });
 
 test('橋: 側面を縦の短冊で埋める（丸い穴の正方形はよけ、下は石・上はレンガ）', () => {
@@ -245,6 +279,8 @@ test('高架の下の擁壁: 歩道の先に両側の壁を立て、壁の前と
   assert.ok(h(10, 5.2) < 0.05 && h(10, -5.2) < 0.05, '壁の足元は道の高さ（斜面が壁の前に出ない）');
   assert.ok(h(10, 17) > 5.9, '壁の裏の先は盛り土の上');
   assert.equal(terrain.underpass, walls);
+  // 標高から見つけた掘割りの壁（railbridges.js）がある所には立てない
+  assert.equal(conditionUnderpasses(terrain, [road, mw], () => false, { skip: () => true }).length, 0);
 });
 
 test('ポン・ヌフの取り付け道路: 橋の両端から、同じ名前の橋でない車道をほかの道が交わる所までたどる', () => {
@@ -288,4 +324,13 @@ test('橋の端の地面: 測った橋面より低い端（橋でない道につ
   // 橋でない道につながらない端（橋の続き）は上げない
   for (let k = 0; k < data.length; k++) data[k] = DAT;
   assert.equal(raiseBridgeEnds(terrain, [bridge], proj).length, 0);
+  // 階段で上がる歩道橋の端は、下の地面のまま
+  const stairs = { id: 4, type: 'steps', width: 2, bridge: true, pts: [[0, -60], [0, -70]] };
+  const foot = [stairs, bridge, { ...north, pts: [[0, -100], [0, -60]] }];
+  assert.equal(raiseBridgeEnds(terrain, foot, proj).length, 0);
+  // hold（線路の上の重み）が 0 の格子点は上げない
+  const hold = new Float32Array(cols * rows).fill(1);
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (-100 + c * 5 > 4) hold[r * cols + c] = 0;
+  raiseBridgeEnds(terrain, [bridge, north], proj, { hold });
+  assert.ok(Math.abs(h(0, -60) - 6) < 1e-6 && h(5, -60) === 0, '線路の側は元の高さ');
 });

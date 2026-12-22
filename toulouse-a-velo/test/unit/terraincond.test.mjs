@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DATUM, LATTICE, Terrain } from '../../src/world/terrain.js';
-import { cleanProfile, conditionRoads, despike, extendHeights, fitDeckEnds, segmentsCross, sharpenQuays, sinkRiverBeds, WALK_DEF } from '../../src/world/terraincond.js';
+import { cleanProfile, conditionRoads, despike, extendHeights, fitDeckEnds, levelBridgeEnd, segmentsCross, sharpenQuays, sinkRiverBeds, WALK_DEF } from '../../src/world/terraincond.js';
 import { DECK_TOP, deckEdgeBlocked, surfaceFns } from '../../src/world/terrain.js';
 import { abutmentWalls, setupDecks } from '../../src/world/bridges.js';
 import { latticeFor } from '../../src/data/terrainbake.js';
@@ -89,6 +89,39 @@ test('車道の縦断面: 道の横は水平、地形モデルのでこぼこは
   }
   // 道から離れた所はそのまま
   assert.ok(Math.abs(T.h(0, 60) - (-0.15 * 60 + Math.sin(0))) < 0.05);
+});
+
+test('橋につながる道の端: 橋台のきわで下の地面へなまった高さを、その先の勾配を延ばした高さに戻す', () => {
+  // Pont Montaudran: 端から 0・3・6・9 m で 3.0・3.4・5.1・5.4 m
+  const S = [3.0, 3.4, 5.1, 5.4, 5.4, 5.4, 5.4, 5.4].map((h, i) => ({ s: i * 3, h }));
+  assert.equal(levelBridgeEnd(S), 2);
+  assert.deepEqual(S.map((p) => +p.h.toFixed(2)), [5.4, 5.4, 5.1, 5.4, 5.4, 5.4, 5.4, 5.4]);
+  // 短い道（8 m）は長さの 6 割の所の高さから
+  const short = [2.8, 3.6, 4.4, 5.1, 5.1].map((h, i) => ({ s: i * 2, h }));
+  assert.equal(levelBridgeEnd(short), 3);
+  assert.ok(short.every((p) => Math.abs(p.h - 5.1) < 1e-9));
+  // 坂の続きはそのまま（勾配を延ばす）、高い端も触らない
+  const ramp = [0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4].map((h, i) => ({ s: i * 3, h }));
+  assert.equal(levelBridgeEnd(ramp), 0);
+  assert.equal(levelBridgeEnd([4, 3, 2, 2, 2, 2, 2, 2].map((h, i) => ({ s: i * 3, h }))), 0);
+  // 道の縦断面として: 橋の端だけ 2 m 沈んだ通り
+  const T = synth((x) => DATUM + 5 - 2.4 * Math.max(0, 1 - Math.max(0, x) / 7));
+  const roads = [{ type: 'secondary', width: 8, pts: [[0, 0], [150, 0]], bridge: false, tunnel: false, layer: 0 }, { type: 'secondary', width: 8, pts: [[-40, 0], [0, 0]], bridge: true, tunnel: false, layer: 1 }];
+  conditionRoads(T, roads);
+  assert.ok(T.h(2, 0) > 4.7, `橋の端 ${T.h(2, 0)}`);
+});
+
+test('車道の高さは線路の上へ広げない（hold）', () => {
+  // 道は z = 0、線路は z = 9 の 4 m 下の切り通し
+  const elev = (x, z) => DATUM + (z > 6 ? -4 : 0), roads = [{ type: 'secondary', width: 8, pts: [[-150, 0], [150, 0]], bridge: false, tunnel: false, layer: 0 }];
+  const A = synth(elev), B = synth(elev);
+  const g = B.near, hold = new Float32Array(g.cols * g.rows).fill(1);
+  for (let r = 0; r < g.rows; r++) for (let c = 0; c < g.cols; c++) if ((r - g.bz) / g.az > 6) hold[r * g.cols + c] = 0;
+  conditionRoads(A, roads);
+  conditionRoads(B, roads, () => false, { hold });
+  assert.ok(A.h(0, 10) > -3.5, '重みがなければ道の高さが広がる');
+  assert.ok(Math.abs(B.h(0, 11) + 4) < 0.05, `切り通しの底はそのまま: ${B.h(0, 11)}`);
+  assert.ok(Math.abs(B.h(0, 0)) < 0.1);
 });
 
 test('岸壁: なまった斜面を 1 マスの段差に戻し、下の段に向いた壁の線を返す', () => {

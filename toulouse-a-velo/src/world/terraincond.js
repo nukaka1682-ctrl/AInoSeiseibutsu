@@ -63,11 +63,23 @@ function barrierTest(g, segs, reach) {
 //  3. 車道の芯: 幅の半分 + 1 m までの格子点を車道の高さに（重なる道は重みで平均）
 // barrier: [{ ax, az, bx, bz }] 擁壁・岸壁の線。格子点と道（いちばん近い点）の間にこの線があれば、その道の高さを格子点に広げない
 // （盛り土の斜路の路肩が壁の外の地面まで持ち上げて、壁の外に灰色の丘ができていた。Rue du Pont Saint-Pierre）
-export function conditionRoads(terrain, roads, inWater = () => false, { window = 15, fringe = 6, shoulder = 6.1, pathShoulder = 4.5, pathFringe = 4, paths = true, barrier = [] } = {}) {
+// hold: 格子点ごとの重み（0〜1。railbridges.js の railHold）。車道の芯の外へ道の高さを広げる強さに掛ける。線路の上は 0
+// （隣を走る道の高さが線路に広がり、切り通しが 10 m 埋まったり、盛り土が道の高さまで崩れたりしていた）
+export function conditionRoads(terrain, roads, inWater = () => false, { window = 15, fringe = 6, shoulder = 6.1, pathShoulder = 4.5, pathFringe = 4, paths = true, barrier = [], hold = null } = {}) {
   if (!terrain || terrain.flat) return 0;
   const g = terrain.near, D = g.data, cols = g.cols, rows = g.rows;
   const DAT = terrain.datum;
   const blocked = barrierTest(g, barrier, shoulder + fringe + 12);
+  // 橋（階段の歩道橋を除く）の端
+  const bridgeEnds = new Grid(20);
+  for (const r of roads) if (r.bridge && !r.tunnel && r.type !== 'steps' && r.pts?.length > 1) for (const p of [r.pts[0], r.pts[r.pts.length - 1]]) bridgeEnds.insertPoint(p[0], p[1], p);
+  const atBridge = (p) => {
+    let hit = false;
+    bridgeEnds.queryPoint(p[0], p[1], 0.8, (q) => {
+      if (Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.8) hit = true;
+    });
+    return hit;
+  };
   // 縦断面（元の地面から。格子に書く前に全部の道を測る）
   const profile = (r) => {
     const S = samplePolyline(r.pts, 5);
@@ -88,6 +100,8 @@ export function conditionRoads(terrain, roads, inWater = () => false, { window =
         S[i].h = A && B ? A.h + ((B.h - A.h) * (S[i].s - A.s)) / Math.max(1e-6, B.s - A.s) : (A || B).h;
       }
     }
+    if (r.pts.length > 1 && atBridge(r.pts[0])) levelBridgeEnd(S);
+    if (r.pts.length > 1 && atBridge(r.pts[r.pts.length - 1])) levelBridgeEnd(S.map((p) => ({ q: p, s: S[S.length - 1].s - p.s })).reverse(), (p) => p.q);
     // 前後 ±window m の三角の重みの平均（道の端では窓が片側だけになる）
     const ys = S.map((p, i) => {
       let sw = 0, sy = 0;
@@ -135,7 +149,8 @@ export function conditionRoads(terrain, roads, inWater = () => false, { window =
             if (d >= outer) continue;
             const k = rr * cols + cc;
             if (blocked && blocked(k, nodeX(g, cc), z, c.x, c.z)) continue;
-            const w = d <= inner ? 1 : 1 - smooth01((d - inner) / fr);
+            const w = d <= inner ? 1 : (1 - smooth01((d - inner) / fr)) * (hold ? hold[k] : 1);
+            if (w <= 0) continue;
             const pw = w * w * wid2;
             sumW[k] += pw;
             sumY[k] += pw * (ys[i] + (ys[i + 1] - ys[i]) * c.t);
@@ -181,7 +196,7 @@ export function conditionRoads(terrain, roads, inWater = () => false, { window =
     for (let k = 0; k < D.length; k++) {
       const d = sumW[k];
       if (d === Infinity || Number.isNaN(D[k])) continue;
-      D[k] += (sumY[k] + DAT - D[k]) * (d <= pathShoulder ? 1 : 1 - smooth01((d - pathShoulder) / pathFringe));
+      D[k] += (sumY[k] + DAT - D[k]) * (d <= pathShoulder ? 1 : 1 - smooth01((d - pathShoulder) / pathFringe)) * (hold && d > 0 ? hold[k] : 1);
       maxW[k] = d <= 0 ? 1 : d < 2 ? 1 - d / 2 : 0;
     }
   }
@@ -191,7 +206,7 @@ export function conditionRoads(terrain, roads, inWater = () => false, { window =
     for (let k = 0; k < D.length; k++) {
       const d = sumW[k];
       if (d === Infinity || Number.isNaN(D[k])) continue;
-      const w = (d <= shoulder ? 1 : 1 - smooth01((d - shoulder) / fringe)) * (1 - maxW[k]);
+      const w = (d <= shoulder ? 1 : 1 - smooth01((d - shoulder) / fringe)) * (1 - maxW[k]) * (hold && d > 0 ? hold[k] : 1);
       D[k] += (sumY[k] + DAT - D[k]) * w;
     }
   }
@@ -203,6 +218,24 @@ export function conditionRoads(terrain, roads, inWater = () => false, { window =
   apply();
   terrain.roadW = maxW; // 車道の重み（1: 車道の上、0: 関係なし）。sharpenQuays・despike が車道を避けるのに使う
   return cars.length;
+}
+// 橋につながる道の端（S: 橋の端からの順の点 { s, h }）。地形モデルは橋を取り除いた面なので、橋台のきわの 5〜8 m は橋の下の低い
+// 地面へなまっている（Pont Montaudran: 端から 0・3・6・9 m で 3.0・3.4・5.1・5.4 m。通りも橋も 5.4 m なのに、端で 2 m 沈んでいた）。
+// 端から 9 m までの点が、9〜20 m の点の勾配を延ばした高さより 0.4 m 以上低ければ、その高さにする（短い道は長さの 6 割の所から:
+// Port Saint-Sauveur の角の 8 m の道）
+export function levelBridgeEnd(S, of = (p) => p, { from = 9, to = 19, drop = 0.4, slope = 0.1 } = {}) {
+  const near = Math.min(from, S[S.length - 1].s * 0.6), i = S.findIndex((p) => p.s >= near);
+  if (i < 1) return 0;
+  const j = Math.max(i, S.findIndex((p) => p.s >= to) < 0 ? S.length - 1 : S.findIndex((p) => p.s >= to));
+  const A = S[i], B = S[j], g = B.s - A.s > 4 ? Math.max(-slope, Math.min(slope, (of(A).h - of(B).h) / (B.s - A.s))) : 0;
+  let n = 0;
+  for (let k = 0; k < i; k++) {
+    const y = of(A).h + g * (A.s - S[k].s);
+    if (of(S[k]).h > y - drop) continue;
+    of(S[k]).h = y;
+    n++;
+  }
+  return n;
 }
 // 高速道路とそのランプもならす（走れないが、盛り土の上の路面が 5 m の格子のままだと波打って見える）
 const MOTOR_TYPES = new Set(['motorway', 'motorway_link']);

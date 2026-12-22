@@ -66,7 +66,7 @@ export function quaySegments(chains, roads = [], { minLen = 6, taper = 6, crossS
     if (n < 1) continue;
     const S = [0];
     for (let i = 0; i < n; i++) S.push(S[i] + Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].z - pts[i].z));
-    const cut = new Uint8Array(n);
+    const cut = new Uint8Array(n), deck = new Uint8Array(n);
     const cutAround = (s, half) => {
       for (let i = 0; i < n; i++) if (S[i + 1] > s - half && S[i] < s + half) cut[i] = 1;
     };
@@ -78,7 +78,11 @@ export function quaySegments(chains, roads = [], { minLen = 6, taper = 6, crossS
         if (seen.has(k)) return;
         seen.add(k);
         const r = rsegs[k];
-        if (r.under && spec?.bridge) return; // 高架の下の擁壁
+        if (r.under && spec?.bridge) { // 高架の下の擁壁: 切らない。橋面の幅の中では手すり壁だけなくす（高架の路面を横切っていた）
+          const lim = r.half + (r.car ? 2 : 0.3);
+          if (closestOnSegment(mx, mz, r.ax, r.az, r.bx, r.bz).d2 < lim * lim) deck[i] = 1;
+          return;
+        }
         if (r.tunnel) return; // 地下道は壁の下をくぐる（壁を切らない。Pont Saint-Pierre の取り付けの下の車の地下道）
         if (r.under) {
           const lim = r.half + 1;
@@ -107,11 +111,69 @@ export function quaySegments(chains, roads = [], { minLen = 6, taper = 6, crossS
           if (L < 1e-6) continue;
           out.push({
             ax: a.x, az: a.z, bx: b.x, bz: b.z, nx: -(b.z - a.z) / L, nz: (b.x - a.x) / L,
-            at: a.top, bt: b.top, ab: a.bot, bb: b.bot, ea: Math.max(0, e(S[k])), eb: Math.max(0, e(S[k + 1])), wet: a.wet && b.wet, stone: !!spec?.stone, plain: !!spec?.plain, noParapet: spec?.parapet === false,
+            at: a.top, bt: b.top, ab: a.bot, bb: b.bot, ea: Math.max(0, e(S[k])), eb: Math.max(0, e(S[k + 1])), wet: a.wet && b.wet, stone: !!spec?.stone, concrete: !!spec?.concrete, plain: !!spec?.plain, noParapet: spec?.parapet === false || !!deck[k],
           });
         }
       }
       i = j;
+    }
+  }
+  return out;
+}
+
+// 段のついたまま終わる壁の端（手で決めた岸壁の端。すぼめない）を、続く壁の線につなぐ。なぞった線は手で決めた岸壁の 1〜5 m 手前で
+// 終わる（すぼむ）ので、そのあいだは、両側を上の段と下の段に切った地面が閉じず、地面に穴が開いていた。
+// - reach m 以内に向かい合う端（終わり → はじまり）があれば、まっすぐな壁でつなぎ、相手の端のすぼみをなくす
+// - なければ、壁の向きに taper m 延ばして段をすぼめる
+// どちらも、地面の道が横切る所にはしない。segs（quaySegments の返り値）の重みを書き換え、足した線分も含む一覧を返す
+export function linkQuayEnds(segs, roads = [], { reach = 6, taper = 6 } = {}) {
+  const key = (x, z) => `${Math.round(x * 10)},${Math.round(z * 10)}`, starts = new Map(), ends = new Map(), tips = [];
+  segs.forEach((q, i) => {
+    starts.set(key(q.ax, q.az), i);
+    ends.set(key(q.bx, q.bz), i);
+  });
+  segs.forEach((q, i) => {
+    if (!ends.has(key(q.ax, q.az))) tips.push({ i, e: 0, x: q.ax, z: q.az, top: q.at, bot: q.ab, w: q.ea ?? 1 });
+    if (!starts.has(key(q.bx, q.bz))) tips.push({ i, e: 1, x: q.bx, z: q.bz, top: q.bt, bot: q.bb, w: q.eb ?? 1 });
+  });
+  const crossed = (a, b) => roads.some((r) => !r.bridge && !r.tunnel && r.pts && r.pts.some((p, i) => i && crossing(a.x, a.z, b.x, b.z, ...r.pts[i - 1], ...p)));
+  // 端 t のすぼみをなくす（線の反対の端のすぼみは残す）
+  const unTaper = (t) => {
+    const run = [];
+    for (let i = t.i, d = 0; i != null && d < 2 * taper;) {
+      const q = segs[i], L = Math.hypot(q.bx - q.ax, q.bz - q.az);
+      run.push([q, d, d + L]);
+      d += L;
+      i = t.e ? ends.get(key(q.ax, q.az)) : starts.get(key(q.bx, q.bz));
+      if (i == null) run.end = (t.e ? q.ea : q.eb) < 0.5 ? d : null; // 反対の端もすぼむ
+    }
+    const w = (d) => (run.end == null ? 1 : Math.max(0, Math.min(1, (run.end - d) / taper)));
+    for (const [q, d0, d1] of run) {
+      q[t.e ? 'eb' : 'ea'] = Math.max(q[t.e ? 'eb' : 'ea'], w(d0));
+      q[t.e ? 'ea' : 'eb'] = Math.max(q[t.e ? 'ea' : 'eb'], w(d1));
+    }
+  };
+  const piece = (q, a, b, ea, eb) => {
+    const L = Math.hypot(b.x - a.x, b.z - a.z);
+    return { ...q, ax: a.x, az: a.z, bx: b.x, bz: b.z, nx: -(b.z - a.z) / L, nz: (b.x - a.x) / L, at: a.top, bt: b.top, ab: a.bot, bb: b.bot, ea, eb };
+  };
+  const out = segs.slice(), used = new Set();
+  for (const t of tips) {
+    if (t.w < 0.5 || t.top - t.bot < 0.6 || used.has(t)) continue;
+    let best = null;
+    for (const o of tips) {
+      if (o === t || o.e === t.e || used.has(o)) continue;
+      const d = Math.hypot(o.x - t.x, o.z - t.z);
+      if (d <= reach && d > 0.2 && (!best || d < best.d)) best = { o, d };
+    }
+    const q = segs[t.i];
+    if (best && !crossed(t, best.o)) {
+      used.add(t).add(best.o);
+      if (best.o.w < 0.5) unTaper(best.o);
+      out.push(t.e ? piece(q, t, best.o, 1, 1) : piece(q, best.o, t, 1, 1));
+    } else {
+      const L = Math.hypot(q.bx - q.ax, q.bz - q.az), k = (t.e ? taper : -taper) / L, far = { ...t, x: t.x + (q.bx - q.ax) * k, z: t.z + (q.bz - q.az) * k };
+      if (!crossed(t, far)) out.push(t.e ? piece(q, t, far, 1, 0) : piece(q, far, t, 0, 1));
     }
   }
   return out;
@@ -378,10 +440,10 @@ export const MANUAL_QUAYS = [
   // Purpan の A620 の高架の下（利用者の指摘とストリートビュー 225619・航空写真・0.5 m の地形モデル）: Avenue de Grande-Bretagne は
   // 高速道路の盛り土を、両側が垂直のコンクリートの擁壁の切り通しで平らにくぐる。地形モデルは高架の下を補間するので、
   // 道が盛り土に埋まって波打ち、高架と地面がひと続きの丘になっていた。2 本の擁壁の線（向かい合う）のあいだを道の高さに平らにする。
-  // low: 'ground' = 下の段は壁の前の地面のいちばん低い所の高さ。bridge: 橋の下でも壁を立てる。stone: 淡い石・コンクリートの壁。
+  // low: 'ground' = 下の段は壁の前の地面のいちばん低い所の高さ。bridge: 橋の下でも壁を立てる。concrete: テラコッタの帯のあるコンクリートの壁。
   // taper: 両端は段の高さをすぼめる（盛り土の斜面へつながる）。plain: 壁の前を河岸の石の板の舗装にしない
-  { id: 'a620-nord', line: [[43.605438, 1.403276], [43.604897, 1.404291]], low: 'ground', front: 21, back: 12, bridge: true, stone: true, taper: true, plain: true },
-  { id: 'a620-sud', line: [[43.604692, 1.404306], [43.605222, 1.402993]], low: 'ground', front: 21, back: 12, bridge: true, stone: true, taper: true, plain: true },
+  { id: 'a620-nord', line: [[43.605438, 1.403276], [43.604897, 1.404291]], low: 'ground', front: 21, back: 12, bridge: true, concrete: true, taper: true, plain: true },
+  { id: 'a620-sud', line: [[43.604692, 1.404306], [43.605222, 1.402993]], low: 'ground', front: 21, back: 12, bridge: true, concrete: true, taper: true, plain: true },
   // 北の端はガロネットの口（昔の川の支流）: 河岸の道は橋（Pont du Halage de Tounis）で口を渡るが、地図では地面の道で、
   // 8 m 下の谷へ落ち込んでいた。壁を口の前もまっすぐ通し、壁の裏 13 m（道の幅）を河岸の高さまで埋める（raiseRoads: 車道の下も）。
   // topWin: 上の段の高さを前後 ±35 m の高い方（上から 1/4 の値）で決める（谷の所でも両側の河岸の高さ）
@@ -420,6 +482,10 @@ export function manualChains(proj, step = 2.5) {
     return { pts, solid: true, spec: m };
   });
 }
+
+// 高架の下の擁壁（A620。spec.bridge）の線 [[x, z, null]…]。地図の高架の端が壁より道の側にあると、続く道が壁を切り、橋の端が
+// 斜面になるので、railbridges.js の extendRailBridges で橋を壁の外まで延ばす（橋のはじまりを写真で決めた early の壁は除く）
+export const underBridgeLines = (chains) => chains.filter(({ spec }) => spec.bridge && !spec.early).map(({ pts }) => pts.map((p) => [p.x, p.z, null]));
 
 // 点 (x, z) が、手で決めた岸壁の線のそば（線の両端より内側で、前 front + 2 m・裏 back m 以内）か。
 // 地形モデルからなぞった線のうち、ここに入る部分は使わない。距離は折れ線のいちばん近い区間から測る（flattenManualQuays と同じ）。

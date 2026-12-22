@@ -81,11 +81,15 @@ function shade(hex, k) {
   return `rgb(${Math.min(255, Math.round(c.r * 255 * k))},${Math.min(255, Math.round(c.g * 255 * k))},${Math.min(255, Math.round(c.b * 255 * k))})`;
 }
 
-// 窓のない壁（教会・切妻部分・隣と接する壁など）。色は頂点カラーで付けるので、明るさの模様だけ（4 m で 1 周）
+// 窓のない壁（教会・切妻部分・隣と接する壁など）。色は頂点カラーで付けるので、明るさの模様だけ（4 m で 1 周）。
+// 真ん中の 2×2 画素（1.6 cm の点）は白: 模様のない面（打ち放しのコンクリート・手すり。UV が (0.5, 0.5) の 1 点だけの面）は、
+// 頂点カラーの色がそのまま出る（たまたま暗いレンガの点に当たり、コンクリートが茶色く暗くなっていた）
 export function makePlainWallTexture() {
   const S = 512;
   const [c, ctx] = canvas(S, S);
   brickWall(ctx, S, S, S / 4, mulberry32(11), { bricks: ['#d8d0cc', '#cfc4bf', '#e2dad5', '#c6bbb5', '#ddd2c9'], mortar: '#fffaf2', grain: 0.12 });
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(S / 2 - 1, S / 2 - 1, 2, 2);
   return toTexture(c);
 }
 

@@ -7,6 +7,8 @@ public/data/*.json
 !public/data/toulouse-metro-osm.json
 # 本物の線路の線形（OpenStreetMap と IGN。scripts/metro-tracks.mjs で作る。小さいので Git に入れる）
 !public/data/toulouse-metro-tracks.json
+# 鉄道の擁壁と橋・大通りの掘割り（IGN の 0.5 m の標高モデル。fetch-data の --rail で作る。小さいので Git に入れる）
+!public/data/toulouse-rail.json
 public/data/*-tiles/
 public/data/*-terrain.bin
 .vite-cache/

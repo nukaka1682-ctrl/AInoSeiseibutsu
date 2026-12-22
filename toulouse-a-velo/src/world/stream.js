@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { Grid, pointInPolygon, pointInRing } from '../geo.js';
 import { CAR_ROADS, parkPavilions, parseOsm } from './parse.js';
-import { manualChains, nearManualQuay, quayChains, snapPathsToQuays } from './quays.js';
+import { manualChains, nearManualQuay, quayChains, snapPathsToQuays, underBridgeLines } from './quays.js';
 let photoQuays = null;
 const PHOTO_QUAYS = (proj) => (photoQuays && photoQuays.proj === proj ? photoQuays.list : (photoQuays = { proj, list: manualChains(proj) }).list);
 const steepFn = (T) => (x, z) => Math.hypot(T.h(x + 2, z) - T.h(x - 2, z), T.h(x, z + 2) - T.h(x, z - 2)) > 0.45; // 急な斜面（assemble.js の steepAt と同じ）
@@ -29,6 +29,7 @@ import { buildGroundBase, buildGroundDetailAsync, makeWaterTest } from './ground
 import { POST_HIT, planStreets } from './streets.js';
 import { greySquareTest, historicCoreTest, oldTownTest, pavedQuayTest } from '../config.js';
 import { buildAbutments, makeDeckTest, setupDecks } from './bridges.js';
+import { buildRailWorks, extendRailBridges, railWallChains, retainingWallTest } from './railbridges.js';
 import { FLAT_TERRAIN, surfaceFns, waterPass } from './terrain.js';
 import { buildTerrainTile } from './terrainmesh.js';
 import { buildCoverMesh, quayGroundTest } from './cover.js';
@@ -51,7 +52,8 @@ export async function assembleStreamWorld({ base, bbox, presetId, buildingMats, 
   await pause();
   const parsed = parseOsm(base.osm, proj, rect, []);
   addLiftKiosks(terrain.metroRaw); // メトロのエレベーターの地上の小屋（LiDAR で階段が見つからない駅）
-  if (terrain.quayLines) snapPathsToQuays(parsed.roads, quayChains(terrain.quayLines, proj).filter((c) => !c.pts.every((q) => nearManualQuay(PHOTO_QUAYS(proj), q.x, q.z))).concat(PHOTO_QUAYS(proj))); // 岸壁に沿う小道を壁のどちらか側へ（assemble.js と同じ）
+  if (terrain.quayLines) snapPathsToQuays(parsed.roads, quayChains(terrain.quayLines, proj).filter((c) => !c.pts.every((q) => nearManualQuay(PHOTO_QUAYS(proj), q.x, q.z))).concat(PHOTO_QUAYS(proj), railWallChains(terrain.railRaw, proj))); // 岸壁に沿う小道を壁のどちらか側へ（assemble.js と同じ）
+  extendRailBridges(parsed.roads, terrain.railRaw, proj, terrain.profiles, { lines: terrain.quayLines ? underBridgeLines(PHOTO_QUAYS(proj)) : [] }); // 線路の切り通しをまたぐ橋の端を壁の外まで
   progress('道路網を作成中…', 0.3);
   await pause();
   const roadnet = new RoadNetwork(parsed.roads);
@@ -65,6 +67,7 @@ export async function assembleStreamWorld({ base, bbox, presetId, buildingMats, 
   group.add(ground.group);
   setupDecks(terrain, parsed.roads, proj, ground.waterDepthAt); // 橋の縦断面
   if (terrain.abutments?.length) group.add(buildAbutments(terrain.abutments, groundMats)); // 高架の下の擁壁
+  if (terrain.rail) group.add(buildRailWorks(terrain, groundMats, (x, z) => ground.waterDepthAt(x, z) > 0)); // 鉄道の擁壁・橋・柵
   const inWater = makeWaterTest(parsed.areas);
 
   progress('名所を探しています…', 0.7);
@@ -240,7 +243,9 @@ class TileStreamer {
     parkPavilions(context, this.parsed.areas);
     const group = new THREE.Group();
     group.name = `tile-${t.key}`;
-    const lidarWalls = gardenWalls(clearNamedAreas(clearEntrances(clearRoads(tameWalls(projectWalls(data.walls, this.proj), buildings.concat(context)), (x, z) => this.roadnet.onRoad(x, z, 0.3)), this.terrain.metro || []), this.parsed.areas, this.proj), this.inOldTown);
+    // LiDAR は擁壁の段も高い塀に見えるので、擁壁（railbridges.js）のそばの塀は使わない
+    const onWall = (this.retainingWall ||= retainingWallTest(this.terrain.railRaw, this.proj));
+    const lidarWalls = gardenWalls(clearNamedAreas(clearEntrances(clearRoads(tameWalls(projectWalls(data.walls, this.proj), buildings.concat(context)), (x, z) => this.roadnet.onRoad(x, z, 0.3) || onWall(x, z)), this.terrain.metro || []), this.parsed.areas, this.proj), this.inOldTown);
     // 郊外の家の前の低い塀と門（LiDAR に写らない。隣のタイルの家も見て、中点がこのタイルに入る区間だけ）
     const front = frontWalls(buildings.concat(context), this.roadnet, { inOld: this.inOldTown, existing: lidarWalls, bounds: B });
     const walls = lidarWalls.concat(front, fixedWalls(this.proj, B), cemeteryWalls(this.parsed.areas, this.proj, B, (x, z) => this.roadnet.onRoad(x, z, 0.3)));
@@ -282,7 +287,7 @@ class TileStreamer {
     const cw = new CollisionWorld({ minX: B.minX - 80, maxX: B.maxX + 80, minZ: B.minZ - 80, maxZ: B.maxZ + 80 });
     group.add(buildEnclosures(walls, this.materials, cw, T));
     for (const [x, z] of ground.posts) if (!this.roadnet.onRoad(x, z, 0.3)) cw.addCircle(x, z, POST_HIT); // 横断歩道の脇の車止め（小道の線の上は見た目だけ）
-    for (const q of [...(T.quayWalls || []), ...(T.abutments || [])]) {
+    for (const q of [...(T.quayWalls || []), ...(T.abutments || []), ...(T.rail?.fenceSegs || []), ...(T.floodSegs || [])]) {
       if (q.noParapet) continue; // 手すり壁のない壁（橋面の下の橋台）は当たり判定にしない（上の橋面を走る自転車を止めていた）
       const mx = (q.ax + q.bx) / 2, mz = (q.az + q.bz) / 2;
       if (mx >= B.minX && mx < B.maxX && mz >= B.minZ && mz < B.maxZ) cw.addSegment(q.ax, q.az, q.bx, q.bz); // 岸壁・高架の下の擁壁（タイルに中点が入る壁だけ）

@@ -12,9 +12,11 @@
 //   npm run fetch-data -- toulouse --resume  # 途中で止まった取得の続き（今の形式で保存済みのタイルは取得し直さない）
 //   npm run fetch-data -- all --terrain   # 地形（<preset>-terrain.bin）だけ作り直す（保存済みの <preset>.json を使う）
 //   npm run fetch-data -- all --metro     # メトロの出入口（<preset>-metro.json）だけ作り直す
+//   npm run fetch-data -- toulouse --rail # 鉄道の擁壁と橋・大通りの掘割り（toulouse-rail.json）だけ作り直す
 //
 // どのプリセットも最後に地形（LiDAR HD の地形モデルの 5 m の格子・水面の高さ・橋の縦断面）を <preset>-terrain.bin に、
-// メトロの駅の出入口（LiDAR の地形モデルの吹き抜けの穴）を <preset>-metro.json に保存する
+// メトロの駅の出入口（LiDAR の地形モデルの吹き抜けの穴）を <preset>-metro.json に保存する。トゥールーズ全体（toulouse）では、
+// 鉄道の切り通しの擁壁・通りの上を渡る桁・大通りが橋の下をくぐる掘割りの壁も toulouse-rail.json に（ほかのエリアもこれを使う）
 //
 // 塀と木は、地籍（敷地の境界）と LiDAR HD の表面モデルから見つける（src/data/walls.js）。
 // 地面の覆い（公道・敷地の中・芝生・木の下）は、さらに赤外線航空写真の植生指数を使う（src/data/cover.js）。
@@ -37,6 +39,7 @@ import { bakeTerrain } from '../src/data/terrainbake.js';
 import { DATUM, Terrain, encodeTerrain } from '../src/world/terrain.js';
 import { fetchReverseKeys } from '../src/data/oneway.js';
 import { fetchMetroEntrances } from '../src/data/metro.js';
+import { bakeRail } from '../src/data/railbake.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -45,6 +48,7 @@ const resume = args.includes('--resume');
 const terrainOnly = args.includes('--terrain');
 const onewayOnly = args.includes('--oneway');
 const metroOnly = args.includes('--metro');
+const railOnly = args.includes('--rail');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const arg = args.find((a) => !a.startsWith('--')) || DEFAULT_AREA;
 const ids = arg === 'all' ? Object.keys(AREA_PRESETS) : [arg];
@@ -66,6 +70,10 @@ for (const id of ids) {
     await bakeMetroFile(id, bbox);
     continue;
   }
+  if (railOnly) {
+    await bakeRailFile(id, bbox);
+    continue;
+  }
   // 逆向きの一方通行の一覧（IGN の 'Sens inverse'。src/data/oneway.js）。古い形式の地図データを直すのに使う
   await bakeOneway(id, bbox);
   if (onewayOnly) continue;
@@ -73,6 +81,7 @@ for (const id of ids) {
     await bakeStream(id, bbox);
     await bakeTerrainFile(id, bbox);
     await bakeMetroFile(id, bbox);
+    await bakeRailFile(id, bbox);
     continue;
   }
   let last = '';
@@ -130,6 +139,31 @@ async function bakeMetroFile(id, bbox) {
     console.log(`  保存: ${out}（駅 ${r.stations.length}、メトロの出入口 ${r.entrances.length - ramps}、地下駐車場 ${r.parkings.length} の坂 ${ramps}）`);
   } catch (err) {
     console.log(`  メトロの出入口を取得できませんでした: ${err.message}`);
+  }
+}
+
+// 鉄道の擁壁と橋・大通りの掘割り（src/data/railbake.js。保存済みの地図データの線路と道に沿って、0.5 m の標高モデルから）。
+// 失敗してもほかのデータは残す
+async function bakeRailFile(id, bbox) {
+  try {
+    const base = JSON.parse(await readFile(join(root, 'public', 'data', `${id}.json`), 'utf8'));
+    const { proj, rect } = areaFrame(bbox);
+    const parsed = parseOsm(base.osm, proj, rect, []);
+    let last = '';
+    const t0 = Date.now();
+    const r = await bakeRail({
+      parsed, proj,
+      onStatus: (t) => {
+        if (t !== last) process.stdout.write(`\r  鉄道: ${t}`.padEnd(70));
+        last = t;
+      },
+    });
+    const out = join(root, 'public', 'data', `${id}-rail.json`), json = JSON.stringify(r);
+    await writeFile(out, json);
+    const n = (k) => r.walls.filter((w) => w.kind === k).length;
+    console.log(`\n  保存: ${out}（${(json.length / 1024).toFixed(0)} kB、切り通しの壁 ${n('cut')}、盛り土の壁 ${n('fill')}、掘割りの壁 ${n('road')}、橋台 ${n('abut')}、桁 ${r.decks.length}、${((Date.now() - t0) / 1000).toFixed(0)} 秒）`);
+  } catch (err) {
+    console.log(`\n  鉄道の壁と橋を作れませんでした: ${err.message}`);
   }
 }
 
