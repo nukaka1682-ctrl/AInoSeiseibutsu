@@ -7,6 +7,7 @@ import {
 import { reshapeRoads } from './ramblas.js';
 import { LANE_LIST } from './markings.js';
 import { gardenPaths } from './squares.js';
+import { measureSpans } from './spandata.js';
 import { paleBasins, parkPaths } from './parks.js';
 import { historicCoreTest, oldTownTest } from '../config.js';
 import polygonClipping from 'polygon-clipping';
@@ -100,7 +101,11 @@ const ROAD_FIXES = [
   // Pont Saint-Pierre と Rue du Pont Saint-Pierre（サン・シプリアン）: 2024 年 4 月から、サン・シプリアンから都心へ（北東へ）の
   // 一方通行（Le Journal Toulousain「le pont Saint-Pierre définitivement à sens unique」。夏は車を止めて歩行者・自転車だけ）。
   // データは両方向 2 車線（IGN）・向きなし（OSM の橋と斜路）。along: 車の進む向き [緯度, 経度] の符号（逆向きの way は oneway=-1）
+  // 橋の上の車道は 8.8 m（fr.wikipedia「largeur roulable 2 × 4,4 m」、点群の縁石）。IGN は 7 m
+  { name: /^Pont Saint[- ]Pierre$/i, box: [43.6011, 1.4339, 43.6033, 1.4358], when: (t) => t.bridge && t.bridge !== 'no', along: [1, 1], fix: { oneway: 'yes', lanes: '1', width: '8.8' } },
   { name: /Pont Saint[- ]Pierre/i, box: [43.5978, 1.4316, 43.6034, 1.4358], along: [1, 1], fix: { oneway: 'yes', lanes: '1' } },
+  // Pont des Catalans: 車道は縁石から縁石まで約 12.8 m の 4 車線（点群の断面・航空写真）
+  { name: /^Pont des Catalans$/i, box: [43.6018, 1.4270, 43.6046, 1.4290], when: (t) => t.bridge && t.bridge !== 'no' && +t.width >= 10, fix: { width: '12.8', lanes: '4' } },
   // 写真帖 K07-081〜121（2026 年 4 月）: Boulevard Richard Wagner の川側（北）は堤防の裾の壁が車道の縁まで来て、駐車はない。
   // 車は南（建物の側）にだけ止まる。データは幅 7 m で、両側に駐車していた。park: 駐車する側 [緯度, 経度] の向き（way の向きによらない）
   { name: /^Boulevard Richard Wagner$/i, box: [43.6026, 1.4200, 43.6040, 1.4252], park: [-1, 0], fix: {} },
@@ -432,6 +437,90 @@ export function offsetLine(pts, d) {
   });
 }
 
+// 1 本の線で両方向を表しているトラムの区間を、複線（線路の中心の間隔 gap m）に分ける。IGN の線は、T1 の Saint-Cyprien – Arènes の先から
+// Avenue de Muret・Pont Saint-Michel を通って Palais de Justice まで（約 3 km）だけ 1 本で、ほかは上下線の 2 本。本物は全線が複線
+// （航空写真・写真帖 O08-060〜M09-168）。並んで走る線（0.8〜near m 横）が半分より少ない way を分ける。
+// 2 本の線に分かれる所（Fer-à-Cheval の輪など）では、分かれた線の端を複線の端に寄せてつなぐ
+const TRAM_GAP = 3.1;
+export function doubleTrams(rails, { gap = TRAM_GAP, near = 14 } = {}) {
+  const trams = rails.filter((r) => r.type === 'tram' && r.tracks === 1 && r.pts.length > 1);
+  if (!trams.length) return rails;
+  const box = new Map(trams.map((r) => [r, r.pts.reduce((b, [x, z]) => [Math.min(b[0], x), Math.min(b[1], z), Math.max(b[2], x), Math.max(b[3], z)], [Infinity, Infinity, -Infinity, -Infinity])]));
+  const beside = (r, x, z, ux, uz) => trams.some((o) => {
+    const b = box.get(o);
+    if (o === r || x < b[0] - near || x > b[2] + near || z < b[1] - near || z > b[3] + near) return false;
+    for (let j = 0; j + 1 < o.pts.length; j++) {
+      const [ax, az] = o.pts[j], ex = o.pts[j + 1][0] - ax, ez = o.pts[j + 1][1] - az, L = Math.hypot(ex, ez);
+      if (L < 1e-6 || Math.abs(ex * ux + ez * uz) < 0.92 * L) continue; // 向きが 23° より違う（交わる線・先へ続く線の曲がり）
+      const c = closestOnSegment(x, z, ax, az, ax + ex, az + ez);
+      if (c.t > 0 && c.t < 1 && c.d2 > 0.64 && c.d2 < near * near) return true;
+    }
+    return false;
+  });
+  const single = new Set(trams.filter((r) => {
+    let n = 0, with2 = 0;
+    for (let i = 0; i + 1 < r.pts.length; i++) {
+      const [ax, az] = r.pts[i], [bx, bz] = r.pts[i + 1], L = Math.hypot(bx - ax, bz - az), k = Math.max(1, Math.round(L / 8));
+      if (L < 1e-6) continue;
+      for (let q = 0; q < k; q++) {
+        const f = (q + 0.5) / k;
+        n += L / k;
+        if (beside(r, ax + (bx - ax) * f, az + (bz - az) * f, (bx - ax) / L, (bz - az) / L)) with2 += L / k;
+      }
+    }
+    return with2 < n / 2;
+  }));
+  if (!single.size) return rails;
+  const same = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 0.6;
+  // 端の点 p につながる、ほかの線（その端から数えた点の列）
+  const from = (p, r, pick) => trams.filter((o) => o !== r && pick(o)).flatMap((o) => (same(o.pts[0], p) ? [{ o, pts: o.pts, end: 0 }] : same(o.pts[o.pts.length - 1], p) ? [{ o, pts: o.pts.slice().reverse(), end: 1 }] : []));
+  const out = [], moved = new Map(); // moved: 分かれた線の端の移り [線 → [始点の移り, 終点の移り]]
+  for (const r of rails) {
+    if (!single.has(r)) {
+      out.push(r);
+      continue;
+    }
+    // 続きの線の 1 点先まで延ばしてからずらす（継ぎ目で 2 本の線が食い違わないように）
+    const pts = r.pts, n = pts.length, ext = pts.slice();
+    const next = (p, q) => {
+      const c = from(p, r, (o) => single.has(o)).map((k) => k.pts[1]).filter((k) => (k[0] - p[0]) * (p[0] - q[0]) + (k[1] - p[1]) * (p[1] - q[1]) > 0);
+      return c.length === 1 ? c[0] : null;
+    };
+    const a = next(pts[0], pts[1]), b = next(pts[n - 1], pts[n - 2]);
+    if (a) ext.unshift(a);
+    if (b) ext.push(b);
+    const [L, R] = [gap / 2, -gap / 2].map((d) => offsetLine(ext, d).slice(a ? 1 : 0, (a ? 1 : 0) + n));
+    for (const p of [L, R]) out.push({ ...r, pts: p, axis: pts, tracks: 2 });
+    // 分かれた線の端: 進む先が左右のどちらかで、複線の端のどちらかに寄せる
+    for (const e of [0, n - 1]) {
+      const o = pts[e], ends = [[L[e][0] - o[0], L[e][1] - o[1]], [R[e][0] - o[0], R[e][1] - o[1]]];
+      const c = from(o, r, (q) => !single.has(q)).map((k) => {
+        let d = 0, q = k.pts[1];
+        for (let i = 1; i < k.pts.length && d < 12; i++) {
+          d += Math.hypot(k.pts[i][0] - k.pts[i - 1][0], k.pts[i][1] - k.pts[i - 1][1]);
+          q = k.pts[i];
+        }
+        return { ...k, t: (q[0] - o[0]) * ends[0][0] + (q[1] - o[1]) * ends[0][1] };
+      }).sort((p, q) => q.t - p.t);
+      c.forEach((k, i) => {
+        const m = moved.get(k.o) || moved.set(k.o, [null, null]).get(k.o);
+        m[k.end] = ends[c.length > 1 ? (i < c.length / 2 ? 0 : 1) : k.t >= 0 ? 0 : 1];
+      });
+    }
+  }
+  // 端の移りを、端から 25 m までなだらかに減らす
+  return out.map((r) => {
+    const m = moved.get(r);
+    if (!m) return r;
+    const cum = r.pts.reduce((c, p, i) => (i ? [...c, c[i - 1] + Math.hypot(p[0] - r.pts[i - 1][0], p[1] - r.pts[i - 1][1])] : [0]), []), total = cum[cum.length - 1];
+    const pts = r.pts.map((p, i) => {
+      const k = [Math.max(0, 1 - cum[i] / 25), Math.max(0, 1 - (total - cum[i]) / 25)];
+      return [0, 1].map((x) => p[x] + (m[0] ? m[0][x] * k[0] : 0) + (m[1] ? m[1][x] * k[1] : 0));
+    });
+    return { ...r, pts, axis: pts };
+  });
+}
+
 /**
  * @param {object} osm Overpass JSON（compact 済み）
  * @param {import('../geo.js').LocalProjection} proj
@@ -709,6 +798,7 @@ export function parseOsm(osm, proj, rect, bdtopo = []) {
   gardenPaths(roads, proj); // 広場の真ん中の庭の砂の園路（squares.js。Place Wilson）
   parkPaths(roads, areas); // 公園の中の小道は砂の園路（parks.js）
   addParkingLanes(roads, proj); // フォーブールの狭い一方通行の通りの駐車の帯
+  measureSpans(roads, proj); // 点群で測った橋の橋脚の位置と橋面の幅（spandata.js）
   markNoParking(roads, proj); // 写真で駐車のない通り
   addMultiLaneParking(roads, proj); // 車線が 2 本以上の一方通行の、車線の外の片側の駐車の帯
   alignParkSides(roads); // 駐車の側の決まっていない通りは、通りの同じ物理的な側に（furniture.js）
@@ -718,7 +808,7 @@ export function parseOsm(osm, proj, rect, bdtopo = []) {
   paleBasins(areas, proj); // Grand Rond の噴水の浅い淡い水（parks.js）
   fillWaterUnderBridges(areas, roads);
   parkPavilions(buildings, areas);
-  return { nodePos, buildings, parts, roads: dropPontNeufLanes(roads), areas, rails, waterLines, trees, named, proj };
+  return { nodePos, buildings, parts, roads: dropPontNeufLanes(roads), areas, rails: doubleTrams(rails), waterLines, trees, named, proj };
 }
 
 // フォーブール・郊外の狭い一方通行の通り（IGN の幅は走る車線だけの 3〜4 m）: 車道に駐車の帯 PARK_LANE m を足し、片側に

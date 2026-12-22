@@ -57,7 +57,7 @@ export function quaySegments(chains, roads = [], { minLen = 6, taper = 6, crossS
     const under = !!r.bridge; // 橋の下の壁は、橋の上の自転車の当たり判定になるので作らない
     for (let i = 0; i + 1 < r.pts.length; i++) {
       grid.insertSegment(r.pts[i][0], r.pts[i][1], r.pts[i + 1][0], r.pts[i + 1][1], rsegs.length);
-      rsegs.push({ ax: r.pts[i][0], az: r.pts[i][1], bx: r.pts[i + 1][0], bz: r.pts[i + 1][1], half: (r.width || 2.5) / 2, under, car: CAR_ROADS.has(r.type) || r.type === 'service' || r.type === 'living_street', steps: r.type === 'steps', tunnel: !!r.tunnel });
+      rsegs.push({ ax: r.pts[i][0], az: r.pts[i][1], bx: r.pts[i + 1][0], bz: r.pts[i + 1][1], half: (r.width || 2.5) / 2, ext: r.span ? Math.max(r.span.extL, r.span.extR) : 0, under, car: CAR_ROADS.has(r.type) || r.type === 'service' || r.type === 'living_street', steps: r.type === 'steps', tunnel: !!r.tunnel });
     }
   }
   const out = [];
@@ -79,7 +79,7 @@ export function quaySegments(chains, roads = [], { minLen = 6, taper = 6, crossS
         seen.add(k);
         const r = rsegs[k];
         if (r.under && spec?.bridge) { // 高架の下の擁壁: 切らない。橋面の幅の中では手すり壁だけなくす（高架の路面を横切っていた）
-          const lim = r.half + (r.car ? 2 : 0.3);
+          const lim = Math.max(r.ext, r.half + (r.car ? 2 : 0.3)); // 測った橋（spandata.js）は橋面の本当の幅まで
           if (closestOnSegment(mx, mz, r.ax, r.az, r.bx, r.bz).d2 < lim * lim) deck[i] = 1;
           return;
         }
@@ -461,6 +461,13 @@ export const MANUAL_QUAYS = [
   { id: 'psp-ouest', line: [[43.601301, 1.434074], [43.600892, 1.43378]], top: [142.55, 140.5], bottom: 134.9, front: 3, back: 12, raiseRoads: true, plain: true, early: true },
   // parapet: false: 壁の上の手すり壁を立てない（橋台の壁は橋面の下。手すり壁が道をふさいでいた）
   { id: 'psp-bout', line: [[43.601249, 1.434212], [43.601301, 1.434074]], top: [142.55, 142.55], bottom: 134.4, front: 10, back: 6, raiseRoads: true, plain: true, early: true, bridge: true, parapet: false },
+  // Pont des Catalans の両岸の橋台（Commons の写真・航空写真・LiDAR の点群）: 切石の橋台と、欄干の端から岸壁まで四分円に開く
+  // 石の壁（上に 1 m の石の手すり壁）。足元の河岸は路面の 11 m 下。5 m の格子ではなまって、橋のたもとが舗装の色の丸い山に
+  // なっていた。右岸の cat-rd-ouest・cat-rd-est は、その先の大通りと 5 m 低い川沿いの駐車場・通路のあいだの壁
+  { id: 'cat-rd', line: [[43.604368, 1.427833], [43.604359, 1.427859], [43.604337, 1.427882], [43.604306, 1.427894], [43.604278, 1.427897], [43.604268, 1.428187], [43.604294, 1.42819], [43.60432, 1.428198], [43.604339, 1.428217], [43.604347, 1.428258]], top: [140.95, 140.95], bottom: 129.6, front: 6, back: 12, raiseRoads: true, plain: true, early: true, bridge: true, stone: true },
+  { id: 'cat-rd-ouest', line: [[43.604546, 1.427894], [43.604521, 1.427866], [43.604504, 1.427862], [43.604382, 1.427835], [43.604368, 1.427833]], top: [140.2, 140.95], bottom: 136.2, front: 4, back: 6, raiseRoads: true, plain: true, early: true, stone: true },
+  { id: 'cat-rd-est', line: [[43.604347, 1.428258], [43.604424, 1.428256], [43.6045, 1.428252]], top: [140.95, 140.4], bottom: 135.2, front: 5, back: 6, raiseRoads: true, plain: true, early: true, stone: true },
+  { id: 'cat-rg', line: [[43.602121, 1.428084], [43.602134, 1.428061], [43.602153, 1.42805], [43.602168, 1.428044], [43.602179, 1.427751], [43.60217, 1.42774], [43.60215, 1.427721], [43.602126, 1.427696]], top: [140.95, 140.95], bottom: 129.9, front: 6, back: 12, raiseRoads: true, plain: true, early: true, bridge: true, stone: true },
 ];
 
 // 手で決めた岸壁をローカル座標の折れ線にする（quayChains と同じ形。solid: 小道では切らない・端をすぼめない）

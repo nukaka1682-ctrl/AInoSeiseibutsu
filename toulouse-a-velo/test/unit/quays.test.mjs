@@ -219,6 +219,30 @@ test('写真で決めた岸壁: 壁の前を平らに書き直し、小道では
   assert.ok(cs.filter((c) => c.length === 4).every(([ax, , bx]) => Math.min(Math.abs(ax), Math.abs(bx)) >= MEMORIAL.pass - 1e-9));
 });
 
+test('Pont des Catalans の橋台: 橋の下でも切れず、手すり壁は橋面の本当の幅の外だけ。裏（路面の高さ）は岸の側', async () => {
+  const { MANUAL_QUAYS, manualChains, linkQuayEnds } = await import('../../src/world/quays.js');
+  const { SPAN_LIST, measureSpans } = await import('../../src/world/spandata.js');
+  const Q = new LocalProjection(43.6, 1.44), spec = SPAN_LIST.find((s) => s.id === 'catalans');
+  const [a, b] = spec.ends.map((p) => Q.project(...p)), L = Math.hypot(b[0] - a[0], b[1] - a[1]), u = [(b[0] - a[0]) / L, (b[1] - a[1]) / L];
+  const at = (s, t = 0) => [a[0] + u[0] * s - u[1] * t, a[1] + u[1] * s + u[0] * t];
+  const bridge = { id: 1, name: 'Pont des Catalans', type: 'secondary', width: 12.8, bridge: true, pts: [at(-0.3), at(L + 1.8)] };
+  const street = { id: 2, type: 'secondary', width: 12.8, pts: [at(-60), at(-0.3)] };
+  measureSpans([bridge], Q);
+  const chains = manualChains(Q).filter((c) => c.spec.id.startsWith('cat-'));
+  assert.equal(chains.length, MANUAL_QUAYS.filter((m) => m.id.startsWith('cat-')).length);
+  const segs = quaySegments(chains, [bridge, street]);
+  assert.equal(segs.length, chains.reduce((s, c) => s + c.pts.length - 1, 0), 'どこも切れない');
+  for (const q of segs) {
+    const mx = (q.ax + q.bx) / 2, mz = (q.az + q.bz) / 2, s = (mx - a[0]) * u[0] + (mz - a[1]) * u[1], t = -(mx - a[0]) * u[1] + (mz - a[1]) * u[0];
+    const out = (q.nx * u[0] + q.nz * u[1]) * (s < L / 2 ? 1 : -1); // 川の側へ向く量
+    assert.ok(q.at - q.ab > 3.9 && q.stone);
+    if (Math.abs(t) < 10.5) assert.ok(out > 0.95 && q.deck && q.noParapet && (s < L / 2 ? s > -1 && s < 1.2 : s > L - 1.2 && s < L + 1.2), `橋台の前の面 s ${s} t ${t}`);
+    else if (Math.abs(t) > 12.5) assert.ok(!q.deck, '四分円の壁には石の手すり壁');
+  }
+  // 端どうしはつながっている（すき間を埋める線分が要らない）: 残る端は両岸で 2 つずつ
+  assert.equal(linkQuayEnds(segs).length - segs.length, 4);
+});
+
 test('擁壁の線（barrier）: 盛り土の道の高さを、壁の外の地面へ広げない', () => {
   // 東西の盛り土の道（幅 8 m、x = −150〜150）: 道の上（|z| < 6）は 5 m 高い。両側の擁壁は z = ±6
   const elev = (x, z) => DATUM + (Math.abs(z) < 6 ? 5 : 0);

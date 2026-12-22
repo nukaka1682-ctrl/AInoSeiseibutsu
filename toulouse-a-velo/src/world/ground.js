@@ -238,6 +238,8 @@ export function createGroundMaterials(tex) {
     // 石の橋の歩道（淡い花崗岩の板）と、橋面の標示（線も絵もアトラス 1 枚で）
     deckWalk: new THREE.MeshStandardMaterial({ map: tex.granite, vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -6 }),
     deckMarks: new THREE.MeshLambertMaterial({ map: tex.marks, vertexColors: true, alphaTest: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -8 }),
+    // 車道の絵（Pont Saint-Pierre。decks.js の writeDeckMural）
+    deckMural: new THREE.MeshLambertMaterial({ map: tex.mural, vertexColors: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -7 }),
     bridge: new THREE.MeshStandardMaterial({ map: tex.plain, vertexColors: true, roughness: 0.9 }),
     cover: createCoverShared(tex, ORDER.cover),
   };

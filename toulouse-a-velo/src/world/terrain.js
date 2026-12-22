@@ -456,7 +456,9 @@ export class Terrain {
       if ((c.t <= 0 && sg.s0 === 0) || (c.t >= 1 && sg.s0 + sg.len >= d.length - 1e-6)) return;
       // 親の way の左右で橋の幅が違う（extL・extR）
       const t = (-(x - sg.ax) * (sg.bz - sg.az) + (z - sg.az) * (sg.bx - sg.ax)) / (sg.len || 1);
-      if (d.extL != null && (t > d.extL || t < -d.extR)) return;
+      // yHint があるとき（自転車の高さ）は、歩道の内側の手すりまで（rideL・rideR）
+      const ride = yHint < Infinity && d.rideL != null;
+      if (d.extL != null && (t > (ride ? d.rideL : d.extL) || t < -(ride ? d.rideR : d.extR))) return;
       const y = this.deckY(d, sg.s0 + c.t * sg.len);
       if (y > yHint + 1.2) return;
       if (best == null || y > best) {

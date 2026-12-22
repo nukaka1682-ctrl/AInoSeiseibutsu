@@ -5,7 +5,8 @@
 //   ポン・ヌフは写真と実物の寸法を手本に、大きさの違う 7 つのかご形のアーチ（中ほどがいちばん大きい約 30 m）、
 //   白い石の迫石とレンガが交互のアーチの輪、橋脚の上を貫く丸い穴（デグロワール、直径約 4 m、石の縁取り）、
 //   橋脚の下の低い石の台、両側の欄干の白鳥の首の街灯（吊り下げの灯具 1 つ、25〜30 m おき）、淡い花崗岩の板の歩道。
-// - 近代の橋（ポン・サン・ピエール、ポン・サン・ミシェル、歩道橋、高速道路など、石の橋の一覧にないもの）: 薄いコンクリートの桁と細い橋脚。
+// - 点群と写真で測った橋（ポン・サン・ミシェル、ポン・サン・ピエール、ポン・デ・カタランなど。spandata.js）: 橋の本体は spans.js。
+// - ほかの近代の橋（歩道橋、高速道路など、石の橋の一覧にないもの）: 薄いコンクリートの桁と細い橋脚。
 // - 浅い水（運河）を渡る橋: 平らな橋（側面と底）。陸の上（道路・線路を越える）の橋: 高速道路を含めば厚いコンクリートの桁の高架
 //   （上下線の way ごとの桁）、ほかは薄いコンクリートの桁。どちらも縁に鉄の手すり。
 // 橋の側面は、橋の軸に沿った距離 s と高さ y の 2 次元で組み立てて、橋の折れ線に沿って 3D に置く。
@@ -19,7 +20,8 @@ import { offsets, roadStyle } from './ground.js';
 import { DATUM } from './terrain.js';
 import { cleanProfile, fitDeckEnds, segmentsCross } from './terraincond.js';
 import { laneLayout, writeRoadMarkings } from './markings.js';
-import { deckLook, deckPlan, isLane, writeDeckCatenary, writeDeckLamps, writePlannedDeck } from './decks.js';
+import { deckLook, deckPlan, isLane, writeDeckCatenary, writeDeckLamps, writeDeckMural, writePlannedDeck } from './decks.js';
+import { writeSpan } from './spans.js';
 
 const c3 = (hex, k = 1) => {
   const c = new THREE.Color(hex);
@@ -40,7 +42,6 @@ export const PONT_NEUF_HALF = 10.5; // ポン・ヌフの幅の半分（実物�
 export const PONT_NEUF = { spans: [14.4, 20.4, 25.0, 31.7, 28.6, 25.4, 22.0], piers: [6.2, 6.6, 7.0, 7.2, 7.0, 6.6] };
 // 石・レンガのアーチ橋として作る橋の名前（データに橋の構造・材料のタグがないので、実物が石積みの橋だけを挙げる）。
 // ほかの深い水を渡る橋は近代の橋
-const TRUSS_NAME = /^pont saint[- ]pierre$/i;
 // （Pont de la Croix de Pierre は写真帖 O08-024 で下から見ると、淡いコンクリートの平らな桁の橋）
 // （Pont du Halage de Tounis は石の欄干と、約 21 m おきの石の水切りのある古い橋: 写真帖 M10-171〜176 と航空写真）
 export const MASONRY_NAME = /^pont (neuf|des catalans|de tounis|du halage de tounis)$/i;
@@ -72,8 +73,6 @@ const COL = {
   soffit: T('#8f979c'),
   concreteDark: T('#9a978f'),
   railing: T('#56697c'), // 高架の鉄の手すり（青灰色）
-  steel: T('#7f8a93'), // サン・ピエール橋の鋼のトラス（利用者の写真 NCM_0105: 明るい灰色 #7a8590）
-  pierBrick: T('#9a7464'),
   lamp: T('#8a9890'), // 明るい灰緑の鋳鉄（利用者の写真 0310_160523254: #8f948c 前後。日なたで茶色く見えないよう緑に寄せる）
   globe: T('#f1eee4'),
   brass: T('#b08d4a'), // 灯具の真鍮の帯
@@ -262,8 +261,9 @@ export function bridgeGroups(roads) {
       L = Math.max(L, e[1]);
       R = Math.max(R, -e[0]);
     }
-    v.extL = L;
-    v.extR = R;
+    // 点群で測った橋は、測った橋面の幅（spandata.js）
+    v.extL = it.r.span ? it.r.span.extL : L;
+    v.extR = it.r.span ? it.r.span.extR : R;
   }
   // 橋面の上かどうか（欄干を立てるか、当たり判定）
   const segs = [];
@@ -303,14 +303,16 @@ function groupPlan(info, root, rails) {
 // 当たり判定用: 橋面（欄干の内側）の上なら true（橋の上では水に落ちない）。1 枚の橋面にまとめた橋は、
 // まとまりの幅の中ならどこでも（車道のあいだのトラムの帯・歩道）
 export function makeDeckTest(roads) {
-  const info = bridgeGroups(roads), segs = [], grid = new Grid(40);
+  const info = bridgeGroups(roads), segs = [], grid = new Grid(40), railed = new Set(); // railed: 歩道の内側にも手すりのある橋
   let reach = 0;
   for (const [r, v] of info) {
-    if (v.root !== r || v.members.length < 2 || !plannedGroup(r, v)) continue;
+    const ride = v.root === r && r.span?.spec.rideIn;
+    if (ride) railed.add(r);
+    if (v.root !== r || (v.members.length < 2 && !ride) || !plannedGroup(r, v)) continue;
     reach = Math.max(reach, v.extL, v.extR);
     for (let i = 0; i + 1 < r.pts.length; i++) {
       grid.insertSegment(...r.pts[i], ...r.pts[i + 1], segs.length);
-      segs.push([...r.pts[i], ...r.pts[i + 1], v.extL - 0.5, v.extR - 0.5]);
+      segs.push([...r.pts[i], ...r.pts[i + 1], v.extL - (ride || 0.5), v.extR - (ride || 0.5)]);
     }
   }
   const wide = (x, z) => {
@@ -323,7 +325,7 @@ export function makeDeckTest(roads) {
     });
     return hit;
   };
-  return (x, z) => info.onDeck(x, z, null, 0.5) || (segs.length > 0 && wide(x, z));
+  return (x, z) => info.onDeck(x, z, railed, 0.5) || (segs.length > 0 && wide(x, z));
 }
 
 // ---- アーチの並べ方（純粋な計算） ----
@@ -602,7 +604,9 @@ export function setupDecks(terrain, roads, proj, waterDepthAt = () => 0, rails =
     // 幅: 並んだ way（歩道橋など）も含めた橋全体。左右で違う（親の way は端の車道のことがある。Pont Saint-Michel は北の端）
     const v = info.get(r), extL = v.extL + 0.3, extR = v.extR + 0.3;
     // lift(s, t): 橋面の中の一段高い所（歩道・トラムの帯。decks.js）の、車道の面からの高さ
-    out.set(r, { pts: r.pts, y, step, length: L, half: Math.max(extL, extR), extL, extR, measured: e.measured, lift: (s, t) => groupPlan(info, r, rails)?.liftAt(s, t) || 0 });
+    // rideL・rideR: 自転車の走れる幅（歩道の内側にも手すりのある橋。spandata.js の rideIn）
+    const ride = r.span?.spec.rideIn;
+    out.set(r, { pts: r.pts, y, step, length: L, half: Math.max(extL, extR), extL, extR, ...(ride && { rideL: v.extL - ride, rideR: v.extR - ride }), measured: e.measured, lift: (s, t) => groupPlan(info, r, rails)?.liftAt(s, t) || 0 });
   });
   terrain.setDecks([...out.values()]);
   deckCache.set(terrain, out);
@@ -917,7 +921,9 @@ export function buildBridges(bridges, allRoads, mats, waterDepthAt, clipRect, te
   const walk = new MeshWriter(decks ? { maxEdge: 5 } : {}); // 石の橋の歩道（花崗岩の板）
   const marks = new MeshWriter(decks ? { maxEdge: 5 } : {}); // 橋面の標示
   const pave = new MeshWriter(decks ? { maxEdge: 5 } : {}); // 近代の橋の一段高い歩道・縁石・トラムの帯（decks.js）
-  const writers = [deck, body, walk, marks, pave];
+  const frame = new MeshWriter(); // 点群で測った橋の桁・トラス・橋脚（spans.js。世界の高さで書くので w.map を使わない）
+  const mural = new MeshWriter(decks ? { maxEdge: 5 } : {}); // 車道の絵（Pont Saint-Pierre）
+  const writers = [deck, body, walk, marks, pave, mural];
   for (const road of bridges) {
     const v = info.get(road);
     if (!v) continue;
@@ -934,7 +940,8 @@ export function buildBridges(bridges, allRoads, mats, waterDepthAt, clipRect, te
         if (isLane(road)) writeDeckMarks(marks, road, 0.09, clipRect);
         if (v.root === road) {
           const look = deckLook(road, root.style.kind), own = new Set(root.members), open = (x, z) => info.onDeck(x, z, own);
-          writePlannedDeck({ deck, pave, body, marks }, plan, look, { cornice: CORNICE, open });
+          writePlannedDeck({ deck, pave, body, marks }, plan, look, { cornice: look.cornice ?? CORNICE, open });
+          if (look.mural) writeDeckMural(mural, marks, plan);
           const poles = writeDeckCatenary(body, plan);
           if (look.lamps && !poles.length) writeDeckLamps(body, plan, { open });
         } else for (const pts of plan.outside(road.pts)) writeDeck({ deck, body, walk, marks: null }, { ...road, pts }, v.half, root.style.kind, info, clipRect);
@@ -942,6 +949,7 @@ export function buildBridges(bridges, allRoads, mats, waterDepthAt, clipRect, te
       // 陸の上の高架は way ごとの桁（並んだ上下線の桁のあいだにすき間。利用者の Street View 225619: A620 の下から、上下線の
       // 桁のあいだに空が細く見える）。川の橋は親の way がまとまりの幅の本体を作る（間の水にすき間ができないように）
       if (root.style.kind === 'overpass') writeStructure(body, road, { ...root, extL: v.half, extR: v.half }, walk);
+      else if (v.root === road && road.span && road.span.spec.form !== 'masonry') writeSpan(frame, road, root, road.span, spanLevels(road, root, prof, terrain, waterDepthAt));
       else if (v.root === road) {
         writeStructure(body, road, root, walk);
         // 陸の上の高架（A620 の Grande-Bretagne 通りの上。利用者のストリートビュー）は橋台から橋台まで 1 径間で、通りの中に橋脚はない
@@ -952,21 +960,40 @@ export function buildBridges(bridges, allRoads, mats, waterDepthAt, clipRect, te
   }
   const g = new THREE.Group();
   g.name = 'bridges';
-  for (const [w, mat, order] of [[deck, mats.deck, 0], [walk, mats.deckWalk || mats.deck, 0], [pave, mats.deckPave || mats.deck, 0], [marks, mats.deckMarks, 0.5]]) {
+  for (const [w, mat, order] of [[deck, mats.deck, 0], [walk, mats.deckWalk || mats.deck, 0], [pave, mats.deckPave || mats.deck, 0], [mural, mats.deckMural, 0.4], [marks, mats.deckMarks, 0.5]]) {
     if (w.empty || !mat) continue;
     const m = new THREE.Mesh(w.toGeometry(), mat);
     m.receiveShadow = true;
     m.renderOrder = order; // 標示は橋面の後に描く（深度を書かない）
     g.add(m);
   }
-  g.userData.lamps = body.lampHeads || []; // ポン・ヌフの街灯の灯具（夜の明かり。assemble.js・stream.js が小物の明かりに足す）
-  if (!body.empty) {
-    const m = new THREE.Mesh(body.toGeometry(), mats.bridge);
+  g.userData.lamps = [...(body.lampHeads || []), ...(frame.lampHeads || [])]; // 橋の街灯の灯具（夜の明かり。assemble.js・stream.js が小物の明かりに足す）
+  for (const w of [body, frame]) {
+    if (w.empty) continue;
+    const m = new THREE.Mesh(w.toGeometry(), mats.bridge);
     m.castShadow = true;
     m.receiveShadow = true;
     g.add(m);
   }
   return g;
+}
+
+// 測った橋の本体（spans.js）に渡す高さ: deck(s) 橋面の縦断面、level(s) 橋脚の足元の水面（岸の上の橋脚は、いちばん近い
+// 水の中の橋脚の水面。水のない橋は地面）、ground(s, t) 地面。地形のないときは橋面を 0 とした相対の高さ
+function spanLevels(road, v, prof, terrain, waterDepthAt) {
+  const fr = polyFrame(road.pts), O = offsets(road.pts, 1).L, c = (v.extL - v.extR) / 2;
+  const at = (s, t = 0) => {
+    const p = fr.at(road.pts, s), q = fr.at(O, s);
+    return [p[0] + (q[0] - p[0]) * (t + c), p[1] + (q[1] - p[1]) * (t + c)];
+  };
+  if (!prof) {
+    const d = Math.max(6, ...v.style.wet.map((w) => w.depth));
+    return { deck: () => 0, level: () => -d, ground: () => -d };
+  }
+  const wet = [];
+  for (let s = 1; s < fr.length; s += 2) if (waterDepthAt(...at(s)) > 0) wet.push([s, terrain.waterLevel(...at(s))]);
+  const level = (s) => (wet.length ? wet.reduce((b, q) => (Math.abs(q[0] - s) < Math.abs(b[0] - s) ? q : b))[1] : terrain.h(...at(s)));
+  return { deck: (s) => terrain.deckY(prof, s), level, ground: (s, t) => terrain.h(...at(s, t)) };
 }
 
 // 陸の上の高い橋（道路・線路を越える橋）: 橋面が地面より 2.5 m 以上高い所に、約 25 m ごとにコンクリートの橋脚
@@ -1009,12 +1036,20 @@ export function bridgeStyle(road, v, waterDepthAt, levelAt = null, deckAt = null
   // ほかの陸の上の橋（道路・線路を越える坂・歩道橋。利用者の写真 NCM_0130: スタジアムの島へ下りる Allée Michel Viala の坂は、
   // 薄いコンクリートの桁の縁に金属の手すり。石の欄干ではない）は 'land'
   if (!wet.length) return { kind: members.some((m) => MOTOR_TYPES.has(m.type)) ? 'overpass' : 'land', wet };
-  // サン・ピエール橋（利用者の写真 NCM_0105・0125）: レンガの橋脚 2 本の上の、下弦が弧になった鋼のトラス（3 径間）
-  if (TRUSS_NAME.test(road.name || '')) return { kind: 'truss', wet };
   // 石の橋の一覧にない橋と、高速道路・幹線道路を含むまとまりは近代の橋
   if (!MASONRY_NAME.test(road.name || '') || members.some((m) => MOTOR_TYPES.has(m.type))) return { kind: 'modern', wet };
   const pontNeuf = road.name === 'Pont Neuf';
   const longest = wet.reduce((a, b) => (b.s1 - b.s0 > a.s1 - a.s0 ? b : a));
+  // 橋脚の位置を測った石の橋（Pont du Halage de Tounis）: 橋脚から橋脚までのアーチ。両端は同じ間隔で橋の端まで
+  if (road.span?.spec.form === 'masonry') {
+    const P = road.span.piers, h = road.span.spec.pier / 2, gap = (P[P.length - 1] - P[0]) / (P.length - 1), ring = 0.6;
+    const sup = [P[0] - gap, ...P, P[P.length - 1] + gap], depth = Math.max(...wet.map((w) => w.depth)), arches = [];
+    for (let i = 0; i + 1 < sup.length; i++) {
+      const s0 = Math.max(1.5, sup[i] + h), s1 = Math.min(fr.length - 1.5, sup[i + 1] - h), a = (s1 - s0) / 2;
+      if (a > 3) arches.push({ c: s0 + a, a, ...archRise(a, depth, ring, 0.3), t: ring });
+    }
+    return { kind: 'arch', wet: [{ s0: 0, s1: fr.length, depth, ring, arches, piers: P.map((s) => ({ s0: s - h, s1: s + h })), a0: arches[0].c - arches[0].a, a1: arches[arches.length - 1].c + arches[arches.length - 1].a }] };
+  }
   for (const w of wet) {
     const ring = pontNeuf ? 1.1 : 0.9;
     // way の端が水の中（橋が何本かの way に分かれている）なら、継ぎ目に橋脚の半分を残す
@@ -1087,7 +1122,7 @@ function writeDeckMarks(marks, road, y, clipRect) {
 function writeDeck({ deck, body, walk, marks }, road, half, kind, info, clipRect) {
   const topY = CAR_ROADS.has(road.type) ? 0.08 : 0.14; // 歩道橋は少し高くして、重なっても Z ファイティングしないように
   const st = roadStyle(road);
-  const modern = kind === 'modern' || kind === 'overpass' || kind === 'land' || kind === 'truss';
+  const modern = kind === 'modern' || kind === 'overpass' || kind === 'land';
   const car = CAR_ROADS.has(road.type) && st.tex === 'asphalt';
   if (car && marks) writeDeckMarks(marks, road, topY + 0.01, clipRect);
   for (const pts of clipPolylineToRect(road.pts, ...clipRect)) {
@@ -1252,8 +1287,10 @@ function writeStructure(w, road, v, stone = w) {
     const [ux, uz] = U(s);
     return sd > 0 ? [-uz, 0, ux] : [uz, 0, -ux];
   };
+  // 橋脚が川の流れに合わせて斜めの橋（spandata.js の skew）: 左の側面は skew m 手前、右の側面は先
+  const skew = road.span?.spec.skew || 0;
   const P = (sd, s, y) => {
-    const [x, z] = fr.at(lines[sd], s);
+    const [x, z] = fr.at(lines[sd], skew ? Math.min(fr.length, Math.max(0, s - sd * skew)) : s);
     return [x, y, z];
   };
   // 側面の 2 次元の四角形（a..d: [s, y]）。stone: 石の目地の大きさのテクスチャ、'panel': 模様のない打ち放しのコンクリート
@@ -1284,42 +1321,6 @@ function writeStructure(w, road, v, stone = w) {
   if (kind === 'land') return plainSides(LAND_BOTTOM, COL.concrete, true, COL.soffit);
   // 桁の高さ（写真の A620 は淡いコンクリートの厚い桁）。下面は日陰の灰色（暖かい色の照り返しで茶色くならないよう青みに寄せる）
   if (kind === 'overpass') return plainSides(-OVERPASS_DEPTH, COL.concrete, true, COL.soffit);
-  if (kind === 'truss') {
-    // 桁の側面（鋼）と、両側の弧の下弦・縦材・斜材のトラス。径間の真ん中で浅く（1.2 m）、橋脚で深い（5 m）
-    plainSides(SLAB_BOTTOM, COL.steel);
-    for (const wt of wet) {
-      const W = wt.s1 - wt.s0, n = 3, span = W / n;
-      const depth = (s) => {
-        const u = (((s - wt.s0) % span) + span) % span / span;
-        return 1.2 + 3.8 * (2 * u - 1) ** 2;
-      };
-      for (const sd of [1, -1]) {
-        const step = span / Math.max(6, Math.round(span / 3.2));
-        for (let s = wt.s0; s < wt.s1 - 1e-6; s += step) {
-          const s1 = Math.min(wt.s1, s + step);
-          const b0 = SLAB_BOTTOM - depth(s), b1 = SLAB_BOTTOM - depth(s1);
-          fq(sd, [s, b0 - 0.45], [s1, b1 - 0.45], [s1, b1], [s, b0], COL.steel); // 下弦
-          fq(sd, [s - 0.12, b0], [s + 0.12, b0], [s + 0.12, SLAB_BOTTOM], [s - 0.12, SLAB_BOTTOM], COL.steel); // 縦材
-          const up = Math.floor((s - wt.s0) / step) % 2 === 0;
-          const [sa, ya, sb, yb] = up ? [s, b0, s1, SLAB_BOTTOM] : [s, SLAB_BOTTOM, s1, b1];
-          fq(sd, [sa - 0.12, ya], [sa + 0.12, ya], [sb + 0.12, yb], [sb - 0.12, yb], COL.steel); // 斜材
-        }
-      }
-      // 径間の境のレンガの橋脚と、橋面の上に立つ四角い柱（両側）
-      for (let k = 1; k < n; k++) {
-        const s = wt.s0 + span * k;
-        const c = fr.at(pts, s), [ux, uz] = U(s);
-        const off = (v.extL - v.extR) / 2;
-        // 利用者の写真 NCM_0105・0106・0109: 橋脚は厚いレンガの塊で、橋面の両脇に高さ 4 m ほどの塊になって突き出す
-        writePier(w, c[0] - uz * off, c[1] + ux * off, ux, uz, (v.extL + v.extR) * 0.5, 1.2, 3.4, SLAB_BOTTOM - 5, -wt.depth - 0.6, COL.pierBrick);
-        for (const sd of [1, -1]) {
-          const q = fr.at(lines[sd], s);
-          writePier(w, q[0], q[1], ux, uz, 1.1, 0, 3.4, 4.0, SLAB_BOTTOM - 5, COL.pierBrick);
-        }
-      }
-    }
-    return;
-  }
   if (kind === 'modern') {
     plainSides(SLAB_BOTTOM, COL.concrete, true, COL.soffit);
     for (const wt of wet) {

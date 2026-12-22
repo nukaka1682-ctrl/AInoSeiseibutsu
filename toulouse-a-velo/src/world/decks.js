@@ -22,7 +22,7 @@ const c3 = (hex, k = 1) => {
   return [c.r * k, c.g * k, c.b * k];
 };
 export const ROAD_Y = 0.08; // 車道の面（橋の縦断面から。terrain.js の DECK_TOP と同じ）
-export const DECK_LIFT = { lane: 0, tram: 0.05, walk: 0.17 }; // 車道の面からの高さ（歩道・トラムの帯）
+export const DECK_LIFT = { lane: 0, tram: 0.05, walk: 0.17, cycle: 0.1 }; // 車道の面からの高さ（歩道・トラムの帯・自転車の帯。橋ごとの値は spandata.js の lift）
 const KERB = 0.28; // 縁石の幅
 const GAP = 0.6; // これより狭い車道どうしのすき間はつなぐ
 const OVER = 8; // 途中で終わる way を延ばして数える長さ（m）
@@ -42,7 +42,7 @@ export const isLane = (r) => CAR_ROADS.has(r.type) && roadStyle(r).tex === 'asph
 // 返り値: { S: 横断面の位置（始点からの距離）, pairs: 横断面のあいだごとの帯 [{ type: 'lane' | 'walk' | 'tram', a0, b0, a1, b1, m, rails }…]
 //   （右から左へ。a は右の縁・b は左の縁、0・1 は前後の横断面）, at(s, t): 点, liftAt(s, t): 車道の面からの高さ, side(p) }
 export function deckPlan(root, group, trams = []) {
-  const lanes = (group.members || [root]).filter(isLane), { extL, extR } = group;
+  const lanes = (group.members || [root]).filter(isLane), { extL, extR } = group, spec = root.span?.spec, lift = { ...DECK_LIFT, ...spec?.lift };
   if (!lanes.length || root.pts.length < 2) return null;
   const pts = root.pts, fr = polyFrame(pts), L = fr.length;
   if (!(L > 1)) return null;
@@ -111,6 +111,18 @@ export function deckPlan(root, group, trams = []) {
         [a0, a1] = [c.b0, c.b1];
       }
     }
+    // 縁の歩道の内側の、一段低い自転車の帯（Pont des Catalans。縁から cycle m が歩道）
+    if (spec?.cycle) {
+      const c = spec.cycle, first = strips[0], last = strips[strips.length - 1];
+      if (last.type === 'walk' && Math.min(last.b0 - last.a0, last.b1 - last.a1) > c + 0.8) {
+        strips.push({ ...last, a0: last.b0 - c, a1: last.b1 - c });
+        Object.assign(last, { type: 'cycle', b0: last.b0 - c, b1: last.b1 - c });
+      }
+      if (first.type === 'walk' && Math.min(first.b0 - first.a0, first.b1 - first.a1) > c + 0.8) {
+        strips.unshift({ ...first, b0: first.a0 + c, b1: first.a1 + c });
+        Object.assign(first, { type: 'cycle', a0: first.a0 + c, a1: first.a1 + c });
+      }
+    }
     pairs.push(strips);
   }
   const liftAt = (s, t) => {
@@ -121,7 +133,7 @@ export function deckPlan(root, group, trams = []) {
       else j = k - 1;
     }
     const f = Math.min(1, Math.max(0, (s - S[i]) / (S[i + 1] - S[i]))), u = Math.min(extL - 1e-3, Math.max(-extR + 1e-3, t));
-    for (const q of pairs[i]) if (u >= q.a0 + (q.a1 - q.a0) * f && u <= q.b0 + (q.b1 - q.b0) * f) return DECK_LIFT[q.type];
+    for (const q of pairs[i]) if (u >= q.a0 + (q.a1 - q.a0) * f && u <= q.b0 + (q.b1 - q.b0) * f) return lift[q.type];
     return 0;
   };
   // 線 line のうち、親の橋の始まり・終わりの横断面より外にはみ出す部分（way ごとの橋面のまま描く）
@@ -154,16 +166,20 @@ export function deckPlan(root, group, trams = []) {
     // 橋から遠く離れた続き（別の橋の区間）は数えない
     return out.filter((l) => l.some((p) => [pts[0], pts[n]].some((e) => Math.hypot(p[0] - e[0], p[1] - e[1]) < extL + extR + 2)));
   };
-  return { root, S, pairs, at, liftAt, outside, length: L, extL, extR };
+  return { root, S, pairs, at, liftAt, lift, outside, length: L, extL, extR };
 }
 
 // ---------------------------------------------------------------- 橋の見え方
 // rail: 縁の手すり（dark: 黒に近い緑の縦の格子、green: 淡い緑の縦の格子、white: 白い横の管 3 本、concrete: コンクリートの縁の上に
-// 青灰色の手すり、brick: 低いレンガの塀）。pave: 歩道（pale: 淡いベージュのコンクリート、red: えんじ色のアスファルト、grey: 灰色）
+// 青灰色の手すり、brick: 低いレンガの塀、teal: 青緑の飾りのある手すり、rosette: 丸い飾りの並ぶ鋳鉄の手すり）。
+// inner: 歩道の内側（車道との境）の手すり。pave: 歩道（pale: 淡いベージュのコンクリート、red: えんじ色のアスファルト、grey: 灰色）
+// cornice: 縁の側面の下端（橋面の縦断面から。測った橋の本体は spans.js）
 // lamps: 両側の街灯（ガロンヌ川の近代の橋）
 const LOOKS = [
   { name: /^Pont (Garigliano|Pierre de Coubertin|de la Croix[- ]de[- ]Pierre)$/i, rail: 'dark', pave: 'pale', lamps: true }, // O10-184〜186・O09-083・O08-020・O08-090
-  { name: /^Pont Saint[- ]Michel$/i, rail: 'dark', pave: 'pale' }, // M10-203・M10-209（灯りは真ん中の架線柱）
+  { name: /^Pont Saint[- ]Michel$/i, rail: 'dark', pave: 'pale', cornice: -0.55 }, // M10-203・M10-209（灯りは真ん中の架線柱）
+  { name: /^Pont Saint[- ]Pierre$/i, rail: 'teal', inner: 'tealbars', pave: 'pale', cornice: 0.4, mural: true }, // K09-092〜122・NCM_0105
+  { name: /^Pont des Catalans$/i, rail: 'rosette', pave: 'red', cornice: -0.42, edge: '#d9dcda' }, // K08-168〜206・NCM_0103（街灯は spans.js）
   { name: /^All[ée]e (Michel Viala|Jacques Lacassagne|Fernand Jourdant)$/i, rail: 'concrete', pave: 'grey' }, // NCM_0130・O09-055
   { name: /^Avenue Jean Rieux$/i, rail: 'white', pave: 'red' }, // L13-012・013
   { name: /^Pont Gabriel P[ée]ri$/i, rail: 'green', pave: 'red' }, // J12-184・185
@@ -176,16 +192,16 @@ export function deckLook(road, kind) {
   return l || (kind === 'land' ? { rail: 'dark', pave: 'red' } : { rail: 'dark', pave: 'pale' });
 }
 
-const PAVE = { pale: [1.9, 1.74, 1.5], red: c3('#e2b6a0'), grey: c3('#e6e2dc', 1.05) };
+const PAVE = { pale: [1.9, 1.74, 1.5], red: c3('#e2b6a0'), grey: c3('#e6e2dc', 1.05), cycle: c3('#d9c3b0', 1.12) };
 const CURB_TOP = [2.35, 2.25, 2.05], CURB_FACE = [1.25, 1.2, 1.1];
 const PLATFORM = [1.72, 1.57, 1.36], RAIL = [0.16, 0.165, 0.175], DRAIN = [0.035, 0.035, 0.036];
-const IRON = { dark: c3('#2c3835'), green: c3('#8fa295'), white: c3('#e4e2da'), grey: c3('#56697c', 1.16) };
+const IRON = { dark: c3('#2c3835'), green: c3('#8fa295'), white: c3('#e4e2da'), grey: c3('#56697c', 1.16), teal: c3('#79b3a9'), tealbars: c3('#72ada3'), rosette: c3('#5f8271') };
 const CONCRETE = c3('#b7b3ab', 1.16), BRICK = c3('#b0785a', 1.16), COPING = c3('#cdc3b2', 1.16), MAST = c3('#7f8783'), WIRE = c3('#2a2c2e');
 
 // 橋面を書く。w: { deck（車道のアスファルト）, pave（歩道・縁石・トラムの帯）, body（手すり・縁・柱）, marks（排水の蓋） }。
 // look: deckLook の値。open(x, z): その点の外にほかの橋面が続くか（続けば縁を立てない）
 export function writePlannedDeck({ deck, pave, body, marks }, plan, look, { cornice = -0.9, open = () => false } = {}) {
-  const { S, pairs, at, extL, extR } = plan;
+  const { S, pairs, at, extL, extR, lift } = plan;
   const uv = (p) => [p[0] / 4, -p[2] / 4];
   const quad = (w, k, a0, b0, a1, b1, y, color) => {
     const A = at(S[k], a0), B = at(S[k], b0), C = at(S[k + 1], b1), D = at(S[k + 1], a1);
@@ -206,11 +222,11 @@ export function writePlannedDeck({ deck, pave, body, marks }, plan, look, { corn
   const tone = (c, h) => c.map((v) => v * (0.95 + h * 0.1));
   pairs.forEach((strips, k) => {
     strips.forEach((q, i) => {
-      const y = ROAD_Y + DECK_LIFT[q.type], low = (o) => o && DECK_LIFT[o.type] < DECK_LIFT[q.type];
+      const y = ROAD_Y + lift[q.type], low = (o) => o && lift[o.type] < lift[q.type];
       if (q.type === 'lane') return quad(deck, k, q.a0, q.b0, q.a1, q.b1, y, roadStyle(q.m).color);
       const ra = low(strips[i - 1]) ? KERB : 0, rb = low(strips[i + 1]) ? KERB : 0, h = hash01(k, 71);
-      if (ra) face(pave, k, q.a0, q.a1, ROAD_Y + DECK_LIFT[strips[i - 1].type] - 0.02, y, -1, CURB_FACE);
-      if (rb) face(pave, k, q.b0, q.b1, ROAD_Y + DECK_LIFT[strips[i + 1].type] - 0.02, y, 1, CURB_FACE);
+      if (ra) face(pave, k, q.a0, q.a1, ROAD_Y + lift[strips[i - 1].type] - 0.02, y, -1, CURB_FACE);
+      if (rb) face(pave, k, q.b0, q.b1, ROAD_Y + lift[strips[i + 1].type] - 0.02, y, 1, CURB_FACE);
       if (Math.min(q.b0 - q.a0, q.b1 - q.a1) < ra + rb + 0.15) return quad(pave, k, q.a0, q.b0, q.a1, q.b1, y, CURB_TOP);
       if (ra) quad(pave, k, q.a0, q.a0 + ra, q.a1, q.a1 + ra, y, CURB_TOP);
       if (rb) quad(pave, k, q.b0 - rb, q.b0, q.b1 - rb, q.b1, y, CURB_TOP);
@@ -225,7 +241,7 @@ export function writePlannedDeck({ deck, pave, body, marks }, plan, look, { corn
           [p0, p1] = [r0 + 0.045, r1 + 0.045];
         }
         quad(pave, k, p0, e0, p1, e1, y, tone(PLATFORM, h));
-      } else quad(pave, k, p0, e0, p1, e1, y, tone(PAVE[look.pave], h));
+      } else quad(pave, k, p0, e0, p1, e1, y, tone(PAVE[q.type === 'cycle' ? 'cycle' : look.pave], h));
     });
   });
   // 橋の両端の歩道の切り口
@@ -233,18 +249,18 @@ export function writePlannedDeck({ deck, pave, body, marks }, plan, look, { corn
     const s = S[k + e], n = across(s), u = [n[1] * sg, 0, -n[0] * sg]; // 左が (−uz, ux) なので、進む向きは (n[1], −n[0])
     for (const q of pairs[k]) {
       if (q.type === 'lane') continue;
-      const A = at(s, e ? q.a1 : q.a0), B = at(s, e ? q.b1 : q.b0), y = ROAD_Y + DECK_LIFT[q.type];
+      const A = at(s, e ? q.a1 : q.a0), B = at(s, e ? q.b1 : q.b0), y = ROAD_Y + lift[q.type];
       pave.quad([A[0], -0.3, A[1]], [B[0], -0.3, B[1]], [B[0], y, B[1]], [A[0], y, A[1]], u, FLAT_UV, FLAT_UV, FLAT_UV, FLAT_UV, CURB_FACE);
     }
   }
   // 排水の蓋: 縁石のすぐ内側に約 6 m おき（写真帖 O10-186・M10-203 の黒い四角）
-  if (look.pave === 'pale' && marks) {
+  if (look.pave === 'pale' && !look.inner && marks) {
     const m = [(CELL.solid + 0.5) / CELLS, 0.5];
     for (let s = 3, n = 0; s < plan.length - 3; s += 6, n++) {
       const k = Math.max(0, S.findIndex((v) => v > s) - 1), f = (s - S[k]) / (S[k + 1] - S[k]), strips = pairs[k];
       strips.forEach((q, i) => {
         if (q.type !== 'walk') return;
-        const a = q.a0 + (q.a1 - q.a0) * f, b = q.b0 + (q.b1 - q.b0) * f, y = ROAD_Y + DECK_LIFT.walk + 0.01;
+        const a = q.a0 + (q.a1 - q.a0) * f, b = q.b0 + (q.b1 - q.b0) * f, y = ROAD_Y + lift.walk + 0.01;
         if (b - a < 1.4) return;
         for (const [side, c] of [[strips[i - 1], a + KERB + 0.28], [strips[i + 1], b - KERB - 0.28]]) {
           if (side?.type !== 'lane') continue;
@@ -255,8 +271,8 @@ export function writePlannedDeck({ deck, pave, body, marks }, plan, look, { corn
     }
   }
   // 橋の縁: 側面の上の部分（蛇腹から歩道まで）と手すり
-  const top = ROAD_Y + DECK_LIFT.walk, lip = { concrete: 0.2, brick: 0.75, white: 0.1 }[look.rail] ?? 0.06;
-  const edge = look.rail === 'brick' ? BRICK : CONCRETE, cap = look.rail === 'brick' ? COPING : CONCRETE;
+  const top = ROAD_Y + lift.walk, lip = { concrete: 0.2, brick: 0.75, white: 0.1 }[look.rail] ?? 0.06;
+  const edge = look.edge ? c3(look.edge, 1.16) : look.rail === 'brick' ? BRICK : CONCRETE, cap = look.rail === 'brick' ? COPING : CONCRETE;
   for (const sg of [1, -1]) {
     const e = sg > 0 ? extL : extR;
     let run = [];
@@ -282,6 +298,15 @@ export function writePlannedDeck({ deck, pave, body, marks }, plan, look, { corn
       run.push(S[k + 1]);
     }
     flush();
+    // 歩道の内側（一段低い車道との境）の手すり
+    if (look.inner) {
+      const pts = S.map((s, i) => {
+        const strips = pairs[Math.min(i, pairs.length - 1)], q = sg > 0 ? strips[strips.length - 1] : strips[0], last = i === pairs.length;
+        const p = at(s, sg > 0 ? (last ? q.a1 : q.a0) + 0.14 : (last ? q.b1 : q.b0) - 0.14);
+        return [p[0], p[1], top];
+      });
+      writeEdgeRailing(body, pts, look.inner, 0.18);
+    }
   }
 }
 
@@ -337,6 +362,32 @@ export function writeEdgeRailing(w, pts, kind, bars = 0.16) {
     return;
   }
   const col = IRON[kind] || IRON.dark;
+  if (kind === 'teal' || kind === 'rosette') {
+    // 鋳鉄の柱のあいだに、縦の棒と丸い飾り（Pont Saint-Pierre・Pont des Catalans）
+    const gap = kind === 'teal' ? 1.9 : 2.2, r = kind === 'teal' ? 0.2 : 0.23, mid = H * 0.52;
+    each(gap, (p) => upright(w, p, 0.075, 0.06, p.y - 0.05, p.y + H + 0.03, col));
+    railBar(w, pts, H - 0.02, 0.06, 0.03, col.map((v) => v * 1.2));
+    railBar(w, pts, H - 0.17, 0.018, 0.014, col);
+    railBar(w, pts, 0.1, 0.03, 0.022, col);
+    each(bars, (p) => upright(w, p, 0.013, 0.01, p.y + 0.1, p.y + H - 0.17, col, true));
+    const n = Math.max(1, Math.round(f.length / gap));
+    for (let i = 0; i < n; i++) {
+      const p = f.at((f.length * (i + 0.5)) / n), P = (th, q) => [p.x + p.ux * Math.cos(th) * q, p.y + mid + Math.sin(th) * q, p.z + p.uz * Math.cos(th) * q];
+      for (let j = 0; j < 8; j++) {
+        const a = (Math.PI * j) / 4, b = (Math.PI * (j + 1)) / 4;
+        for (const sg of [1, -1]) w.quad(P(a, r - 0.045), P(b, r - 0.045), P(b, r), P(a, r), [-p.uz * sg, 0, p.ux * sg], FLAT_UV, FLAT_UV, FLAT_UV, FLAT_UV, col);
+      }
+    }
+    return;
+  }
+  if (kind === 'tealbars') {
+    // 平たい縦の板が並ぶ手すり（車道の側）
+    each(2.1, (p) => upright(w, p, 0.05, 0.05, p.y - 0.05, p.y + H, col));
+    railBar(w, pts, H - 0.02, 0.05, 0.03, col.map((v) => v * 1.2));
+    railBar(w, pts, 0.1, 0.03, 0.022, col);
+    each(bars, (p) => upright(w, p, 0.035, 0.01, p.y + 0.1, p.y + H - 0.04, col, true));
+    return;
+  }
   each(2.4, (p) => upright(w, p, 0.045, 0.045, p.y - 0.05, p.y + H, col)); // 柱
   railBar(w, pts, H, 0.075, 0.022, col.map((v) => v * 1.35)); // 平たい笠木
   railBar(w, pts, H - 0.1, 0.02, 0.015, col);
@@ -344,10 +395,45 @@ export function writeEdgeRailing(w, pts, kind, bars = 0.16) {
   each(bars, (p) => upright(w, p, 0.011, 0.008, p.y + 0.1, p.y + H - 0.1, col, true)); // 縦の格子
 }
 
+// Pont Saint-Pierre の車道の絵（航空写真・写真帖 K09-107〜123）: 上流（南東）の側の 6.1 m に、波と渦の絵が 41 m ごとにくり返す。
+// 下流の側の残り 2.6 m は両方向の自転車の道で、進む向きの白い三角が約 28 m おきに並ぶ。
+// w: 絵の面（材質は textures.js の makeMuralTexture）、marks: 白い三角。s は南西の端から、横は下流から上流へ測る
+export const MURAL = { unit: 41, s0: -2.4, t0: -1.78, width: 6.1, arrows: 28 };
+export function writeDeckMural(w, marks, plan) {
+  const { S, pairs, at, extL, extR, length } = plan, c = (extL - extR) / 2, q0 = at(0, 0), q1 = at(length, 0), l0 = at(0, 1);
+  const fwd = q1[0] > q0[0]; // 線の始点が南西の端か
+  const sg = l0[1] - q0[1] + (l0[0] - q0[0]) > 0 ? 1 : -1; // 左が上流（南東）か
+  const y = ROAD_Y + 0.006, P = (s, t) => {
+    const p = at(s, c + sg * t);
+    return [p[0], y, p[1]];
+  };
+  const U = (s) => ((fwd ? s : length - s) - MURAL.s0) / MURAL.unit;
+  for (let k = 0; k < pairs.length; k++) {
+    const lane = pairs[k].find((q) => q.type === 'lane');
+    if (!lane) continue;
+    // 車道の上流の側の縁まで
+    const e = [[lane.a0, lane.b0], [lane.a1, lane.b1]].map(([a, b]) => (sg > 0 ? b - c : c - a)), t1 = [0, 1].map((i) => Math.min(MURAL.t0 + MURAL.width, e[i]));
+    if (Math.min(...t1) < MURAL.t0 + 1) continue;
+    const v = (t) => 1 - (t - MURAL.t0) / MURAL.width;
+    const V = [P(S[k], MURAL.t0), P(S[k], t1[0]), P(S[k + 1], t1[1]), P(S[k + 1], MURAL.t0)], uv = [[U(S[k]), 1], [U(S[k]), v(t1[0])], [U(S[k + 1]), v(t1[1])], [U(S[k + 1]), 1]];
+    if (sg < 0) [V, uv].forEach((q) => q.reverse()); // 上を向く巻き順に
+    w.quad(...V, UP, ...uv, [1, 1, 1]);
+  }
+  // 自転車の道の白い三角（右側通行。上流の側が北東へ、下流の側が南西へ）
+  const m = [(CELL.solid + 0.5) / CELLS, 0.5], tri = (s, t, dir) => {
+    const d = fwd ? dir : -dir;
+    marks.tri(P(s + d * 0.75, t), P(s - d * 0.55, t + d * sg * 0.62), P(s - d * 0.55, t - d * sg * 0.62), UP, m, m, m, [0.8, 0.8, 0.78]);
+  };
+  for (let s = 11; s < length - 4; s += MURAL.arrows) {
+    tri(fwd ? s : length - s, MURAL.t0 - 0.75, 1);
+    if (s + 15 < length - 4) tri(fwd ? s + 15 : length - s - 15, MURAL.t0 - 1.95, -1);
+  }
+}
+
 // 橋の上のトラムの架線: 複線の真ん中に 1 本の柱と両側への腕（写真帖 M10-203・M09-314。約 35 m おき）、線路の上の架線。
 // 柱には車道の灯り（腕の先の灯具）も付く。返り値: 柱の位置 [[x, z]…]
 export function writeDeckCatenary(w, plan) {
-  const { S, pairs, at } = plan, y0 = ROAD_Y + DECK_LIFT.tram, poles = [];
+  const { S, pairs, at } = plan, y0 = ROAD_Y + plan.lift.tram, poles = [];
   if (!pairs.some((p) => p.some((q) => q.type === 'tram'))) return poles;
   const lines = (k) => pairs[k].flatMap((q) => q.rails || []);
   for (let k = 0; k + 1 < S.length; k++) {
@@ -400,7 +486,7 @@ function lampHead(w, x, z, y, head) {
 export function writeDeckLamps(w, plan, { step = 30, open = () => false } = {}) {
   const n = Math.floor(plan.length / step), out = [];
   if (n < 2) return out;
-  const y0 = ROAD_Y + DECK_LIFT.walk, col = IRON.dark;
+  const y0 = ROAD_Y + plan.lift.walk, col = IRON.dark;
   for (const sg of [1, -1]) {
     const e = sg > 0 ? plan.extL : plan.extR;
     for (let i = 0; i < n; i++) {

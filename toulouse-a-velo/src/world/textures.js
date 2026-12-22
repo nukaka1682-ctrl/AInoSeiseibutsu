@@ -982,6 +982,102 @@ export function makeMarkingTexture() {
   return t;
 }
 
+// Pont Saint-Pierre の車道の絵（航空写真・写真帖 K09-107〜123。2026 年 5 月は色あせて、淡い青緑の地に黄土・赤茶・紫が薄く残る）:
+// 横 41 m（1 くり返し）× 縦 6.1 m。左が南西、上が下流の側。黄土の大波、紫と赤茶の縦の波、紫の渦、白い細い波線としずく
+export function makeMuralTexture() {
+  const W = 1024, H = 160, kx = W / 1025, ky = H / 152;
+  const [c, ctx] = canvas(W, H);
+  const OCHRE = '#ab9680', RUST = '#a38a80', PURPLE = '#87828f', LINE = '#acb1ab';
+  ctx.fillStyle = '#8b9896';
+  ctx.fillRect(0, 0, W, H);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  // 絵は 25 px/m の座標（1025 × 152）で描く。左右の端をまたぐ形は 2 度描く
+  const both = (fn) => {
+    for (const dx of [-1025, 0, 1025]) {
+      ctx.save();
+      ctx.scale(kx, ky);
+      ctx.translate(dx, 0);
+      fn();
+      ctx.restore();
+    }
+  };
+  const wave = (x, amp, phase, w, color, edge = 5) => both(() => {
+    ctx.beginPath();
+    for (let y = -8; y <= 160; y += 6) {
+      const px = x + amp * Math.sin((y / 152) * Math.PI * 2 + phase);
+      if (y < 0) ctx.moveTo(px, y);
+      else ctx.lineTo(px, y);
+    }
+    if (edge) {
+      ctx.strokeStyle = LINE;
+      ctx.lineWidth = w + edge * 2;
+      ctx.stroke();
+    }
+    ctx.strokeStyle = color;
+    ctx.lineWidth = w;
+    ctx.stroke();
+  });
+  // 白い細い波線
+  for (const [x, p] of [[238, 0.4], [276, 1.2], [500, 2.4], [772, 0.2], [822, 1], [968, 2.2]]) wave(x, 9, p, 5, LINE, 0);
+  // 黄土の大波（左の端はまっすぐ）
+  both(() => {
+    ctx.beginPath();
+    ctx.moveTo(0, -6);
+    ctx.lineTo(72, -6);
+    ctx.bezierCurveTo(52, 40, 55, 98, 95, 108);
+    ctx.bezierCurveTo(132, 114, 142, 80, 116, 74);
+    ctx.bezierCurveTo(100, 66, 112, 46, 140, 42);
+    ctx.bezierCurveTo(188, 38, 218, 86, 182, 158);
+    ctx.lineTo(0, 158);
+    ctx.closePath();
+    ctx.fillStyle = OCHRE;
+    ctx.fill();
+    ctx.strokeStyle = LINE;
+    ctx.lineWidth = 5;
+    ctx.stroke();
+  });
+  wave(330, 18, 2.6, 34, PURPLE);
+  wave(446, 14, 3.4, 26, RUST);
+  // 紫の渦
+  both(() => {
+    ctx.beginPath();
+    ctx.moveTo(540, 160);
+    ctx.bezierCurveTo(578, 110, 522, 78, 560, 38);
+    ctx.bezierCurveTo(592, 2, 656, 14, 662, 58);
+    ctx.bezierCurveTo(664, 94, 626, 104, 616, 82);
+    ctx.strokeStyle = LINE;
+    ctx.lineWidth = 46;
+    ctx.stroke();
+    ctx.strokeStyle = PURPLE;
+    ctx.lineWidth = 36;
+    ctx.stroke();
+  });
+  wave(712, 15, 4.9, 40, OCHRE);
+  wave(908, 13, 0.6, 44, RUST);
+  // 白いしずく
+  both(() => {
+    ctx.fillStyle = LINE;
+    for (const [x, y] of [[385, 112], [806, 36]]) {
+      ctx.beginPath();
+      ctx.ellipse(x, y, 13, 21, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+  // 擦り切れて下のアスファルトが見える所
+  const rnd = mulberry32(77);
+  for (let i = 0; i < 2600; i++) {
+    const x = rnd() * W, y = rnd() * H, r = 0.6 + rnd() * rnd() * 7;
+    ctx.fillStyle = `rgba(104,101,103,${(0.05 + rnd() * 0.22).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y, r * 1.6, r, rnd() * 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const t = toTexture(c, { repeat: true, anisotropy: 8 });
+  t.wrapT = THREE.ClampToEdgeWrapping;
+  return t;
+}
+
 export function makeTextures() {
   const facades = makeFacadeAtlases();
   return {
@@ -1014,6 +1110,7 @@ export function makeTextures() {
     waterNormal: makeWaterNormalTexture(),
     contact: makeContactTexture(),
     marks: makeMarkingTexture(),
+    mural: makeMuralTexture(),
     granite: makeGraniteSlabTexture(),
     capitoleSquare: makeCapitoleSquareTexture(),
     alsace: makeAlsaceTexture(),
