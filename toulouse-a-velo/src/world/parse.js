@@ -8,6 +8,7 @@ import { reshapeRoads } from './ramblas.js';
 import { LANE_LIST } from './markings.js';
 import { gardenPaths } from './squares.js';
 import { measureSpans } from './spandata.js';
+import { applyUnderpasses } from './underpassdata.js';
 import { paleBasins, parkPaths } from './parks.js';
 import { historicCoreTest, oldTownTest } from '../config.js';
 import polygonClipping from 'polygon-clipping';
@@ -795,6 +796,7 @@ export function parseOsm(osm, proj, rect, bdtopo = []) {
   }
 
   reshapeRoads(roads, proj); // ジャン・ジョレス通りの 2023 年の車道の位置（ramblas.js）
+  applyUnderpasses(roads, proj); // 大通りの台の下をくぐる道をトンネルに、台の上の短い橋をふつうの道に（Pont des Catalans の両岸）
   gardenPaths(roads, proj); // 広場の真ん中の庭の砂の園路（squares.js。Place Wilson）
   parkPaths(roads, areas); // 公園の中の小道は砂の園路（parks.js）
   addParkingLanes(roads, proj); // フォーブールの狭い一方通行の通りの駐車の帯

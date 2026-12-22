@@ -195,7 +195,7 @@ export function deckLook(road, kind) {
 const PAVE = { pale: [1.9, 1.74, 1.5], red: c3('#e2b6a0'), grey: c3('#e6e2dc', 1.05), cycle: c3('#d9c3b0', 1.12) };
 const CURB_TOP = [2.35, 2.25, 2.05], CURB_FACE = [1.25, 1.2, 1.1];
 const PLATFORM = [1.72, 1.57, 1.36], RAIL = [0.16, 0.165, 0.175], DRAIN = [0.035, 0.035, 0.036];
-const IRON = { dark: c3('#2c3835'), green: c3('#8fa295'), white: c3('#e4e2da'), grey: c3('#56697c', 1.16), teal: c3('#79b3a9'), tealbars: c3('#72ada3'), rosette: c3('#5f8271') };
+const IRON = { dark: c3('#2c3835'), green: c3('#8fa295'), white: c3('#e4e2da'), grey: c3('#56697c', 1.16), teal: c3('#79b3a9'), tealbars: c3('#72ada3'), pale: c3('#bdb6a8', 1.1), rosette: c3('#5f8271') };
 const CONCRETE = c3('#b7b3ab', 1.16), BRICK = c3('#b0785a', 1.16), COPING = c3('#cdc3b2', 1.16), MAST = c3('#7f8783'), WIRE = c3('#2a2c2e');
 
 // 橋面を書く。w: { deck（車道のアスファルト）, pave（歩道・縁石・トラムの帯）, body（手すり・縁・柱）, marks（排水の蓋） }。
@@ -380,8 +380,8 @@ export function writeEdgeRailing(w, pts, kind, bars = 0.16) {
     }
     return;
   }
-  if (kind === 'tealbars') {
-    // 平たい縦の板が並ぶ手すり（車道の側）
+  if (kind === 'tealbars' || kind === 'pale') {
+    // 平たい縦の板が並ぶ手すり（Pont Saint-Pierre の車道の側、Pont des Catalans の左岸のトンネルの通路〔pale。K08-313〜315〕）
     each(2.1, (p) => upright(w, p, 0.05, 0.05, p.y - 0.05, p.y + H, col));
     railBar(w, pts, H - 0.02, 0.05, 0.03, col.map((v) => v * 1.2));
     railBar(w, pts, 0.1, 0.03, 0.022, col);

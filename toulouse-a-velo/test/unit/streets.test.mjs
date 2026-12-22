@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CURB_H, RaisedIndex, classifyStreet, discRim, makeObstacles, makeSoftObstacles, oldTownBase, oldTownWidth, planStreets, simplifyProfile, writePost, writeStreets } from '../../src/world/streets.js';
+import { CURB_H, RaisedIndex, classifyStreet, discRim, makeObstacles, makeSoftObstacles, noseTrim, oldTownBase, oldTownWidth, planStreets, simplifyProfile, writePost, writeStreets } from '../../src/world/streets.js';
 import { signedArea } from '../../src/geo.js';
 import { MeshWriter } from '../../src/world/meshwriter.js';
 
@@ -331,4 +331,29 @@ test('進入禁止の標識: 一方通行の出口の交差点に、逆向きに
   assert.equal(planStreets({ roads: [ew, { ...out, oneway: false }] }, () => false).noEntry.length, 0);
   // 幹線の一方通行には「sauf vélos」の板をつけない
   assert.equal(planStreets({ roads: [ew, { ...out, type: 'secondary' }] }, () => false).noEntry[0].bike, false);
+});
+
+test('合流する 2 本の車道のあいだの細い三角の先は、縁石の島にせずアスファルトと白い線に', () => {
+  const R = (list) => list.map(([s, e, thin = e < 0.9]) => ({ s, e, thin }));
+  // 先へすぼむ所は幅 0.9 m の所まで除く。細いまま続く分離帯・短い角・片側だけの車道はそのまま
+  const [a, b] = noseTrim(R([[0, 0], [2.5, 0.3], [5, 0.6], [7.5, 0.8], [10, 1.2], [20, 2.5]]));
+  assert.ok(Math.abs(a - 8.125) < 1e-6 && b === 20, `${a} ${b}`);
+  assert.deepEqual(noseTrim(R([[0, 0], [10, 0], [20, 0], [25, 0.6], [30, 1.5]])), [0, 30], '細いまま続く分離帯');
+  assert.deepEqual(noseTrim(R([[0, 0], [2, 1.5], [10, 3]])), [0, 10], '通りの角');
+  assert.deepEqual(noseTrim(R([[0, 0.5], [10, 0.5], [30, 0.5]])), [0, 30], 'どこも細い分離帯');
+  assert.equal(noseTrim(R([[0, 0.2], [2.5, 0.4], [5, 0.7]])), null, '全部が三角の先');
+  // 2 本の一方通行が x = 0 で合流する（東へ向けて開く。7°）
+  const mk = (oneway) => [road(1, 'secondary', 6, [[-60, 0], [0, 0]]), road(2, 'secondary', 6, [[0, 0], [100, 0]]), road(3, 'secondary', 6, [[0, 0], [100, -12.3]])].map((r) => ({ ...r, oneway }));
+  const run = (oneway) => build({ roads: mk(oneway), areas: [], rails: [] }, ALL);
+  const A = run(true), B = run(false);
+  assert.ok(A.stats.noses > 0 && !A.writers.asphalt.empty);
+  assert.equal(B.stats.noses, 0);
+  // 三角の先（幅 0.9 m になるまで）は平ら、その先は縁石のある島
+  const gap = (x) => -(x * 12.3) / 100 / 2; // 2 本の真ん中
+  let first = [A, B].map(({ raised }) => { for (let x = 30; x < 95; x += 0.5) if (raised.heightAt(x, gap(x)) > 0) return x; return 100; });
+  assert.ok(first[0] > first[1] + 4, `島の始まり ${first}`);
+  assert.equal(A.raised.heightAt(90, gap(90)), CURB_H);
+  // アスファルトは 2 本の車道のあいだだけ
+  const pos = A.writers.asphalt.pos;
+  for (let i = 0; i < pos.length; i += 3) assert.ok(pos[i] > 40 && pos[i] < first[0] + 3 && pos[i + 2] < -2.9 && pos[i + 2] > -12, `${pos[i]}, ${pos[i + 2]}`);
 });

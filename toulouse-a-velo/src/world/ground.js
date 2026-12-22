@@ -19,8 +19,12 @@ import { CAR_ROADS } from './parse.js';
 import { TRAM_PAVED, catenaryStations, mergeIntervals, slicePolyline, subtract, tramCrossCuts, tramPavedRuns } from './markings.js';
 import { CONCRETE_CAP, PONT_NEUF_HALF, bridgeGroups, buildAbutments, buildBridges, conditionUnderpasses, pontNeufApproaches, raiseBridgeEnds, setupDecks, writeBandedConcrete } from './bridges.js';
 import { buildRailWorks, finishRail, groundTracks, nearRailWall, prepareRail, projectTrenchFences, railHold, railLines, writeRailMasts } from './railbridges.js';
+import { writeEdgeRailing } from './decks.js';
+import { buildUnderpasses } from './underpass.js';
+import { projectUnderpasses } from './underpassdata.js';
 import { buildFloodWalls, findFloodWalls, floodSegments, onFloodWall } from './floodwalls.js';
 import { DRAPE_LIFT, FLAT_TERRAIN } from './terrain.js';
+import { ASHLAR } from './textures.js';
 import { pitchKind, pitchLines, photoSurfaceFor, trackParts } from './pitches.js';
 import { buildFarTerrain, createTerrainMaterials, splitGeometry, TERRAIN_ORDER } from './terrainmesh.js';
 import { conditionRoads, despike, sharpenQuays, sinkRiverBeds, SMOOTH_ZONES, smoothZones, WALK_DEF } from './terraincond.js';
@@ -223,6 +227,8 @@ export function createGroundMaterials(tex) {
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4,
     }),
     quai: new THREE.MeshStandardMaterial({ map: tex.plain, vertexColors: true, roughness: 0.95 }),
+    // 切石積みの壁（石の岸壁・橋台・石の橋の橋脚。横 6 m × 縦 4 m で 1 周）
+    ashlar: new THREE.MeshStandardMaterial({ map: tex.ashlar || tex.plain, vertexColors: true, roughness: 0.95 }),
     // 鉄道の擁壁（打ち放しのコンクリート）と、鉄道の橋の上のバラスト（railbridges.js）
     concrete: new THREE.MeshLambertMaterial({ map: tex.enclosureConcrete || null, vertexColors: true }),
     ballast: new THREE.MeshLambertMaterial({ map: tex.gravel, vertexColors: true }),
@@ -744,10 +750,10 @@ const QUAY_PARAPET = 1.0; // 岸壁の上のレンガの手すり壁の高さ（
 // アレーヌの駅前の切り通しの擁壁は淡いコンクリート（航空写真）
 const STONE_QUAYS = [[43.598547, 1.437515, 55], [43.59360, 1.41908, 40]];
 const STONE_QUAY = c3('#c6bca8', 1.16);
-function buildQuayWalls(list, mats, proj = null) {
+export function buildQuayWalls(list, mats, proj = null) {
   const stoneDiscs = proj ? STONE_QUAYS.map(([lat, lon, r]) => [...proj.project(lat, lon), r]) : [];
   const stoneAt = (x, z) => stoneDiscs.some(([cx, cz, r]) => Math.hypot(x - cx, z - cz) < r);
-  const w = new MeshWriter(), walk = new MeshWriter(), con = new MeshWriter(); // con: 打ち放しのコンクリートの壁
+  const w = new MeshWriter(), walk = new MeshWriter(), con = new MeshWriter(), ash = new MeshWriter(); // con: 打ち放しのコンクリートの壁、ash: 切石の壁
   // 端の点の向き: まわり NEAR_N m の壁の向き（n）の長さの重みの平均（壁の線は格子の三角形の辺の階段なので、1 本ずつの向きは
   // 45° ずつ違う。つながる壁で同じ向きを使うので、手すり壁・歩道の板の角もすき間なく合い、板の外の縁もなめらかになる）
   const NEAR_N = 7;
@@ -777,10 +783,11 @@ function buildQuayWalls(list, mats, proj = null) {
     if ((bx - ax) * nz - (bz - az) * nx < 0) [ax, az, at, ab, ka, bx, bz, bt, bb, kb] = [bx, bz, bt, bb, kb, ax, az, at, ab, ka];
     const L = Math.hypot(bx - ax, bz - az), h0 = ab - 0.4, ha = at - h0, hb = bt - h0;
     const t = hash01(Math.round(ax * 7 + az * 13), 3);
-    // 石の岸壁: 石の色で、レンガの目地を横 4 倍・縦 10 倍に広げて大きな切石（約 0.9 × 0.5 m）に見せる
-    // （us・vs: テクスチャの横・縦の 1 m あたり）
-    const stone = q.stone || stoneAt((ax + bx) / 2, (az + bz) / 2), us = stone ? 0.06 : 0.25, vs = stone ? 0.025 : 0.25;
-    const brick = stone ? STONE_QUAY.map((c) => c * (0.95 + t * 0.1)) : BANK.brickA.map((c, j) => c * (1 - t) + BANK.brickB[j] * t);
+    // 石の岸壁: 切石のテクスチャ（ashlar）。段は水平で、つながる壁で高さがそろう（縦の位置は世界の高さから、横は壁の向きへの
+    // 射影から）。us・vs: テクスチャの横・縦の 1 m あたり
+    const stone = q.stone || stoneAt((ax + bx) / 2, (az + bz) / 2), us = stone ? 1 / ASHLAR.u : 0.25, vs = stone ? 1 / ASHLAR.v : 0.25;
+    const uo = stone ? ((ax * (bx - ax) + az * (bz - az)) / (L || 1)) * us : 0, vo = stone ? h0 * vs : 0, sw = stone ? ash : w;
+    const brick = stone ? STONE_QUAY : BANK.brickA.map((c, j) => c * (1 - t) + BANK.brickB[j] * t);
     // 端の点の向き（手すり壁の厚さは壁の面に垂直に保つので、向きの違いの分だけ 1.6 倍まで伸ばす）
     const [aex, aez] = dirAt(ax, az) || [nx, nz], [bex, bez] = dirAt(bx, bz) || [nx, nz];
     const am = Math.min(1.6, 1 / Math.max(0.3, aex * nx + aez * nz)), bm = Math.min(1.6, 1 / Math.max(0.3, bex * nx + bez * nz));
@@ -788,7 +795,8 @@ function buildQuayWalls(list, mats, proj = null) {
     // 壁の面は上の河岸の高さ + 胸壁（QUAY_PARAPET m）まで（写真: ドラード河岸・トゥニ河岸は上の歩道の縁にレンガの手すり壁）
     // noParapet: 手すり壁なし（橋面の下の橋台の壁。壁の面は上の段の高さまで。高架の橋面の下〔deck〕は 0.3 m 低くし、
     // 上の路面に笠の筋が出ないように。隙間は桁の側面に隠れる）
-    const P = q.deck ? -0.3 : q.noParapet ? 0 : QUAY_PARAPET, ta = at + P, tb = bt + P;
+    // railing: 手すり壁の代わりに、低い縁の上の鉄の手すり（下でまとめて書く）。gap: トンネルの口（まぐさから上だけ。underpass.js）
+    const P = q.deck ? -0.3 : q.noParapet ? 0 : q.railing ? RAIL_LIP : QUAY_PARAPET, ta = at + P, tb = bt + P;
     if (q.concrete) {
       // 高速道路の下の切り通し（bridges.js の擁壁と同じ、細いテラコッタの帯のあるコンクリート。利用者のストリートビュー 225619）
       const T = 0.4, A = [ax - anx * T, az - anz * T], B = [bx - bnx * T, bz - bnz * T], C = [0.02, 0.6];
@@ -798,14 +806,33 @@ function buildQuayWalls(list, mats, proj = null) {
       con.quad([ax, ta, az], [A[0], ta, A[1]], [B[0], tb, B[1]], [bx, tb, bz], [0, 1, 0], C, C, C, C, CONCRETE_CAP);
       continue;
     }
-    w.quad([ax, h0, az], [bx, h0, bz], [bx, tb, bz], [ax, ta, az], [nx, 0, nz], [0, 0], [L * us, 0], [L * us, (hb + P) * vs], [0, (ha + P) * vs], brick);
+    const hq = q.gap ?? h0, dv = (hq - h0) * vs;
+    sw.quad([ax, hq, az], [bx, hq, bz], [bx, tb, bz], [ax, ta, az], [nx, 0, nz], [uo, vo + dv], [uo + L * us, vo + dv], [uo + L * us, vo + (hb + P) * vs], [uo, vo + (ha + P) * vs], brick);
     // 手すり壁の内側の面と上面（厚さ 0.45 m、レンガの笠）
     const T = 0.45, pax = ax - anx * T, paz = az - anz * T, pbx = bx - bnx * T, pbz = bz - bnz * T;
-    if (P > 0) w.quad([pbx, bt, pbz], [pax, at, paz], [pax, ta, paz], [pbx, tb, pbz], [-nx, 0, -nz], [0, 0], [L * us, 0], [L * us, P * vs], [0, P * vs], brick);
-    if (P > 0) w.quad([ax, ta, az], [pax, ta, paz], [pbx, tb, pbz], [bx, tb, bz], [0, 1, 0], [0, 0], [0, T * vs], [L * us, T * vs], [L * us, 0], brick.map((c) => c * (stone ? 0.95 : 0.85)));
+    if (P > 0) sw.quad([pbx, bt, pbz], [pax, at, paz], [pax, ta, paz], [pbx, tb, pbz], [-nx, 0, -nz], [0, 0], [L * us, 0], [L * us, P * vs], [0, P * vs], brick);
+    if (P > 0) sw.quad([ax, ta, az], [pax, ta, paz], [pbx, tb, pbz], [bx, tb, bz], [0, 1, 0], [uo, 0], [uo, T * vs], [uo + L * us, T * vs], [uo + L * us, 0], brick.map((c) => c * (stone ? 0.95 : 0.85)));
+    // coping: 手すり壁の上の淡い笠石と、その下（上の段の高さ）の少し出たレンガの帯（写真帖 J08-303・304・425・K08-306〜315:
+    // 橋のたもとの大通りの台）。足元の石積みの帯はない
+    if (q.coping && P > 0) {
+      const O = 0.06, H = 0.13, e = [[ax + anx * O, az + anz * O], [bx + bnx * O, bz + bnz * O], [pbx - bnx * O, pbz - bnz * O], [pax - anx * O, paz - anz * O]], F = FIT_UV;
+      const cq = (n, i, j, y0, y1) => w.quad([e[i][0], (i === 0 || i === 3 ? ta : tb) + y0, e[i][1]], [e[j][0], (j === 0 || j === 3 ? ta : tb) + y0, e[j][1]], [e[j][0], (j === 0 || j === 3 ? ta : tb) + y1, e[j][1]], [e[i][0], (i === 0 || i === 3 ? ta : tb) + y1, e[i][1]], n, F, F, F, F, BANK.quayCoping);
+      cq([nx, 0, nz], 0, 1, -0.01, H);
+      cq([-nx, 0, -nz], 2, 3, -0.01, H);
+      w.quad([e[0][0], ta + H, e[0][1]], [e[1][0], tb + H, e[1][1]], [e[2][0], tb + H, e[2][1]], [e[3][0], ta + H, e[3][1]], [0, 1, 0], F, F, F, F, BANK.quayCoping);
+    }
+    if (q.coping) {
+      const O = 0.07, y0 = -0.14, y1 = 0.1, C = brick.map((c) => c * 0.86), x0 = ax + anx * O, z0 = az + anz * O, x1 = bx + bnx * O, z1 = bz + bnz * O;
+      if (at + y0 > hq && bt + y0 > hq) {
+        w.quad([x0, at + y0, z0], [x1, bt + y0, z1], [x1, bt + y1, z1], [x0, at + y1, z0], [nx, 0, nz], [0, 0], [L / 4, 0], [L / 4, 0.06], [0, 0.06], C);
+        w.quad([ax, at + y1, az], [bx, bt + y1, bz], [x1, bt + y1, z1], [x0, at + y1, z0], [0, 1, 0], [0, 0], [L / 4, 0], [L / 4, 0.02], [0, 0.02], brick);
+        w.quad([ax, at + y0, az], [bx, bt + y0, bz], [x1, bt + y0, z1], [x0, at + y0, z0], [0, -1, 0], [0, 0], [L / 4, 0], [L / 4, 0.02], [0, 0.02], C);
+      }
+    }
+    if (q.gap != null) continue;
     // 足元の石積みの帯（遊歩道から 1.3 m。写真では淡い石の切石の土台の上にレンガが積まれている）。壁の面より 3 cm 手前
     const sa = Math.min(at, ab + 1.3), sb = Math.min(bt, bb + 1.3), ox = nx * 0.03, oz = nz * 0.03;
-    if (!stone && sa > h0 + 0.5 && sb > h0 + 0.5) w.quad([ax + ox, h0, az + oz], [bx + ox, h0, bz + oz], [bx + ox, sb, bz + oz], [ax + ox, sa, az + oz], [nx, 0, nz], [0, 0], [L / 2, 0], [L / 2, (sb - h0) / 2], [0, (sa - h0) / 2], BANK.quayBase);
+    if (!stone && !q.coping && sa > h0 + 0.5 && sb > h0 + 0.5) w.quad([ax + ox, h0, az + oz], [bx + ox, h0, bz + oz], [bx + ox, sb, bz + oz], [ax + ox, sa, az + oz], [nx, 0, nz], [0, 0], [L / 2, 0], [L / 2, (sb - h0) / 2], [0, (sa - h0) / 2], BANK.quayBase);
     // 手すり壁の内側から河岸の車道の縁までの歩道の板（淡い花崗岩。写真: 河岸の上の歩道。壁の裏の 1 マスの斜面と、並木の下の
     // 航空写真の緑を隠す。上の段の地面より 2 cm 下なので、平らな所では地面の下に隠れる）。板の先の縁は 3 m 下まで垂らす
     const cy = (y) => y - 0.02;
@@ -818,17 +845,30 @@ function buildQuayWalls(list, mats, proj = null) {
       for (let i = 1; i + 1 < F.length; i++) walk.tri(F[0], F[i], F[i + 1], [0, 1, 0], [F[0][0] / 2.4, F[0][2] / 2.4], [F[i][0] / 2.4, F[i][2] / 2.4], [F[i + 1][0] / 2.4, F[i + 1][2] / 2.4], BANK.quayWalk);
     }
   }
-  writeQuayFittings(w, list.filter((q) => !q.concrete));
+  writeQuayFittings(w, list.filter((q) => !q.concrete && !q.coping));
+  writeWallRailings(w, list.filter((q) => q.railing));
   const g = new THREE.Group();
   g.name = 'quay-walls';
-  for (const [writer, mat] of [[w, mats.quai], [walk, mats.quayWalk], [con, mats.concrete || mats.quai]]) {
-    if (writer === con && con.empty) continue;
+  for (const [writer, mat] of [[w, mats.quai], [walk, mats.quayWalk], [con, mats.concrete || mats.quai], [ash, mats.ashlar || mats.quai]]) {
+    if ((writer === con || writer === ash) && writer.empty) continue;
     const m = new THREE.Mesh(writer.toGeometry(), mat);
     m.castShadow = writer !== walk;
     m.receiveShadow = true;
     g.add(m);
   }
   return g;
+}
+
+// 壁の上の低い縁に立つ鉄の手すり（MANUAL_QUAYS の railing。続く線分をつないで、柱の間隔をそろえる）
+const RAIL_LIP = 0.12;
+function writeWallRailings(w, list) {
+  const key = (x, z) => `${Math.round(x * 100)},${Math.round(z * 100)}`, starts = new Map(list.map((q) => [key(q.ax, q.az), q])), ends = new Set(list.map((q) => key(q.bx, q.bz)));
+  for (const first of list) {
+    if (ends.has(key(first.ax, first.az))) continue;
+    const pts = [[first.ax - first.nx * 0.2, first.az - first.nz * 0.2, first.at + RAIL_LIP]];
+    for (let q = first; q; q = starts.get(key(q.bx, q.bz))) pts.push([q.bx - q.nx * 0.2, q.bz - q.nz * 0.2, q.bt + RAIL_LIP]);
+    writeEdgeRailing(w, pts, first.railing);
+  }
 }
 
 // 高い岸壁の金物（利用者の写真 NCM_0109: ドラード河岸の高いレンガの岸壁には、下の遊歩道の上に腕木に吊った鉄の角灯が並び、
@@ -926,6 +966,7 @@ export function buildGroundBase(parsed, rect, mats, terrain = FLAT_TERRAIN, layo
   // 地形の手直し（エリアで 1 回だけ。地面・道路・橋を作る前に）: 車道の縦断面でならし、旧市街のまわりの岸壁を段差に戻す
   if (!T.flat && !T.conditioned) {
     T.conditioned = true;
+    T.passages = parsed.proj && T.quayLines ? projectUnderpasses(parsed.proj) : []; // 大通りの台の下のトンネル（下の道の面は T.under）
     T.levelOverride = parsed.proj ? brienneLevel(water, parsed.proj, T.datum) : null;
     // メトロの出入口: 地形モデルに写った吹き抜けの穴を周りの高さで埋める（穴は下でステンシルにして、中に階段を作る）
     // 狭い通りの車道の中に落ちたメトロの階段は捨てる（LiDAR の穴の見誤り。利用者の写真 NCM_0095: Rue Bertrand de l'Isle の車道の
@@ -964,7 +1005,9 @@ export function buildGroundBase(parsed, rect, mats, terrain = FLAT_TERRAIN, layo
     }
     // 鉄道の擁壁と橋（railbridges.js）: 5 m の格子でなまった壁の両側を先に本当の高さへ戻し（道の縦断面が壁の下の段をなぞらない・
     // 橋の端を盛り上げない）、道の高さは壁を越えず、線路の上にも広げない（hold）
-    const rail = parsed.proj ? prepareRail(T.railRaw, parsed.proj, parsed.roads, parsed.rails, { avoid: barrier }) : null, hold = rail ? railHold(T, parsed.rails) : null;
+    // トンネルの上の台の中（地形モデルの溝の縁をなぞった壁）には立てない
+    const platforms = early.filter((c) => c.spec.mouths);
+    const rail = parsed.proj ? prepareRail(T.railRaw, parsed.proj, parsed.roads, parsed.rails, { avoid: barrier, skip: (x, z) => nearManualQuay(platforms, x, z) }) : null, hold = rail ? railHold(T, parsed.rails) : null;
     T.rail = rail;
     if (rail) T.setCliffs(rail.segs);
     // 橋の端の地面を測った橋面の高さに（bridges.js。地形より橋面を信じる）。写真で決めた盛り土の端は除く
@@ -990,10 +1033,12 @@ export function buildGroundBase(parsed, rect, mats, terrain = FLAT_TERRAIN, layo
       if (!T.quayMask) T.quayMask = new Uint8Array(T.near.cols * T.near.rows);
       for (const k of T.cliffLevels.keys()) T.quayMask[k] = 1; // despike が段の縁の点を「とげ」として戻さないように
       // 壁の上端・下端は、切れた地面の両側の高さ（端へ向けてすぼむ）。壁の上の歩道の板は要らない（wa = wb = 0）
+      T.solveCliffs();
       const cliffs = segs.map((q) => ({
-        ax: q.ax, az: q.az, bx: q.bx, bz: q.bz, nx: q.nx, nz: q.nz, wa: 0, wb: 0, cliff: true, wet: q.wet, stone: q.stone, concrete: q.concrete, setts: q.plain, noParapet: q.noParapet, deck: q.deck, rail: q.rail,
-        at: T.h(q.ax, q.az, -1), ab: T.h(q.ax, q.az, 1), bt: T.h(q.bx, q.bz, -1), bb: T.h(q.bx, q.bz, 1),
+        ax: q.ax, az: q.az, bx: q.bx, bz: q.bz, nx: q.nx, nz: q.nz, wa: 0, wb: 0, cliff: true, wet: q.wet, stone: q.stone, concrete: q.concrete, setts: q.plain, noParapet: q.noParapet, deck: q.deck, rail: q.rail, gap: q.gap, railing: q.railing, coping: q.coping,
+        at: T.wallEnd(q, 0, -1), ab: T.wallEnd(q, 0, 1), bt: T.wallEnd(q, 1, -1), bb: T.wallEnd(q, 1, 1),
       }));
+      T.pieces = null; // 下で格子を書き直してから決め直す
       T.setQuayWalls(cliffs.filter((q) => !q.rail).concat(manual));
       if (rail) finishRail(rail, cliffs.filter((q) => q.rail)); // 鉄道の擁壁は railbridges.js が描く
     } else {
@@ -1008,8 +1053,14 @@ export function buildGroundBase(parsed, rect, mats, terrain = FLAT_TERRAIN, layo
     conditionUnderpasses(T, parsed.roads, inWater, { skip: rail ? nearRailWall(rail) : null }); // 高架の下の擁壁の足元を道の高さに（bridges.js）
     // 水の中の、岸から延ばした地面の尾根（水面に芝の細い三角形が見えた）を水面のすぐ上まで下げる。噴水の水盤は小さいので触らない
     sinkRiverBeds(T, water.filter((a) => a.kind !== 'fountain'));
+    T.solveCliffs(); // 崖の通るマスの地面（区画ごとの高さ）を、直し終わった格子から決める
   }
   if (!T.flat && T.quayWalls.length) group.add(buildQuayWalls(T.quayWalls, mats, parsed.proj));
+  if (!T.flat && T.passages?.length) {
+    const u = buildUnderpasses(T.passages, parsed.proj, mats);
+    T.passageSegs = u.segs; // 外階段の当たり判定
+    group.add(u.group);
+  }
   if (!T.flat && (T.metro.length || T.voids?.length)) {
     // メトロの出入口の吹き抜け: 水と同じステンシルの穴（地面のあとに深度テスト付きで印を付け、その所の深度を一番奥に戻す）
     const hole = new MeshWriter();
@@ -1669,6 +1720,10 @@ function* groundDetailSteps(parsed, clip, mats, waterDepthAt, opts) {
   // 縁石・一段高い歩道（建物の壁まで）・旧市街の石畳・側溝・横断歩道と停止線
   const raised = new RaisedIndex();
   const OUT = {
+    asphalt: (road) => { // 車道の合流する所の切れ端（車道と同じ舗装）
+      const st = roadStyle(road);
+      return W(st.order - 0.05, st.tex);
+    },
     setts: () => W(ORDER.road - 0.6, 'setts'),
     slabs: () => W(ORDER.road - 0.5, 'slabs'),
     alsace: () => W(ORDER.road - 0.5, 'alsace'),
@@ -1681,7 +1736,7 @@ function* groundDetailSteps(parsed, clip, mats, waterDepthAt, opts) {
     post: () => W(ORDER.raised + 0.2, 'post', 'raised'),
   };
   yield;
-  const streetStats = yield* streetSteps(parsed, plan, clip, { buildings: opts.buildings || [], walls: (opts.walls || []).concat(terrain?.rail ? railLines(terrain.rail, clip) : []), waterDepthAt }, (k) => OUT[k](), raised);
+  const streetStats = yield* streetSteps(parsed, plan, clip, { buildings: opts.buildings || [], walls: (opts.walls || []).concat(terrain?.rail ? railLines(terrain.rail, clip) : []), waterDepthAt }, (k, r) => OUT[k](r), raised);
 
   // ---- 線路（トラム・鉄道） ----
   // トラム（ユーザーの写真 4・5・31・32、Avenue de Grande-Bretagne）: 芝の軌道（線路の間と両側の 3.5 m の帯。複線では

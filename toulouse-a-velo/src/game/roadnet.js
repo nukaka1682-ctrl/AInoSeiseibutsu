@@ -61,7 +61,7 @@ export class RoadNetwork {
     this.adj = [];
     this.maxHalfWidth = 0;
     for (const road of roads) {
-      if (road.tunnel) continue;
+      if (road.tunnel && !road.passage) continue; // 地下道は走れない（大通りの台の下の短いトンネル〔underpassdata.js〕は走れる）
       const bike = !NO_BIKE.has(road.type);
       this.maxHalfWidth = Math.max(this.maxHalfWidth, road.width / 2);
       for (let i = 0; i + 1 < road.pts.length; i++) {
@@ -167,15 +167,16 @@ export class RoadNetwork {
     return on;
   }
 
-  // 今いる通りの名前（道路の幅 + 少しの余裕の範囲で、一番近い名前付きの道）
-  streetNameAt(x, z) {
+  // 今いる通りの名前（道路の幅 + 少しの余裕の範囲で、一番近い名前付きの道）。under: 台の下のトンネルの中にいるか
+  // （中ならトンネルの道だけ、外ならそれを除く。上の大通りを走っているときに下の道の名前が出ないように）
+  streetNameAt(x, z, under = false) {
     let best = null, bestD = Infinity;
     const seen = new Set();
     this.segGrid.queryPoint(x, z, 25, (i) => {
       if (seen.has(i)) return;
       seen.add(i);
       const s = this.segs[i];
-      if (!s.road.name) return;
+      if (!s.road.name || !!s.road.passage !== under) return;
       const c = closestOnSegment(x, z, s.ax, s.az, s.bx, s.bz);
       const d = Math.sqrt(c.d2) - s.road.width / 2;
       if (d < 6 && d < bestD) {

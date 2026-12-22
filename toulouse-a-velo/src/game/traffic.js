@@ -8,6 +8,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mulberry32 } from '../geo.js';
 import { oldTownTest } from '../config.js';
 import { CAR_ROADS } from '../world/parse.js';
+import { roadLevel } from '../world/terrain.js';
 import { HIP_Y, PALETTE, armGeometry, handGeometry, headGeometry, torsoGeometry } from '../metro/people.js';
 import { respawnPoint } from './lifelogic.js';
 import { chainRails, laneOffset, legIK, LEG, makePath, nearOnPath, nextSegment, pointAlong, slopeFactor, stopsAlong, tramSpeed } from './trafficlogic.js';
@@ -145,7 +146,7 @@ export class Traffic {
     if (w.collision.outOfBounds(p.x, p.z) || w.collision.blockedByWater(p.x, p.z)) return false;
     if (w.stream && !w.stream.readyAt(p.x, p.z)) return false;
     if (w.collision.resolve(p.x, p.z, 0.4).hit) return false;
-    const y0 = w.spawnY ? w.spawnY(p.x, p.z, !!seg.road.bridge) : this.groundY(p.x, p.z);
+    const y0 = w.spawnY ? w.spawnY(p.x, p.z, roadLevel(seg.road)) : this.groundY(p.x, p.z);
     Object.assign(r, {
       active: true, seg, dir, L, u, x: p.x, z: p.z, y: Number.isFinite(y0) ? y0 : 0, yaw: Math.atan2(-p.fx, -p.fz), pitch: 0, lean: 0, v: r.base,
       jx: 0, jz: 0, jl: 0, follow: 0, grade: 0,

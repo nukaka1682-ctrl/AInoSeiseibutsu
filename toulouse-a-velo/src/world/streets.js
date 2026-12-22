@@ -410,10 +410,10 @@ function makeRoadIndex(parsed, plan, clip, pad = INDEX_PAD) {
       segs.push({ ax, az, bx, bz, road, band: inf.band, bandL: inf.bandL, bandR: inf.bandR });
     }
   }
-  // (x, z) がほかの道路（続きの道を除く）の帯（片側 band + margin）の中か
+  // (x, z) がほかの道路（続きの道を除く）の帯（片側 band + margin）の中か（その道、なければ null）
   const inOther = (x, z, self, margin) => {
     const cont = plan.info.get(self)?.cont;
-    let hit = false;
+    let hit = null;
     grid.queryPoint(x, z, 0, (k) => {
       if (hit) return;
       const s = segs[k];
@@ -422,7 +422,7 @@ function makeRoadIndex(parsed, plan, clip, pad = INDEX_PAD) {
       let band = s.band;
       // 橋: 点のある側（線の向きの左が正）の幅
       if (s.bandL !== undefined) band = (x - c.x) * (s.az - s.bz) + (z - c.z) * (s.bx - s.ax) >= 0 ? s.bandL : s.bandR;
-      if (c.d2 < (band + margin) ** 2) hit = true;
+      if (c.d2 < (band + margin) ** 2) hit = s.road;
     });
     return hit;
   };
@@ -552,6 +552,30 @@ export function oldTownBase(ring, clip, cell = 50) {
     }
   }
   return out;
+}
+
+// 2 本の車道が浅い角度で合流・分岐する所の、縁石と縁石のあいだの細い切れ端（歩道の幅が NOSE_E m に満たないまま先へすぼむ所）を、
+// 縁石の区間の両端から除く。本物は縁石の島ではなく、アスファルトの上の白い線（航空写真: Allées Charles de Fitte・Boulevard
+// Lazare Carnot・Port Saint-Etienne）。run: [{ s（始点からの距離）, e（歩道の幅）, thin（向かいがほかの車道で細い） }…]。
+// 返り値: 残す範囲 [s0, s1]（何も残らなければ null）。すぼまず同じ細さのまま続く所（NOSE_FLAT m より長い。車道のあいだの細い
+// 分離帯: 写真帖 I08-140・J08-139・M09-081）・NOSE_MAX m より長い所・NOSE_MIN m より短い所（通りの角）は残す
+const NOSE_E = 0.9, NOSE_MIN = 4, NOSE_FLAT = 8, NOSE_MAX = 40;
+export function noseTrim(run) {
+  const n = run.length, cut = (idx) => {
+    let k = 0;
+    while (k < n && run[idx(k)].thin) k++;
+    const a = run[idx(0)], b = run[idx(Math.min(k, n - 1))];
+    if (!k) return a.s;
+    // 幅がちょうど NOSE_E になる所まで
+    const p = run[idx(k - 1)], s = k === n ? b.s : p.s + (b.s - p.s) * Math.min(1, Math.max(0, (NOSE_E - p.e) / Math.max(1e-6, b.e - p.e)));
+    let f = 0, top = 0;
+    while (f < k && run[idx(f)].e - a.e < 0.2) f++;
+    for (let j = 0; j < k; j++) top = Math.max(top, run[idx(j)].e);
+    const L = Math.abs(s - a.s), flat = Math.abs(run[idx(Math.min(f, n - 1))].s - a.s);
+    return L >= NOSE_MIN && L <= NOSE_MAX && flat <= NOSE_FLAT && (k < n || top - a.e > 0.2) ? s : a.s;
+  };
+  const a = cut((k) => k), b = cut((k) => n - 1 - k);
+  return a < b - 0.5 ? [a, b] : null;
 }
 
 // ---------------------------------------------------------------- 道に沿った断面の点（ステーション）
@@ -748,7 +772,7 @@ export function* streetSteps(parsed, plan, clip, { buildings = [], walls = [], w
   const inClip = (x, z) => x >= clip.minX && x < clip.maxX && z >= clip.minZ && z < clip.maxZ;
   const H = plan.curbHeight;
   // postPts: 車止めの位置（当たり判定用）。curbs: 書いた縁石の区間（街の小物を縁石に沿って置くため。furniture.js）
-  const stats = { stations: 0, crossings: 0, posts: 0, postPts: [], curbs: [], marks: 0, signals: 0, signs: 0 };
+  const stats = { stations: 0, crossings: 0, posts: 0, postPts: [], curbs: [], marks: 0, signals: 0, signs: 0, noses: 0 };
   // 石の色は日陰の青い空の光で冷たく見えるので、頂点カラーで少し暖かく（写真: 小舗石の日陰 #5d5656、Rue du Taur の
   // 石の板はばら色のベージュ）。slabWide: 広い歩行者の通りの石の板は少し暗く灰色寄り（Rue de la Pomme・Alsace-Lorraine）。
   // 側溝の石は日なたで赤く見えないよう、ほぼ無彩色（写真 sidewalk-curb: 灰色の花崗岩）
@@ -880,6 +904,21 @@ export function* streetSteps(parsed, plan, clip, { buildings = [], walls = [], w
     if (run.length >= 2) writeCurbRun(road, run, s0, s1, red);
   };
 
+  // 合流・分岐する 2 本の車道か（同じ名前の通り、またはどちらも一方通行）
+  const lane = (r) => CAR_ROADS.has(r.type) && r.type !== 'service';
+  const merging = (a, b) => lane(a) && lane(b) && ((a.oneway && b.oneway) || (!!a.name && a.name === b.name));
+  // 合流する所の細い三角の先: 車道の縁から向かいの車道の縁までアスファルトでつなぎ、真ん中に白い線を 1 本
+  const writeNose = (road, run, s0, s1) => {
+    const P = clipRows(run.map((r) => ({ ...rowPoints(r.st, r.nx, r.nz, r.off, r.e + CURB_W, false), st: r.st })), s0, s1, lerpRow);
+    const w = out('asphalt', road), mark = out('marking'), uv = (p) => [p[0] / 4, -p[1] / 4];
+    for (let k = 0; k + 1 < P.length; k++) {
+      const A = P[k], B = P[k + 1], q = (p) => [p[0], 0, p[1]], line = (R, d) => [(R.a[0] + R.o[0]) / 2 + R.nx * d, 0, (R.a[1] + R.o[1]) / 2 + R.nz * d];
+      w.quad(q(A.a), q(B.a), q(B.o), q(A.o), UP, uv(A.a), uv(B.a), uv(B.o), uv(A.o), [1, 1, 1]);
+      mark.quad(line(A, -0.07), line(B, -0.07), line(B, 0.07), line(A, 0.07), UP, [0, 0], [1, 0], [1, 1], [0, 1], colors.white);
+    }
+    if (P.length > 1) stats.noses++;
+  };
+
   const writeCurbRun = (road, run, s0, s1, red) => {
     if (run[run.length - 1].st.s < s0 || run[0].st.s > s1) return;
     // 歩道の幅（縁石の外から、壁・ほかの道路・広場・線路・水まで）
@@ -889,7 +928,21 @@ export function* streetSteps(parsed, plan, clip, { buildings = [], walls = [], w
       r.facade = e.stop === 'facade' || e.stop === 'inside';
       r.stop = e.stop;
       r.e = e.stop === 'facade' ? Math.min(SIDEWALK_MAX, e.t + OVERSHOOT) : e.stop === 'none' ? SIDEWALK_DEFAULT : e.t;
+      const o = r.off + CURB_W + r.e + 0.15, other = r.stop === 'road' && r.e < NOSE_E && roads.inOther(r.st.x + r.nx * o, r.st.z + r.nz * o, road, CURB_W);
+      r.thin = !!other && merging(road, other);
       if (r.e < 0.25) r.e = 0;
+    }
+    if (run[0].thin || run[run.length - 1].thin) {
+      const at = noseTrim(run.map((r) => ({ s: r.st.s, e: r.e, thin: r.thin }))), S = [run[0].st.s, run[run.length - 1].st.s];
+      const part = (a, b) => clipRows(run, a, b, (A, B, s) => {
+        const t = (s - A.st.s) / Math.max(1e-9, B.st.s - A.st.s), st = lerpStation(A.st, B.st, t);
+        return { ...B, st, nx: A.nx + (B.nx - A.nx) * t, nz: A.nz + (B.nz - A.nz) * t, off: A.off + (B.off - A.off) * t, e: A.e + (B.e - A.e) * t };
+      });
+      if (!at) return writeNose(road, run, s0, s1);
+      if (at[0] > S[0]) writeNose(road, part(S[0], at[0]), s0, s1);
+      if (at[1] < S[1]) writeNose(road, part(at[1], S[1]), s0, s1);
+      if (at[0] > S[0] || at[1] < S[1]) run = part(at[0], at[1]);
+      if (run.length < 2 || run[run.length - 1].st.s < s0 || run[0].st.s > s1) return;
     }
     // 建物と建物のすき間（庭・路地の入口）は、両側の壁の線をつないだ所で歩道を止める（歩道の端をそろえる）
     for (let k = 0; k < run.length; k++) {

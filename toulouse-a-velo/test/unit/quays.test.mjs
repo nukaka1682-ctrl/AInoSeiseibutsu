@@ -243,6 +243,25 @@ test('Pont des Catalans の橋台: 橋の下でも切れず、手すり壁は橋
   assert.equal(linkQuayEnds(segs).length - segs.length, 4);
 });
 
+test('石の岸壁: 切石のテクスチャの面。段は水平で、角でつながる壁でも高さがそろう', async () => {
+  const { buildQuayWalls } = await import('../../src/world/ground.js');
+  const { ASHLAR } = await import('../../src/world/textures.js');
+  const mats = { quai: { name: 'quai' }, quayWalk: { name: 'walk' }, ashlar: { name: 'ashlar' } };
+  const wall = (ax, az, bx, bz, nx, nz, extra) => ({ ax, az, bx, bz, nx, nz, at: 5, bt: 5, ab: 0, bb: 0, wa: 0, wb: 0, ...extra });
+  const mesh = (list, name) => buildQuayWalls(list, mats).children.find((m) => m.material.name === name);
+  const list = [wall(0, 0, 10, 0, 0, 1), wall(10, 0, 10, -8, 1, 0, { ab: -1.3, bb: -1.3 })];
+  assert.equal(mesh(list, 'ashlar'), undefined, 'レンガの岸壁には要らない');
+  const g = mesh(list.map((q) => ({ ...q, stone: true })), 'ashlar').geometry, pos = g.attributes.position, nor = g.attributes.normal, uv = g.attributes.uv;
+  let n = 0;
+  for (let i = 0; i < pos.count; i++) {
+    // 表の面: テクスチャの縦の位置は世界の高さだけで決まる（4 m で 1 枚。段の線が角でずれない）
+    if (nor.getZ(i) < 0.9 && nor.getX(i) < 0.9) continue;
+    n++;
+    assert.ok(Math.abs(uv.getY(i) - pos.getY(i) / ASHLAR.v) < 1e-5, `高さ ${pos.getY(i)} v ${uv.getY(i)}`);
+  }
+  assert.ok(n >= 12);
+});
+
 test('擁壁の線（barrier）: 盛り土の道の高さを、壁の外の地面へ広げない', () => {
   // 東西の盛り土の道（幅 8 m、x = −150〜150）: 道の上（|z| < 6）は 5 m 高い。両側の擁壁は z = ±6
   const elev = (x, z) => DATUM + (Math.abs(z) < 6 ? 5 : 0);

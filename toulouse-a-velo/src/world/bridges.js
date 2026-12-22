@@ -22,6 +22,7 @@ import { cleanProfile, fitDeckEnds, segmentsCross } from './terraincond.js';
 import { laneLayout, writeRoadMarkings } from './markings.js';
 import { deckLook, deckPlan, isLane, writeDeckCatenary, writeDeckLamps, writeDeckMural, writePlannedDeck } from './decks.js';
 import { writeSpan } from './spans.js';
+import { ASHLAR } from './textures.js';
 
 const c3 = (hex, k = 1) => {
   const c = new THREE.Color(hex);
@@ -648,12 +649,14 @@ export function sinkUnderDecks(terrain) {
           if (lv) {
             lv[0] = Math.min(lv[0], lim);
             lv[1] = Math.min(lv[1], lim);
+            terrain.levelCaps.set(k, Math.min(terrain.levelCaps.get(k) ?? Infinity, lim));
           }
         }
       }
       s0 += len;
     }
   }
+  terrain.solveCliffs?.();
   return n;
 }
 
@@ -923,7 +926,9 @@ export function buildBridges(bridges, allRoads, mats, waterDepthAt, clipRect, te
   const pave = new MeshWriter(decks ? { maxEdge: 5 } : {}); // 近代の橋の一段高い歩道・縁石・トラムの帯（decks.js）
   const frame = new MeshWriter(); // 点群で測った橋の桁・トラス・橋脚（spans.js。世界の高さで書くので w.map を使わない）
   const mural = new MeshWriter(decks ? { maxEdge: 5 } : {}); // 車道の絵（Pont Saint-Pierre）
-  const writers = [deck, body, walk, marks, pave, mural];
+  body.ashlar = new MeshWriter(decks ? { maxEdge: 5 } : {}); // 切石の面（石の橋の橋脚・水切り）
+  frame.ashlar = new MeshWriter(); // 切石の面（Pont des Catalans の橋脚・橋台）
+  const writers = [deck, body, body.ashlar, walk, marks, pave, mural];
   for (const road of bridges) {
     const v = info.get(road);
     if (!v) continue;
@@ -968,9 +973,9 @@ export function buildBridges(bridges, allRoads, mats, waterDepthAt, clipRect, te
     g.add(m);
   }
   g.userData.lamps = [...(body.lampHeads || []), ...(frame.lampHeads || [])]; // 橋の街灯の灯具（夜の明かり。assemble.js・stream.js が小物の明かりに足す）
-  for (const w of [body, frame]) {
+  for (const [w, mat] of [[body, mats.bridge], [frame, mats.bridge], [body.ashlar, mats.ashlar || mats.bridge], [frame.ashlar, mats.ashlar || mats.bridge]]) {
     if (w.empty) continue;
-    const m = new THREE.Mesh(w.toGeometry(), mats.bridge);
+    const m = new THREE.Mesh(w.toGeometry(), mat);
     m.castShadow = true;
     m.receiveShadow = true;
     g.add(m);
@@ -1297,8 +1302,8 @@ function writeStructure(w, road, v, stone = w) {
   // （テクスチャの 1 点だけを使う）
   const fq = (sd, a, b, c, d, color, stone = false) => {
     if (Math.abs((b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0])) + Math.abs((c[0] - b[0]) * (d[1] - b[1]) - (c[1] - b[1]) * (d[0] - b[0])) < 1e-4) return;
-    const uv = (q) => (stone === 'panel' ? FLAT_UV : stone ? [(q[0] * sd) / 8, q[1] / 20] : [(q[0] * sd) / 4, q[1] / 4]);
-    w.quad(P(sd, ...a), P(sd, ...b), P(sd, ...c), P(sd, ...d), N(sd, (a[0] + c[0]) / 2), uv(a), uv(b), uv(c), uv(d), color);
+    const uv = (q) => (stone === 'panel' ? FLAT_UV : stone ? [(q[0] * sd) / ASHLAR.u, q[1] / ASHLAR.v] : [(q[0] * sd) / 4, q[1] / 4]);
+    (stone === true ? w.ashlar || w : w).quad(P(sd, ...a), P(sd, ...b), P(sd, ...c), P(sd, ...d), N(sd, (a[0] + c[0]) / 2), uv(a), uv(b), uv(c), uv(d), color);
   };
   const fl = fr.length;
   const plainSides = (bottom, color, panel = false, under = color) => {
@@ -1568,8 +1573,8 @@ function writeCutwater(w, P, N, sd, pier, deep, topY, big) {
         nx = -nx;
         nz = -nz;
       }
-      w.quad([p[0], y0, p[1]], [q[0], y0, q[1]], [q[0], y1, q[1]], [p[0], y1, p[1]], [nx, 0, nz],
-        [0, y0 / 20], [l / 8, y0 / 20], [l / 8, y1 / 20], [0, y1 / 20], color);
+      (w.ashlar || w).quad([p[0], y0, p[1]], [q[0], y0, q[1]], [q[0], y1, q[1]], [p[0], y1, p[1]], [nx, 0, nz],
+        [0, y0 / ASHLAR.v], [l / ASHLAR.u, y0 / ASHLAR.v], [l / ASHLAR.u, y1 / ASHLAR.v], [0, y1 / ASHLAR.v], color);
     }
   };
   const flat = (t, y, color) => w.tri([t[0][0], y, t[0][1]], [t[1][0], y, t[1][1]], [t[2][0], y, t[2][1]], [0, 1, 0], [0, 0], [0.5, 0], [0, 0.5], color);

@@ -9,6 +9,8 @@
 // - 橋の上の高さは deck()（bridges.js の setupDecks が橋ごとの縦断面を登録する）
 // FLAT_TERRAIN は今までの平らな世界（地面 y = 0）と同じ結果になる（地形のファイルがないときと単体テスト）。
 import { Grid, closestOnSegment, pointInRing } from '../geo.js';
+import { labelAt, solveCliffCells } from './cliffcells.js';
+import { inPassage, locatePassage, passageFloor } from './underpassdata.js';
 
 export const DATUM = 145; // y = 標高 − DATUM（m）
 export const DRAPE_TOL = 0.04; // 地面に重ねる面: 頂点だけ載せた平面と地面の差がこれ以下なら三角形を切らない（MeshWriter の tol）
@@ -66,6 +68,25 @@ function planarLevel(g, u, v, lv, side) {
   const h01 = at(i + cols);
   return h00 + fv * (h01 - h00) + fu * (h11 - h01);
 }
+
+const CELL_EDGE = 0.02; // 崖の線がマスを通るとみなす、マスの縁の外の幅（マスの一辺に対する割合）
+// 線分 (u0, v0)–(u1, v1) が箱 [a, b]–[c, d] に入るか
+function inBox(u0, v0, u1, v1, a, b, c, d) {
+  let t0 = 0, t1 = 1;
+  for (const [p, e, lo, hi] of [[u0, u1 - u0, a, c], [v0, v1 - v0, b, d]]) {
+    if (Math.abs(e) < 1e-12) {
+      if (p < lo || p > hi) return false;
+      continue;
+    }
+    const s = (lo - p) / e, t = (hi - p) / e;
+    t0 = Math.max(t0, Math.min(s, t));
+    t1 = Math.min(t1, Math.max(s, t));
+  }
+  return t0 <= t1;
+}
+
+// 四隅の高さ H（[左上, 右上, 左下, 右下]）のマスの平面補間（対角線の切り方は planar と同じ）
+const planarOf = (H, fu, fv) => (fu >= fv ? H[0] + fu * (H[1] - H[0]) + fv * (H[3] - H[1]) : H[0] + fv * (H[2] - H[0]) + fu * (H[3] - H[2]));
 
 // 凸多角形（頂点 [x, y, z, ...属性]）を、点 (ax, az) を通る向き (dx, dz) の直線で 2 つに切る（切れなければ元のまま 1 つ）
 function cutByLine(poly, ax, az, dx, dz, out) {
@@ -160,6 +181,7 @@ function cutFamily(polys, key, out) {
   return out;
 }
 
+const NEAR = []; // Terrain.deck の作業用（呼ぶたびに配列を作らない）
 export class Terrain {
   // data: { near, far, level, bridges }（decodeTerrain の結果）、proj: エリアの投影（LocalProjection）
   constructor(data, proj) {
@@ -184,6 +206,7 @@ export class Terrain {
     this.maxHalf = 0;
     this.deckGrid = new Grid(40);
     this.deckSegs = [];
+    this.passages = []; // 大通りの台の下のトンネル（underpassdata.js の projectUnderpasses。ground.js の buildGroundBase）
     this.areaLevels = new WeakMap();
     this.levelOverride = null; // (x, z) => 水面の高さ y（決まった所だけ。ほかは null。ground.js の buildGroundBase）
     // 地面の格子の線（ローカル座標での間隔）
@@ -214,6 +237,23 @@ export class Terrain {
   top(x, z) {
     const y = this.h(x, z);
     return this.quayBox ? Math.max(y, this.quayWalkAt(x, z)) : y;
+  }
+
+  // 大通りの台の下のトンネルの中の、走る面の高さ（地面 h はその上の台）。中でないか、yHint が中の面より 3 m 以上高い（台の上に
+  // いる）なら null。flat: 歩道の低い段を数えない
+  under(x, z, yHint, flat = false) {
+    for (const U of this.passages) {
+      const q = locatePassage(U, x, z, 0);
+      if (!inPassage(q)) continue;
+      const y = passageFloor(U, q, flat);
+      return yHint < y + 3 ? y : null;
+    }
+    return null;
+  }
+
+  // トンネルの口のまわりか（margin m まで）。道の上でも、台の縁と通路の段で止める（bike.js）
+  nearPassage(x, z, margin = 8) {
+    return this.passages.some(({ box: b }) => x > b[0] - margin && z > b[1] - margin && x < b[2] + margin && z < b[3] + margin);
   }
 
   // 岸壁の上の歩道の板の高さ（板の上でなければ -Infinity）
@@ -252,10 +292,12 @@ export class Terrain {
   // side: 崖（岸壁）のあるマスで、どちらの段の高さを返すか（1: 下の段、-1: 上の段、なし: その点のある側）
   h(x, z, side) {
     const g = this.near, u = g.ax * x + g.bx, v = g.az * z + g.bz;
+    if (side && side.H) return planarOf(side.H, u - side.c, v - side.r) - DATUM; // 崖のあるマスの切れ端（split の part.side）
     if (u >= 0 && v >= 0 && u <= g.cols - 1 && v <= g.rows - 1) {
-      const cc = this.cliffCells;
-      if (cc && cc[Math.min(Math.floor(v), g.rows - 2) * g.cols + Math.min(Math.floor(u), g.cols - 2)]) {
-        return planarLevel(g, u, v, this.cliffLevels, side || this.cliffSide(x, z)) - DATUM;
+      const cc = this.cliffCells, c = Math.min(Math.floor(u), g.cols - 2), r = Math.min(Math.floor(v), g.rows - 2);
+      if (cc && cc[r * g.cols + c]) {
+        const H = side ? null : this.pieceAt(r * g.cols + c, u, v, x, z);
+        return (H ? planarOf(H, u - c, v - r) : planarLevel(g, u, v, this.cliffLevels, side || this.cliffSide(x, z))) - DATUM;
       }
       return planar(g, u, v) - DATUM;
     }
@@ -275,18 +317,19 @@ export class Terrain {
     this.cliffGrid = new Grid(10);
     this.cliffLevels = new Map();
     this.cliffCells = null;
+    this.pieces = null;
+    this.levelCaps = new Map(); // 格子点の高さの上限（橋面の下。bridges.js の sinkUnderDecks）
     if (!segs.length) return;
     const cells = new Uint8Array(cols * rows);
     const best = new Map(); // 格子点 → いちばん近い線分 { d2, d, t, q }
     segs.forEach((q, i) => {
       this.cliffGrid.insertBounds(Math.min(q.ax, q.bx) - 0.1, Math.min(q.az, q.bz) - 0.1, Math.max(q.ax, q.bx) + 0.1, Math.max(q.az, q.bz) + 0.1, i);
-      // 線が通るマス（0.5 m ごとに調べ、マスの縁の近くは隣も）
-      const L = Math.hypot(q.bx - q.ax, q.bz - q.az), n = Math.max(1, Math.ceil(L / 0.5));
-      for (let j = 0; j <= n; j++) {
-        const u = g.ax * (q.ax + ((q.bx - q.ax) * j) / n) + g.bx, v = g.az * (q.az + ((q.bz - q.az) * j) / n) + g.bz;
-        for (const du of [-0.02, 0.02]) for (const dv of [-0.02, 0.02]) {
-          const c = Math.floor(u + du), r = Math.floor(v + dv);
-          if (c >= 0 && r >= 0 && c < cols - 1 && r < rows - 1) cells[r * cols + c] = 1;
+      // 線が通るマス（縁から 0.02 マスまで。角を少しだけかすめるマスも。見落とすと、そのマスの角だけが壁の向こうの段の高さへ
+      // とがって、壁に沿ってのこぎりの歯のような山が並ぶ）
+      const u0 = g.ax * q.ax + g.bx, v0 = g.az * q.az + g.bz, u1 = g.ax * q.bx + g.bx, v1 = g.az * q.bz + g.bz;
+      for (let r = Math.max(0, Math.floor(Math.min(v0, v1) - CELL_EDGE)); r <= Math.min(rows - 2, Math.floor(Math.max(v0, v1) + CELL_EDGE)); r++) {
+        for (let c = Math.max(0, Math.floor(Math.min(u0, u1) - CELL_EDGE)); c <= Math.min(cols - 2, Math.floor(Math.max(u0, u1) + CELL_EDGE)); c++) {
+          if (inBox(u0, v0, u1, v1, c - CELL_EDGE, r - CELL_EDGE, c + 1 + CELL_EDGE, r + 1 + CELL_EDGE)) cells[r * cols + c] = 1;
         }
       }
       const c0 = Math.max(0, Math.ceil(g.ax * (Math.min(q.ax, q.bx) - reach) + g.bx)), c1 = Math.min(cols - 1, Math.floor(g.ax * (Math.max(q.ax, q.bx) + reach) + g.bx));
@@ -322,6 +365,35 @@ export class Terrain {
       this.cliffLevels.set(k, [lo, hi]);
     }
     this.cliffCells = cells;
+  }
+
+  // 崖の線の通るマスの地面: 壁で区切った区画ごとの四隅の高さ（cliffcells.js）。マスの番号 → { L, H … }。
+  // 格子の高さを書き直したら（川底・橋の下を下げる、高架の下の擁壁）もう一度呼ぶ。それまでは格子点の 2 つの高さ（cliffLevels）で読む
+  solveCliffs() {
+    this.pieces = this.cliffCells ? solveCliffCells(this.near, this.cliffCells, (c, r) => this.cellCliffs(c, r), this.cliffSegs, DATUM, this.levelCaps) : null;
+  }
+
+  // マス (c, r) を通る崖の線（マスの縁から CELL_EDGE マスまで）
+  cellCliffs(c, r) {
+    const g = this.near, e = CELL_EDGE, X = [(c - e - g.bx) / g.ax, (c + 1 + e - g.bx) / g.ax], Z = [(r - e - g.bz) / g.az, (r + 1 + e - g.bz) / g.az], seen = new Set();
+    this.cliffGrid.query(Math.min(...X), Math.min(...Z), Math.max(...X), Math.max(...Z), (i) => seen.add(i));
+    return [...seen].map((i) => this.cliffSegs[i]).filter((q) => inBox(g.ax * q.ax + g.bx, g.az * q.az + g.bz, g.ax * q.bx + g.bx, g.az * q.bz + g.bz, c - e, r - e, c + 1 + e, r + 1 + e));
+  }
+
+  // 崖のあるマス i の中の点の、区画の四隅の高さ（標高。区画の分からない細い隙間の中は、いちばん近い線の段）
+  pieceAt(i, u, v, x, z) {
+    const p = this.pieces?.get(i);
+    if (!p) return null;
+    const m = labelAt(p, u - p.c, v - p.r);
+    if (m >= 0) return p.H[m];
+    const k = this.cliffSide(x, z) > 0 ? 0 : 1, { cols, data: D } = this.near;
+    return [i, i + 1, i + cols, i + cols + 1].map((j) => this.cliffLevels.get(j)?.[k] ?? D[j]);
+  }
+
+  // 壁の線分 q の端（e: 0 = a、1 = b）の、段 side（1: 下、−1: 上）の高さ: 線分の少し内側の、その段の側の地面の高さ
+  wallEnd(q, e, side) {
+    const x = e ? q.bx : q.ax, z = e ? q.bz : q.az, L = Math.hypot(q.bx - q.ax, q.bz - q.az) || 1, k = ((e ? -1 : 1) * Math.min(0.06, L / 4)) / L;
+    return this.h(x + (q.bx - q.ax) * k + q.nx * side * 0.03, z + (q.bz - q.az) * k + q.nz * side * 0.03);
   }
 
   // 点 (x, z) が、崖の線の通るマスの中か
@@ -362,6 +434,14 @@ export class Terrain {
   // 地面の法線（左右前後 2.5 m の差から。なめらかに変わる）
   normal(x, z, out = [0, 1, 0], side) {
     const e = 2.5;
+    if (side && side.s) side = side.s;
+    else if (side && side.H) { // 段が 3 つ出会う所の切れ端は、その面の傾き
+      const g = this.near, H = side.H, up = side.up, dx = (up ? H[1] - H[0] : H[3] - H[2]) * g.ax, dz = (up ? H[3] - H[1] : H[2] - H[0]) * g.az, l = Math.hypot(dx, 1, dz);
+      out[0] = -dx / l;
+      out[1] = 1 / l;
+      out[2] = -dz / l;
+      return out;
+    }
     // 崖の近くでは、同じ段の面の傾きを使う（崖をまたいで測ると、平らな河岸が急な斜面の明るさになる）
     if (side == null && this.cliffCells && (this.inCliffCell(x + e, z) || this.inCliffCell(x - e, z) || this.inCliffCell(x, z + e) || this.inCliffCell(x, z - e))) side = this.cliffSide(x, z);
     const dx = (this.h(x + e, z, side) - this.h(x - e, z, side)) / (2 * e), dz = (this.h(x, z + e, side) - this.h(x, z - e, side)) / (2 * e);
@@ -447,29 +527,43 @@ export class Terrain {
   // (x, z) の上の橋の面の高さ（y、車道の面は + DECK_TOP）。yHint: これより 1.2 m 以上高い橋は無視する（橋の下を走るとき）。なければ null
   // hit を渡すと、その橋の縦断面 d・始点からの距離 s・横の位置 t（左が正）を入れる
   deck(x, z, yHint = Infinity, hit = null) {
-    let best = null;
+    // 橋ごとに、いちばん近い線分を選ぶ（NEAR に [橋の番号, 線分の番号, 距離², t] を並べる）
+    let n = 0;
     this.deckGrid.queryPoint(x, z, Math.max(25, this.maxHalf + 1), (i) => { // 幅の広い橋（並んだ way をまとめた橋）も
-      const sg = this.deckSegs[i], d = this.decks[sg.k];
+      const sg = this.deckSegs[i], half = this.decks[sg.k].half;
       const c = closestOnSegment(x, z, sg.ax, sg.az, sg.bx, sg.bz);
-      if (c.d2 > d.half * d.half) return;
-      // 橋の両端より外（線の端の先）は橋ではない
-      if ((c.t <= 0 && sg.s0 === 0) || (c.t >= 1 && sg.s0 + sg.len >= d.length - 1e-6)) return;
+      if (c.d2 > half * half) return;
+      let j = 0;
+      while (j < n && NEAR[j] !== sg.k) j += 4;
+      if (j < n && c.d2 >= NEAR[j + 2]) return;
+      NEAR[j] = sg.k;
+      NEAR[j + 1] = i;
+      NEAR[j + 2] = c.d2;
+      NEAR[j + 3] = c.t;
+      if (j === n) n += 4;
+    });
+    let best = null;
+    for (let j = 0; j < n; j += 4) {
+      const d = this.decks[NEAR[j]], sg = this.deckSegs[NEAR[j + 1]], u = NEAR[j + 3];
+      // 橋の両端より外（線の端の先）は橋ではない。いちばん近い線分で見る（ほかの線分も見ると、幅の広い橋の端の先の丸い範囲が
+      // 橋の上になり、たもとの道で高さが 0.5〜1 m 跳んでいた）
+      if ((u <= 0 && sg.s0 === 0) || (u >= 1 && sg.s0 + sg.len >= d.length - 1e-6)) continue;
       // 親の way の左右で橋の幅が違う（extL・extR）
       const t = (-(x - sg.ax) * (sg.bz - sg.az) + (z - sg.az) * (sg.bx - sg.ax)) / (sg.len || 1);
       // yHint があるとき（自転車の高さ）は、歩道の内側の手すりまで（rideL・rideR）
       const ride = yHint < Infinity && d.rideL != null;
-      if (d.extL != null && (t > (ride ? d.rideL : d.extL) || t < -(ride ? d.rideR : d.extR))) return;
-      const y = this.deckY(d, sg.s0 + c.t * sg.len);
-      if (y > yHint + 1.2) return;
+      if (d.extL != null && (t > (ride ? d.rideL : d.extL) || t < -(ride ? d.rideR : d.extR))) continue;
+      const y = this.deckY(d, sg.s0 + u * sg.len);
+      if (y > yHint + 1.2) continue;
       if (best == null || y > best) {
         best = y;
         if (hit) {
           hit.d = d;
-          hit.s = sg.s0 + c.t * sg.len;
+          hit.s = sg.s0 + u * sg.len;
           hit.t = t;
         }
       }
-    });
+    }
     return best;
   }
 
@@ -565,7 +659,15 @@ export class Terrain {
           px += v[0];
           pz += v[2];
         }
-        part.side = this.cliffSide(px / part.length, pz / part.length);
+        px /= part.length;
+        pz /= part.length;
+        const i = r * g.cols + c, u = g.ax * px + g.bx, v = g.az * pz + g.bz, H = this.pieceAt(i, u, v, px, pz);
+        part.side = this.cliffSide(px, pz);
+        if (H) {
+          // s: 法線をまわりの同じ段の面の傾き（なめらか）から決める。格子点の 2 つの高さと合わない所（段が 3 つ）は、その面の傾き
+          const k = part.side > 0 ? 0 : 1, same = [i, i + 1, i + g.cols, i + g.cols + 1].every((j, n) => Math.abs((this.cliffLevels.get(j)?.[k] ?? g.data[j]) - H[n]) < 0.35);
+          part.side = { H, c, r, up: u - c >= v - r, s: same ? part.side : 0 };
+        }
         out.push(part);
       }
     }
@@ -610,26 +712,46 @@ export function deckEdgeBlocked(dHere, dAhead, S, Sa, step = 0.5) {
   return Math.abs(dAhead - dHere) > step && Math.abs(Sa - S) > step;
 }
 
+// 自転車（x, z、高さ y）が (ux, uz) へ 1 m 進むとき、橋の横から外へ落ちるか（欄干で止める）。橋の面の端の近く（END m）は、橋から
+// 道へ出る所なので止めない（橋の端と道の間に 0.5 m 以上の段が残っている所が 100 か所ほどあり、そこで進めなくなる）
+export function offDeck(terrain, x, z, ux, uz, y, S, Sa, END = 2) {
+  if (!terrain?.deck || terrain.flat) return false;
+  const a = {}, b = {}, here = terrain.deck(x, z, y, a), end = (h) => !!h.d && (h.s < END || h.s > h.d.length - END);
+  if (here == null || end(a)) return false;
+  const ahead = terrain.deck(x + ux, z + uz, y, b);
+  return !end(b) && deckEdgeBlocked(here, ahead, S, Sa);
+}
+
 // 走る面の高さ。liftAt(x, z): 一段高い歩道の高さ（地面からの相対、0 か CURB_H）。
 // surfaceY(x, z, yHint): 地面＋歩道、または橋の面（yHint より 1.2 m 以上高い橋は無視 = 橋の下）
 export function surfaceFns(terrain, liftAt) {
   const top = terrain.top ? (x, z) => terrain.top(x, z) : (x, z) => terrain.h(x, z);
+  const under = terrain.under ? (x, z, yHint, flat) => terrain.under(x, z, yHint, flat) : () => null; // 台の下のトンネルの中
   const surfaceY = (x, z, yHint = Infinity) => {
+    const u = under(x, z, yHint);
+    if (u != null) return u;
     const g = top(x, z) + liftAt(x, z);
     const hit = {}, d = terrain.deck(x, z, yHint, hit);
     return d == null ? g : Math.max(g, d + DECK_TOP + (hit.d?.lift?.(hit.s, hit.t) || 0));
   };
   // 歩道の段を除いた面（勾配・崖の判定に使う）
   const rideY = (x, z, yHint = Infinity) => {
+    const u = under(x, z, yHint, true);
+    if (u != null) return u;
     const g = top(x, z);
     const d = terrain.deck(x, z, yHint);
     return d == null ? g : Math.max(g, d + DECK_TOP);
   };
   // スタート・ワープの高さ: 水の上なら一番上の橋、陸の上なら地面（橋の下の河岸に置いたとき、上の橋に載せない）。
-  // onBridge: 置く道そのものが橋（陸の上の高架・運河や線路を越える橋）なら、陸の上でも一番上の橋の面
-  const spawnY = (x, z, inWater = null, onBridge = false) => (onBridge || inWater?.(x, z) ? surfaceY(x, z) : surfaceY(x, z, terrain.h(x, z) + liftAt(x, z) + 0.3));
+  // onBridge: 置く道そのものが橋（陸の上の高架・運河や線路を越える橋）なら、陸の上でも一番上の橋の面。'under' なら台の下のトンネルの中
+  const spawnY = (x, z, inWater = null, onBridge = false) => {
+    if (onBridge === 'under') return surfaceY(x, z, -Infinity);
+    return onBridge || inWater?.(x, z) ? surfaceY(x, z) : surfaceY(x, z, terrain.h(x, z) + liftAt(x, z) + 0.3);
+  };
   return { surfaceY, rideY, spawnY, heightAt: (x, z) => surfaceY(x, z), groundAt: (x, z, y = Infinity) => surfaceY(x, z, y) };
 }
+// 道 road に置くときの spawnY の onBridge の値（橋の上・台の下のトンネルの中・ふつうの地面）
+export const roadLevel = (road) => (road?.passage ? 'under' : !!road?.bridge);
 
 // ---------------------------------------------------------------- ファイル（public/data/<エリア>-terrain.bin）
 // 'TAVT'・ヘッダーの長さ（uint32）・ヘッダー（JSON）・格子ごとの圧縮データ（deflate-raw）。格子は (標高 − offset) / scale の

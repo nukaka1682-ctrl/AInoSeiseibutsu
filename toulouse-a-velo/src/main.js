@@ -27,6 +27,7 @@ import { TravelStats, renderCarnet, stampDiscovery } from './ui/carnet.js';
 import { PhotoMode } from './game/photomode.js';
 import { restoreTitleSettings, saveTitleSettings } from './game/settings.js';
 import { TIME_OF_DAY, TIME_ORDER } from './world/light.js';
+import { roadLevel } from './world/terrain.js';
 import { createPipeline } from './metro/render.js';
 import { facadeNight } from './world/facades.js';
 import { lampNight } from './world/furniture.js';
@@ -307,7 +308,7 @@ function spawnPoint(w) {
 function groundForTeleport(x, z, road = null) {
   // 橋の下の道路で橋の上に置かないように spawnY（地面の高さ。水の上だけ橋の面）。置く道そのものが橋なら橋の面
   const w = state.world;
-  const onBridge = !!(road && (road.bridge || (road.layer || 0) > 0));
+  const onBridge = roadLevel(road) || (road?.layer || 0) > 0;
   return w?.spawnY ? w.spawnY(x, z, onBridge) : w?.heightAt ? w.heightAt(x, z) : 0;
 }
 
@@ -557,6 +558,7 @@ function update(dt, forced) {
       spawnY: w.spawnY || null,
       rideY: w.terrain && !w.terrain.flat ? w.rideY : null, // 地形の坂の勾配・崖
       roadnet: w.roadnet,
+      terrain: w.terrain || null, // 橋の欄干・台の下のトンネル
     });
   }
   state.playTime += dt;
@@ -649,7 +651,7 @@ function update(dt, forced) {
   state.streetTimer -= dt;
   if (state.streetTimer <= 0) {
     state.streetTimer = 0.3;
-    const road = w.roadnet.streetNameAt(bike.x, bike.z);
+    const road = w.roadnet.streetNameAt(bike.x, bike.z, w.terrain?.under?.(bike.x, bike.z, bike.y) != null);
     $('hud-street').textContent = road ? road.name : '';
     // 坂の表示（勾配が ±1.5 % 以上のとき）
     $('hud-grade').textContent = Math.abs(bike.grade) >= 0.015 ? `${bike.grade > 0 ? '▲' : '▼'} ${Math.round(Math.abs(bike.grade) * 100)}%` : '';

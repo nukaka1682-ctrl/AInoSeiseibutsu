@@ -296,7 +296,7 @@ export function linkChains(chains, index) {
 
 // raw: <エリア>-rail.json。返り値: { segs, decks, fences, inDeck, deckAt, hold… }（なければ null）
 // avoid: ほかに決めた壁の線分（岸壁。[{ ax, az, bx, bz }…]）。掘割りの壁（road）は、それと重なる所を使わない
-export function prepareRail(raw, proj, roads = [], rails = [], { avoid = [] } = {}) {
+export function prepareRail(raw, proj, roads = [], rails = [], { avoid = [], skip = null } = {}) {
   if (!raw || !(raw.walls?.length || raw.decks?.length)) return null;
   const styles = BRIDGE_STYLES.map((s) => ({ ...s, p: proj.project(...s.at) }));
   const styleNear = (x, z, r) => {
@@ -346,7 +346,7 @@ export function prepareRail(raw, proj, roads = [], rails = [], { avoid = [] } = 
     const deck = w.deck != null ? decks[w.deck] : null;
     // 桁の下の橋台は動かさない（桁の端とずれないように）
     const moved = clampToRoads(pts, w.kind, w.kind === 'abut' ? cars : ground).map((p, i) => (pts[i].on ? pts[i] : p));
-    if (w.kind === 'road' && avoid.length) for (const p of moved) if (onOther(p.x, p.z)) p.cut = true;
+    if (w.kind === 'road') for (const p of moved) if ((avoid.length && onOther(p.x, p.z)) || skip?.(p.x, p.z)) p.cut = true;
     return { kind: w.kind, deck, pts: moved };
   });
   linkChains(chains, ground);

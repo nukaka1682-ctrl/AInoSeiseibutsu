@@ -4,6 +4,7 @@
 // 水面・岸壁・橋脚が地面の色の上に描かれるようにする（地面の覆い・緑地・道路はステンシルで水の所に描かない）。
 import * as THREE from 'three';
 import { MeshWriter } from './meshwriter.js';
+import { cliffSeams } from './cliffcells.js';
 import { extendHeights } from './terraincond.js';
 
 export const TERRAIN_ORDER = { far: -40.5, ground: -40, mask: -39.9, maskReset: -39.8 };
@@ -91,7 +92,13 @@ export function buildTerrainTile(terrain, b, mats, { quayCentre = null, quayRadi
       sk.quad([p[0], 0, p[1]], [q[0], 0, q[1]], [q[0], -skirt, q[1]], [p[0], -skirt, p[1]], n, uv(...p), uv(...q), uv(...q), uv(...p), [0.85, 0.83, 0.8]);
     }
   }
-  for (const k of ['pos', 'nor', 'uv', 'col']) for (const v of sk[k]) w[k].push(v);
+  // 段のついたまま終わる壁の端の、地面のすき間をふさぐ縦の面（cliffcells.js）
+  const seam = new MeshWriter();
+  for (const [p, q, nx, nz] of cliffSeams(terrain, b)) {
+    const steep = quayCentre && Math.hypot(p[0] - quayCentre[0], p[1] - quayCentre[1]) < quayRadius ? STEEP.brick : STEEP.grey, u = (p[0] * -nz + p[1] * nx) / 6, v = u + Math.hypot(q[0] - p[0], q[1] - p[1]) / 6;
+    seam.quad([p[0], p[2], p[1]], [q[0], q[2], q[1]], [q[0], q[3], q[1]], [p[0], p[3], p[1]], [nx, 0, nz], [u, p[2] / 6], [v, q[2] / 6], [v, q[3] / 6], [u, p[3] / 6], steep);
+  }
+  for (const k of ['pos', 'nor', 'uv', 'col']) for (const m of [sk, seam]) for (const v of m[k]) w[k].push(v);
   const geometry = w.toGeometry();
   const group = new THREE.Group();
   group.name = 'terrain';

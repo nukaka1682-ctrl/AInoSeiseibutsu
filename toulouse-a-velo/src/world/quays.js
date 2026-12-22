@@ -73,6 +73,7 @@ export function quaySegments(chains, roads = [], { minLen = 6, taper = 6, crossS
     for (let i = 0; i < n; i++) {
       const a = pts[i], b = pts[i + 1], mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
       if (skip && (skip(a.x, a.z) || skip(b.x, b.z))) cut[i] = 1;
+      if (a.gap != null) continue; // トンネルの口: くぐる道はここで切れている（underpassdata.js）
       const seen = new Set();
       grid.query(Math.min(a.x, b.x) - 12, Math.min(a.z, b.z) - 12, Math.max(a.x, b.x) + 12, Math.max(a.z, b.z) + 12, (k) => {
         if (seen.has(k)) return;
@@ -111,7 +112,7 @@ export function quaySegments(chains, roads = [], { minLen = 6, taper = 6, crossS
           if (L < 1e-6) continue;
           out.push({
             ax: a.x, az: a.z, bx: b.x, bz: b.z, nx: -(b.z - a.z) / L, nz: (b.x - a.x) / L,
-            at: a.top, bt: b.top, ab: a.bot, bb: b.bot, ea: Math.max(0, e(S[k])), eb: Math.max(0, e(S[k + 1])), wet: a.wet && b.wet, stone: !!spec?.stone, concrete: !!spec?.concrete, plain: !!spec?.plain, noParapet: spec?.parapet === false || !!deck[k], deck: !!deck[k],
+            at: a.top, bt: b.top, ab: a.bot, bb: b.bot, ea: Math.max(0, e(S[k])), eb: Math.max(0, e(S[k + 1])), wet: a.wet && b.wet, stone: !!spec?.stone, concrete: spec?.concrete || false, plain: !!spec?.plain, noParapet: spec?.parapet === false || !!deck[k] || !!a.open, deck: !!deck[k], gap: a.gap, railing: spec?.railing, coping: !!spec?.coping,
           });
         }
       }
@@ -463,17 +464,46 @@ export const MANUAL_QUAYS = [
   { id: 'psp-bout', line: [[43.601249, 1.434212], [43.601301, 1.434074]], top: [142.55, 142.55], bottom: 134.4, front: 10, back: 6, raiseRoads: true, plain: true, early: true, bridge: true, parapet: false },
   // Pont des Catalans の両岸の橋台（Commons の写真・航空写真・LiDAR の点群）: 切石の橋台と、欄干の端から岸壁まで四分円に開く
   // 石の壁（上に 1 m の石の手すり壁）。足元の河岸は路面の 11 m 下。5 m の格子ではなまって、橋のたもとが舗装の色の丸い山に
-  // なっていた。右岸の cat-rd-ouest・cat-rd-est は、その先の大通りと 5 m 低い川沿いの駐車場・通路のあいだの壁
+  // なっていた
   { id: 'cat-rd', line: [[43.604368, 1.427833], [43.604359, 1.427859], [43.604337, 1.427882], [43.604306, 1.427894], [43.604278, 1.427897], [43.604268, 1.428187], [43.604294, 1.42819], [43.60432, 1.428198], [43.604339, 1.428217], [43.604347, 1.428258]], top: [140.95, 140.95], bottom: 129.6, front: 6, back: 12, raiseRoads: true, plain: true, early: true, bridge: true, stone: true },
-  { id: 'cat-rd-ouest', line: [[43.604546, 1.427894], [43.604521, 1.427866], [43.604504, 1.427862], [43.604382, 1.427835], [43.604368, 1.427833]], top: [140.2, 140.95], bottom: 136.2, front: 4, back: 6, raiseRoads: true, plain: true, early: true, stone: true },
-  { id: 'cat-rd-est', line: [[43.604347, 1.428258], [43.604424, 1.428256], [43.6045, 1.428252]], top: [140.95, 140.4], bottom: 135.2, front: 5, back: 6, raiseRoads: true, plain: true, early: true, stone: true },
   { id: 'cat-rg', line: [[43.602121, 1.428084], [43.602134, 1.428061], [43.602153, 1.42805], [43.602168, 1.428044], [43.602179, 1.427751], [43.60217, 1.42774], [43.60215, 1.427721], [43.602126, 1.427696]], top: [140.95, 140.95], bottom: 129.9, front: 6, back: 12, raiseRoads: true, plain: true, early: true, bridge: true, stone: true },
+  // 橋のたもとの大通りの台（LiDAR の点群・航空写真・写真帖 J08-219・220・283・304・425・K08-306〜315）: 橋の先の大通りは、両側が
+  // レンガの壁の台の上を平らに進み、下を川沿いの道がトンネルでくぐる（underpassdata.js）。地形モデルではトンネルの所が台を
+  // 横切る溝になっていて、大通りが 5 m 落ち込んでいた。点ごとに [緯度, 経度, 上の段の標高, 下の段の標高]。壁の裏 16 m（台の半分）を
+  // 上の段の高さまで埋める。mouths: [点の番号, まぐさの標高]（その点から次の点までがトンネルの口）、open: 階段の上の端（手すり壁の
+  // 切れ目。その点から次の点まで）、coping: 手すり壁の上の淡い笠石
+  { id: 'sejourne-ouest', line: [
+    [43.60535, 1.427925, 136.4, 136.2], [43.60531, 1.427923, 136.7, 136.1], [43.60522, 1.42792, 137.6, 135.5], [43.6051, 1.427917, 138.1, 135.2], [43.60501, 1.427909, 138.5, 135], [43.6049, 1.4279, 138.9, 135.1], [43.60481, 1.427894, 139.2, 135], [43.604765, 1.427892, 139.4, 134.9], [43.60472, 1.427889, 139.6, 134.5],
+    [43.604675, 1.427886, 139.8, 134], [43.604585, 1.42788, 140.1, 134], // 西の口
+    [43.60454, 1.427876, 140.3, 134.8], [43.604503, 1.427873, 140.5, 135.4], [43.604455, 1.427871, 140.6, 136.2], [43.604416, 1.42787, 140.8, 136.8], [43.604414, 1.42785, 140.8, 136.9], [43.604389, 1.427845, 140.95, 137.3], [43.604368, 1.427833, 140.95, 137.4],
+  ], mouths: [[9, 138.6]], open: [14], front: 4, back: 16, raiseRoads: true, plain: true, early: true, coping: true },
+  { id: 'sejourne-est', line: [
+    [43.604347, 1.428258, 140.95, 135.5], [43.604385, 1.42826, 140.9, 135.4], [43.604402, 1.42826, 140.8, 135.3], [43.604403, 1.42824, 140.75, 135.2], [43.6045, 1.42824, 140.4, 134.8], [43.604501, 1.428253, 140.4, 134.7], [43.60454, 1.428254, 140.3, 134.5],
+    [43.604572, 1.428256, 140.2, 134.2], [43.604668, 1.428263, 139.85, 134.2], // 東の口
+    [43.604695, 1.428265, 139.7, 134.4], [43.604745, 1.428269, 139.5, 134.2], [43.60479, 1.428272, 139.3, 134.2], [43.60488, 1.42828, 139, 134.2], [43.604925, 1.428284, 138.8, 134.2], [43.605, 1.42829, 138.4, 134.4], [43.6051, 1.428275, 138, 134.9], [43.60519, 1.428272, 137.7, 135.3], [43.60525, 1.42827, 137.5, 135.8], [43.60534, 1.42827, 137, 136.7], [43.605385, 1.42827, 136.9, 136.8],
+  ], mouths: [[7, 138.65]], open: [2], front: 4, back: 16, raiseRoads: true, plain: true, early: true, coping: true },
+  { id: 'fitte-est', line: [
+    [43.6011, 1.4286, 136.7, 135.7], [43.6012, 1.428535, 137.2, 135.4], [43.6013, 1.42847, 137.6, 134.9], [43.6014, 1.4284, 138, 134.6], [43.601495, 1.428325, 138.4, 134.3], [43.601612, 1.42825, 139, 133.35],
+    [43.601684, 1.4282, 139.2, 133.1], [43.6017577, 1.4281503, 139.5, 133.1], [43.601759, 1.4281494, 139.5, 135.4], [43.60181, 1.428115, 139.8, 135.4], // 東の口（南が車道、北が一段高い通路）
+    [43.601869, 1.428078, 139.95, 135.7], [43.60193, 1.42808, 140.2, 136.2], [43.60197, 1.428081, 140.4, 136.8], [43.602083, 1.428083, 140.8, 137.9], [43.602085, 1.428103, 140.85, 137.9], [43.602105, 1.4281, 140.95, 137.9], [43.602121, 1.428084, 140.95, 137.9],
+  ], mouths: [[6, 138.1], [7, 138.1], [8, 138.1]], open: [13], front: 4.5, back: 16, raiseRoads: true, plain: true, early: true, coping: true },
+  { id: 'fitte-ouest', line: [
+    [43.602126, 1.427696, 140.95, 137.4], [43.602115, 1.42768, 140.95, 137.4], [43.602073, 1.427677, 140.9, 137.3], [43.602072, 1.427698, 140.9, 137.3], [43.60202, 1.427698, 140.8, 137],
+    [43.60197, 1.42769, 140.7, 136.6], [43.60193, 1.4276968, 140.6, 136.6], [43.6019285, 1.4276971, 140.6, 134.6], [43.60187, 1.427707, 140.5, 134.6], // 西の口（北が通路、南が車道）
+    [43.6018687, 1.4277077, 140.5, 138.2], [43.601823, 1.427732, 140.4, 138.5], [43.60178, 1.42776, 140.2, 139.7], [43.60175, 1.42778, 140.1, 140.1],
+  ], mouths: [[5, 139.25], [6, 139.25], [7, 139.25]], open: [2], front: 4.5, back: 16, raiseRoads: true, plain: true, early: true, coping: true },
+  // 左岸のトンネルの西の切り通し（写真帖 K08-302・306・307）と、東の口の先の、車道より 2 m 高い歩行者の通路の壁（K08-313〜315）:
+  // 打ち放しのコンクリートに、縦の棒の手すり（railing）
+  { id: 'champeaux-sud', line: [[43.60187, 1.427707, 138.2, 134.6], [43.601892, 1.42763, 138.2, 134.7], [43.601903, 1.42757, 138.3, 134.9], [43.601898, 1.4275, 138.3, 135.2], [43.601885, 1.42742, 138.1, 135.6], [43.601862, 1.42738, 138.1, 135.8], [43.60182, 1.42734, 138.1, 136], [43.60178, 1.4273, 138.1, 136.1]], front: 4, back: 3, raiseRoads: true, plain: true, early: true, concrete: 'plain', railing: 'pale' },
+  { id: 'champeaux-nord', line: [[43.60187, 1.42732, 136, 135.9], [43.60192, 1.4274, 136, 135.6], [43.601947, 1.42747, 136.2, 135.3], [43.601958, 1.42755, 136.5, 134.9], [43.601955, 1.42763, 136.6, 134.7], [43.6019285, 1.4276971, 136.6, 134.6]], front: 3.5, back: 3, raiseRoads: true, plain: true, early: true, concrete: 'plain', railing: 'pale' },
+  { id: 'champeaux-est', line: [[43.6017577, 1.4281503, 135.4, 133.1], [43.601684, 1.428372, 135.4, 133], [43.601594, 1.428459, 135.4, 133.4], [43.601504, 1.428521, 135.5, 134], [43.601441, 1.428558, 135.5, 134.3], [43.601369, 1.428583, 135.4, 134.7], [43.6013, 1.42861, 135.2, 135]], front: 4, back: 3, raiseRoads: true, plain: true, early: true, concrete: 'plain', railing: 'pale' },
 ];
 
-// 手で決めた岸壁をローカル座標の折れ線にする（quayChains と同じ形。solid: 小道では切らない・端をすぼめない）
+// 手で決めた岸壁をローカル座標の折れ線にする（quayChains と同じ形。solid: 小道では切らない・端をすぼめない）。
+// 点ごとの高さ（line の 3・4 番目）があれば、点から点へまっすぐに。gap: トンネルの口のまぐさの高さ（次の点まで）、open: 手すり壁なし
 export function manualChains(proj, step = 2.5) {
   return MANUAL_QUAYS.map((m) => {
-    const P = m.line.map((ll) => proj.project(...ll));
+    const P = m.line.map((ll) => proj.project(ll[0], ll[1])), own = m.line[0].length > 2, mouth = new Map(m.mouths || []), open = new Set(m.open || []);
     let total = 0;
     for (let i = 0; i + 1 < P.length; i++) total += Math.hypot(P[i + 1][0] - P[i][0], P[i + 1][1] - P[i][1]);
     const pts = [];
@@ -481,8 +511,11 @@ export function manualChains(proj, step = 2.5) {
     for (let i = 0; i + 1 < P.length; i++) {
       const [ax, az] = P[i], [bx, bz] = P[i + 1], L = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(L / step));
       for (let j = i ? 1 : 0; j <= n; j++) {
-        const t = (s + (L * j) / n) / total;
-        pts.push({ x: ax + ((bx - ax) * j) / n, z: az + ((bz - az) * j) / n, top: m.top ? m.top[0] + (m.top[1] - m.top[0]) * t - DATUM : NaN, bot: m.bottom != null ? m.bottom - DATUM : NaN, wet: false });
+        const t = (s + (L * j) / n) / total, f = j / n, h = (k) => m.line[i][k] + (m.line[i + 1][k] - m.line[i][k]) * f - DATUM;
+        pts.push({ x: ax + (bx - ax) * f, z: az + (bz - az) * f, top: own ? h(2) : m.top ? m.top[0] + (m.top[1] - m.top[0]) * t - DATUM : NaN, bot: own ? h(3) : m.bottom != null ? m.bottom - DATUM : NaN, wet: false });
+        const q = pts[pts.length - 1], k = j === n ? i + 1 : i; // この点から始まる区間
+        if (mouth.has(k)) q.gap = mouth.get(k) - DATUM;
+        if (open.has(k)) q.open = true;
       }
       s += L;
     }
@@ -518,7 +551,7 @@ export function nearManualQuay(chains, x, z) {
 // 下は水面 + low m。地形を書き直す前（flattenManualQuays の前）に呼ぶ
 export function fillManualHeights(terrain, chains) {
   for (const { pts, spec } of chains) {
-    if (spec.top && spec.bottom != null) continue;
+    if ((spec.top && spec.bottom != null) || spec.line[0].length > 2) continue;
     const raw = pts.map((p, i) => {
       const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], L = Math.hypot(b.x - a.x, b.z - a.z) || 1;
       const nx = -(b.z - a.z) / L, nz = (b.x - a.x) / L; // 下の段へ

@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { polyFrame } from './bridges.js';
 import { offsets } from './ground.js';
 import { triangulate } from './meshwriter.js';
+import { ASHLAR } from './textures.js';
 
 // 白っぽいレンガ模様のテクスチャ（plain、平均の明るさ約 0.85）に掛ける色
 const T = (hex, k = 1) => {
@@ -14,6 +15,7 @@ const T = (hex, k = 1) => {
   return [c.r * 1.16 * k, c.g * 1.16 * k, c.b * 1.16 * k];
 };
 const FLAT_UV = [0.5, 0.5]; // 模様のない面
+const ASHLAR_K = 1.32; // 切石のテクスチャの明るさ（線形で平均 0.75 ほど）の分
 const COL = {
   // Pont Saint-Michel: 風雨で灰色になった打ち放し（Commons の写真）
   concrete: T('#8f8c81', 0.86), web: T('#75736b', 0.86), foot: T('#7a7870', 0.86), soffit: T('#575a59', 0.86),
@@ -101,9 +103,11 @@ export function loft(w, F, A, ya, B, yb, color, { top = true, uv = null, topColo
 const rect = (s, t, hs, ht) => [[s - hs, t - ht], [s + hs, t - ht], [s + hs, t + ht], [s - hs, t + ht]];
 const box = (w, F, s, t, hs, ht, y0, y1, color, opt) => loft(w, F, rect(s, t, hs, ht), y0, rect(s, t, hs, ht), y1, color, opt);
 
-// 切石積みの立体: loft と同じ形を高さ約 h m の段に分け、段ごとに色を少し変えて、段のあいだに 5 cm の暗い目地を通す
-// （レンガ模様のテクスチャを引き延ばすと、白い太い目地の丸太小屋のようになる）
+// 切石積みの立体。w.ashlar（切石のテクスチャの面。bridges.js）があればそこへ、なければ loft と同じ形を高さ約 h m の段に分け、
+// 段ごとに色を少し変えて、段のあいだに 5 cm の暗い目地を通す（レンガ模様のテクスチャを引き延ばすと、白い太い目地の
+// 丸太小屋のようになる）
 function coursed(w, F, A, ya, B, yb, h, color, { top = true } = {}) {
+  if (w.ashlar) return loft(w.ashlar, F, A, ya, B, yb, color.map((c) => c * ASHLAR_K), { top, uv: [ASHLAR.u, ASHLAR.v] });
   const n = Math.max(1, Math.round((yb - ya) / h)), at = (f) => [A.map((p, i) => [p[0] + (B[i][0] - p[0]) * f, p[1] + (B[i][1] - p[1]) * f]), ya + (yb - ya) * f], g = 0.05 / (yb - ya);
   for (let i = 0; i < n; i++) {
     const f = i / n + (i ? g : 0), k = 0.94 + ((i * 7 + 3) % 5) * 0.03;

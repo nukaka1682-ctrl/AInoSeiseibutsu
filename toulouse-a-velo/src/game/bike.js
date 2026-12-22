@@ -1,7 +1,7 @@
 // 自転車とライダーの 3D モデル、そして物理（ペダル・ブレーキ・ハンドル・空気抵抗・衝突）。
 // 向き heading はコンパス方位（0 = 北 = -z、時計回りが正）。
 import * as THREE from 'three';
-import { deckEdgeBlocked } from '../world/terrain.js';
+import { offDeck } from '../world/terrain.js';
 
 // 崖とみなす段: 進む先 1 m の面がこれ以上違えば止まる。岸壁・擁壁は 2 m 以上の垂直の段（地面が線で切れている）なので、
 // 芝の土手や広場の斜面（1 m で 0.5〜0.8 m）は走れるようにする（ドラード広場の川へ下る芝の斜面の縁で動けなくなっていた）
@@ -374,20 +374,22 @@ export class Bike {
         const S = world.rideY(this.x, this.z, this.y), Sa = world.rideY(this.x + ux, this.z + uz, this.y);
         // 橋の上から橋の外へ、または高さの違う隣の橋の面へ 0.5 m 以上落ちる（上がる）所は、下に道路があっても止める（欄干）
         const T = world.terrain;
-        const offDeck = T && !T.flat && deckEdgeBlocked(T.deck(this.x, this.z, this.y), T.deck(this.x + ux, this.z + uz, this.y), S, Sa);
+        const falls = offDeck(T, this.x, this.z, ux, uz, this.y, S, Sa);
+        // 台の下のトンネルのまわり: 上の大通りと下の道が重なるので、道の上でも段で止める（台の縁・トンネルの壁・一段高い通路）
+        const stacked = !!T?.nearPassage?.(this.x, this.z);
         // 道の縁から急な斜面へはみ出したときは、いちばん近い道へ近づく向きにだけ動ける（斜面の上で前にも後ろにも進めなくなって、
         // 「道路に戻る」を押すしかなかった）
         const backToRoad = () => {
-          const near = world.roadnet?.nearestSegment?.(this.x, this.z, 6);
+          const near = !stacked && world.roadnet?.nearestSegment?.(this.x, this.z, 6);
           if (near && (nx - near.x) ** 2 + (nz - near.z) ** 2 < near.d2 - 1e-6) return true;
           // すでに斜面の途中にいる（後ろ 1 m も 0.5 m 以上違う）なら、そのまま斜面を進める。平らな所から段へ出るときだけ止める
           return Math.abs(S - world.rideY(this.x - ux, this.z - uz, this.y)) > CLIFF_STEP;
         };
-        if (offDeck || (Math.abs(Sa - S) > CLIFF_STEP && !(world.roadnet?.onRoad(nx, nz, 0.5)) && !backToRoad())) {
+        if (falls || (Math.abs(Sa - S) > CLIFF_STEP && (stacked || !(world.roadnet?.onRoad(nx, nz, 0.5))) && !backToRoad())) {
           // 崖の縁では、壁と同じように縁に沿ってすべる（等高線の向きの成分だけ進み、向きも少しずつ縁に沿わせる）。
           // 沿う向きにも進めないときだけ止まる（縁に頭を向けたまま前にも後ろにも動けなくなるのを防ぐ）
           let slid = false;
-          if (!offDeck) {
+          if (!falls) {
             const gx = world.rideY(this.x + 1, this.z, this.y) - world.rideY(this.x - 1, this.z, this.y), gz = world.rideY(this.x, this.z + 1, this.y) - world.rideY(this.x, this.z - 1, this.y);
             const gl = Math.hypot(gx, gz);
             if (gl > 1e-3) {

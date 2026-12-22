@@ -696,6 +696,58 @@ export function makeGraniteSlabTexture() {
   return toTexture(c);
 }
 
+// 切石積みの壁（橋台・石の岸壁）: 高さ 0.4〜0.5 m の段に長さ 0.6〜1.3 m の石を並べ、細い暗い目地（約 1.5 cm）と、石ごとの
+// 小さな色の差・雨だれと地衣類の染み。色は頂点カラーで付けるので、ほぼ白で描く（横 6 m × 縦 4 m で 1 周）。
+// レンガの模様を引き延ばすと、白い太い目地の丸太小屋のように見えていた
+export const ASHLAR = { u: 6, v: 4 };
+export function makeAshlarTexture() {
+  const W = 1024, H = 640, px = W / ASHLAR.u, py = H / ASHLAR.v;
+  const [c, ctx] = canvas(W, H);
+  const rnd = mulberry32(41);
+  ctx.fillStyle = '#a09a90';
+  ctx.fillRect(0, 0, W, H);
+  const stones = ['#ece8e0', '#e4dfd6', '#f1ede6', '#dcd6cb', '#e8e2d7', '#d6d0c6'];
+  const rows = [0.45, 0.4, 0.5, 0.42, 0.45, 0.48, 0.4, 0.5, 0.4]; // 計 4 m
+  let y = 0;
+  for (const rh of rows) {
+    const h = rh * py, xs = [];
+    // 段ごとに縦目地をずらす。左右の端はつながるように、またぐ石は両側に描く
+    let x = rnd() * 0.7;
+    const x0 = x;
+    while (x < x0 + ASHLAR.u - 0.55) {
+      xs.push(x);
+      x += 0.6 + rnd() * 0.7;
+    }
+    xs.push(x0 + ASHLAR.u);
+    for (let k = 0; k + 1 < xs.length; k++) {
+      const col = shadeSrgb(stones[Math.floor(rnd() * stones.length)], 0.96 + rnd() * 0.07);
+      const w = (xs[k + 1] - xs[k]) * px, stain = rnd() < 0.3, dx = rnd(), dy = rnd(), seed = Math.floor(rnd() * 1e9);
+      for (const off of [0, -W]) {
+        const X = xs[k] * px + off;
+        if (X >= W || X + w <= 0) continue;
+        ctx.fillStyle = col;
+        ctx.fillRect(X + 1.3, y + 1.2, w - 2.6, h - 2.4);
+        stoneGrain(ctx, mulberry32(seed), X + 1.3, y + 1.2, w - 2.6, h - 2.4, 160, 0.12, true);
+        if (stain) {
+          ctx.fillStyle = 'rgba(92,86,74,0.10)';
+          ctx.beginPath();
+          ctx.ellipse(X + dx * w, y + dy * h, 14 + dx * 26, 6 + dy * 12, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    y += h;
+  }
+  // 雨だれの縦の筋
+  for (let k = 0; k < 26; k++) {
+    const x = rnd() * W, w = 3 + rnd() * 10, h = (0.4 + rnd() * 1.6) * py, y0 = rnd() * H;
+    ctx.fillStyle = 'rgba(80,76,68,0.06)';
+    ctx.fillRect(x, y0, w, h);
+    ctx.fillRect(x, y0 - H, w, h);
+  }
+  return toTexture(c);
+}
+
 // 縁石の花崗岩: 明るい灰色（写真 #8d817d〜#9c9a94）の長さ 0.8〜1.2 m の石を継ぎ目でつないだもの。
 // u = 通りの向き（4 m で 1 周）、v = 縁石の天端と立ち上がり（0.5 m）
 export function makeCurbTexture() {
@@ -1112,6 +1164,7 @@ export function makeTextures() {
     marks: makeMarkingTexture(),
     mural: makeMuralTexture(),
     granite: makeGraniteSlabTexture(),
+    ashlar: makeAshlarTexture(),
     capitoleSquare: makeCapitoleSquareTexture(),
     alsace: makeAlsaceTexture(),
   };
