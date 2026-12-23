@@ -17,7 +17,7 @@ vec3 tone(vec3 c) {                                       // 明るい所だけ�
   c *= uExpo; float p = max(c.r, max(c.g, c.b)); const float s = .72; if (p < s) return c; float d = 1. - s, q = 1. - d * d / (p + d - s); c *= q / p; float g = 1. - 1. / (.18 * (p - q) + 1.); return mix(c, vec3(q), g); }
 vec3 toSrgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, 0.), vec3(1. / 2.4)) - .055, step(.0031308, c)); }
 vec4 done(vec3 c, vec3 w) { return vec4(toSrgb(tone(fog(c, w))), 1.); }
-float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float h21(vec2 p) { uvec2 q = uvec2(ivec2(floor(p))) * uvec2(1597334673u, 3812015801u); return float(((q.x ^ q.y) * 1597334673u) >> 8) / 16777216.; }
 float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
 `;
 export const LAMP = /* glsl */`uniform sampler2D uAux; uniform vec2 uO;

@@ -36,6 +36,8 @@ def osm():
     return pts('osm', rd)
 # 歴史地区（大通りの環の内側とポン・ヌフ）。ここの街灯は、つり下げの古い形・壁のランタン・細い柱が多い
 OLD = shapely.union_all([shapely.Polygon([to_l93(b, a) for a, b in ((43.6092, 1.4405), (43.6087, 1.4461), (43.6058, 1.4492), (43.6004, 1.4528), (43.5947, 1.4527), (43.5922, 1.4440), (43.5985, 1.4395), (43.6043, 1.4350), (43.6077, 1.4338))]), shapely.Point(*PONT_NEUF).buffer(230)])
+# 壁のランタンだけは、サン・シプリアンの古い通り（川とシャルル・ド・フィット大通りの間）にもある
+OLDW = shapely.union_all([OLD, shapely.Polygon([to_l93(b, a) for a, b in ((43.6045, 1.4305), (43.6045, 1.4350), (43.6000, 1.4395), (43.5945, 1.4385), (43.5945, 1.4312))])])
 def roads():
     """道の中心線を 2 m おきの点に: x, y, 向き, 車道の幅"""
     def rd():
@@ -102,8 +104,17 @@ def cell(X, Y):
     if bg.max() > 0:                                                                         # 橋の上では、床の高さを地面とする（欄干に惑わされないように、まわりの低い所を取る）
         q = np.where(bg > 0, bg, 1e4); q = np.minimum(np.minimum(q[::2, ::2], q[1::2, ::2]), np.minimum(q[::2, 1::2], q[1::2, 1::2])); q = cv2.erode(q.astype(np.float32), np.ones((5, 5), np.uint8)); on = (bg > 0).reshape(g.shape[0], 2, g.shape[1], 2).any((1, 3)); g = np.where(on & (q < 1e3) & (q > g + 1.2), q, g)
     gz = lambda x, y: map_coordinates(g, [np.atleast_1d((Y + 252 + m - np.asarray(y, float)) / .5 - .5), np.atleast_1d((np.asarray(x, float) - X + m + 2) / .5 - .5)], order=1, mode='nearest'); gz1 = lambda x, y: float(gz(x, y)[0])
-    P = P[P[:, 3] == 1]; h = P[:, 2] - gz(P[:, 0], P[:, 1]); r = .125; n = int((250 + 2 * m) / r); O = np.array([X - m, Y - m], float); B = [dict(poly=shapely.affinity.translate(shapely.from_wkb(q['poly']), -E0, -N0)) for q in CH.load_cells(X, Y)]
+    P = P[P[:, 3] == 1]; h = P[:, 2] - gz(P[:, 0], P[:, 1]); r = .125; n = int((250 + 2 * m) / r); O = np.array([X - m, Y - m], float); B = [dict(poly=shapely.affinity.translate(shapely.from_wkb(q['poly']), -E0, -N0), civ=q['key'][2] == 'c', h=q['h'] or 0, top=H0 + float(q['zg']) + q['h'] if q['zg'] is not None and q['h'] else -1e9) for q in CH.load_cells(X, Y)]
     fm = PK.foot_mask(X - m, Y - m, X + 250 + m, Y + 250 + m, .25, B) > 0; ins = fm[np.clip(((Y + 250 + m - P[:, 1]) / .25).astype(int), 0, fm.shape[0] - 1), np.clip(((P[:, 0] - X + m) / .25).astype(int), 0, fm.shape[1] - 1)]; dw = distance_transform_edt(~fm) * .25; wall = lambda x, y: float(dw[int(np.clip((Y + 250 + m - y) / .25, 0, fm.shape[0] - 1)), int(np.clip((x - X + m) / .25, 0, fm.shape[1] - 1))])
+    # 街灯の壁: 本物の建物か、足元より 4 m 以上高い護岸だけ（低い胸壁には付けない）
+    fr = PK.foot_mask(X - m, Y - m, X + 250 + m, Y + 250 + m, .25, [b for b in B if not b['civ']]) > 0; dr = distance_transform_edt(~fr) * .25; tall = [b for b in B if b['civ'] and b['h'] > 4.5]; TC = shapely.STRtree([b['poly'] for b in tall]) if tall else None
+    def lwall(x, y, z):
+        d = float(dr[int(np.clip((Y + 250 + m - y) / .25, 0, fm.shape[0] - 1)), int(np.clip((x - X + m) / .25, 0, fm.shape[1] - 1))])
+        if TC is not None:
+            q = shapely.Point(x - E0, y - N0)
+            for i in TC.query(q.buffer(4.6)):
+                if tall[i]['top'] > z + 4: d = min(d, float(tall[i]['poly'].distance(q)))
+        return d
     s = ~ins & (h > .22) & (h < 16); P, h = P[s, :3], h[s]; hr = TR.ortho('hr', X, Y, m, .2); inn = lambda x, y: X <= x < X + 250 and Y <= y < Y + 250; out = dict(car=[], lamp=[], post=[], para=[], item=[]); used = np.zeros(len(P), bool)
     col = lambda x, y, a, l, w: hr[tuple(np.clip(q, 0, hr.shape[0] - 1) for q in (lambda u, v: (((Y + 250 + m - (y + u * np.sin(a) + v * np.cos(a))) / .2).astype(int), ((x + u * np.cos(a) - v * np.sin(a) - X + m) / .2).astype(int)))(*[q.ravel() for q in np.meshgrid(np.linspace(-l / 2, l / 2, 24), np.linspace(-w / 2, w / 2, 10))]))].astype(np.float32)[:, ::-1]
     def label(sel, close=0):
@@ -158,7 +169,7 @@ def cell(X, Y):
             d, i = RT.query((cx, cy)) if RT is not None else (99, 0); da = abs((RD[i, 2] - a + np.pi / 2) % np.pi - np.pi / 2) if RT is not None else 9; rw = RD[i, 3] or 5 if RT is not None else 5; k = np.array(T.query_ball_point((cx, cy), 1.4), int); t = h[k][(h[k] > .9) & (h[k] < 2.6)]; hm = float(np.percentile(t, 92)) if len(t) > 25 else 0
             out['car'].append([round(cx, 2), round(cy, 2), round(gz1(cx, cy), 2), round(float(np.degrees(a)), 1), round(float(l), 2), round(float(w), 2), round(hm, 2), [int(v) for v in c], int(d < min(.30 * rw, 2.6) and da < .3 and rw > 3.4)])
     cars = np.float64([[c[0], c[1]] for c in out['car']] or [[-1e9, -1e9]]); CT = cKDTree(cars)
-    old = shapely.prepared.prep(OLD); onb = lambda x, y: bg.max() > 0 and bool((bg[max(0, int((Y + 252 + m - y) / .25) - 6):int((Y + 252 + m - y) / .25) + 7, max(0, int((x - X + m + 2) / .25) - 6):int((x - X + m + 2) / .25) + 7] > 0).mean() > .3)
+    old, oldw = shapely.prepared.prep(OLD), shapely.prepared.prep(OLDW); onb = lambda x, y: bg.max() > 0 and bool((bg[max(0, int((Y + 252 + m - y) / .25) - 6):int((Y + 252 + m - y) / .25) + 7, max(0, int((x - X + m + 2) / .25) - 6):int((x - X + m + 2) / .25) + 7] > 0).mean() > .3)
     # ---- 日よけのうち、車（バンやバス）でないもの
     PA, out['para'] = out['para'], []
     for x, y, l, w, a, hm, q, low in PA:
@@ -168,7 +179,7 @@ def cell(X, Y):
     K = lamps(); K = K[(K[:, 0] >= X) & (K[:, 0] < X + 250) & (K[:, 1] >= Y) & (K[:, 1] < Y + 250)]; done = []
     for x, y in K:
         if done and min(np.hypot(q[0] - x, q[1] - y) for q in done) < .8: continue
-        done.append((x, y)); w = 50. if onb(x, y) else wall(x, y); z = gz1(x, y); j = np.array(T.query_ball_point((x, y), 2.6), int) if T else np.array([], int); j = j[(h[j] > 2.6) & (h[j] < 14)]
+        done.append((x, y)); z = gz1(x, y); w = 50. if onb(x, y) else lwall(x, y, z); j = np.array(T.query_ball_point((x, y), 2.6), int) if T else np.array([], int); j = j[(h[j] > 2.6) & (h[j] < 14)]
         # 柱があるか: 足元から 4 m までの細い点の列。なければ壁付け（腕の長さ = 壁からの距離）
         f = np.array(T.query_ball_point((x, y), 2.2), int) if T else np.array([], int); f = f[(h[f] > .5) & (h[f] < 4.2)]; pole = None
         if len(f):
@@ -179,8 +190,8 @@ def cell(X, Y):
         if len(j) >= 3 and (pole or w > 4.5):
             top = np.percentile(h[j], 96); hd = j[h[j] > top - .7]; c = np.median(P[hd, :2], 0); b = np.float64(pole[1:]) if pole else np.float64((x, y)); d = c - b; d = d if .35 < np.hypot(*d) < 3.2 else d * 0; out['lamp'].append([round(float(b[0]), 2), round(float(b[1]), 2), round(gz1(*b), 2), round(float(top), 2), round(float(d[0]), 2), round(float(d[1]), 2), 0, 0])
         elif w < 4.5:
-            r0, c0 = int((Y + 250 + m - y) / .25), int((x - X + m) / .25); iy, ix = np.gradient(cv2.GaussianBlur(dw.astype(np.float32), (0, 0), 1.5)[max(0, r0 - 3):r0 + 4, max(0, c0 - 3):c0 + 4]); a = np.arctan2(-iy.mean(), ix.mean()); hh = float(np.clip(np.median(h[j]), 3.6, 8.)) if len(j) >= 3 else 5.2; ar = float(np.clip(w, .5, 2.2)); bx, by = x - np.cos(a) * w, y - np.sin(a) * w; out['lamp'].append([round(float(bx), 2), round(float(by), 2), round(z, 2), round(hh, 2), round(ar, 2), 0, 1, round(float(np.degrees(a)), 1)])
-        else: out['lamp'].append([round(x, 2), round(y, 2), round(z, 2), 5.0 if w < 6 else 7.0, 0, 0, 0, 0])
+            r0, c0 = int((Y + 250 + m - y) / .25), int((x - X + m) / .25); iy, ix = np.gradient(cv2.GaussianBlur((dr if dr[int(np.clip(r0, 0, dr.shape[0] - 1)), int(np.clip(c0, 0, dr.shape[1] - 1))] < 4.6 else dw).astype(np.float32), (0, 0), 1.5)[max(0, r0 - 3):r0 + 4, max(0, c0 - 3):c0 + 4]); a = np.arctan2(-iy.mean(), ix.mean()); hh = float(np.clip(np.median(h[j]), 3.6, 8.)) if len(j) >= 3 else 5.2; ar = float(np.clip(w, .5, 2.2)); bx, by = x - np.cos(a) * w, y - np.sin(a) * w; out['lamp'].append([round(float(bx), 2), round(float(by), 2), round(z, 2), round(hh, 2), round(ar, 2), 0, 1, round(float(np.degrees(a)), 1)])
+        else: out['lamp'].append([round(x, 2), round(y, 2), round(z, 2), 5.0 if min(w, wall(x, y)) < 6 else 7.0, 0, 0, 0, 0])
     L0 = [q for q in out['lamp'] if q[6] == 0]; L1 = [q for q in out['lamp'] if q[6] == 1]; seen = set(); G = []
     for i, q in enumerate(L0):                                                               # 1 本の柱に灯がいくつも付いた物は、1 本にまとめる
         if i in seen: continue
@@ -193,7 +204,7 @@ def cell(X, Y):
             if np.hypot(q[4], q[5]) < .3 and RT is not None and q[3] > 5.6: d, i = RT.query(q[:2]); v = RD[i, :2] - q[:2]; v = v / max(d, .1) * .9 if d > .5 else v * 0; q[4], q[5] = round(float(v[0]), 2), round(float(v[1]), 2)      # 腕は車道の側へ
             q[6] = (3 if q[3] > 6.4 else 4) if o_ else 0
             if q[6] == 3 and onb(*q[:2]) and np.hypot(q[0] - PONT_NEUF[0], q[1] - PONT_NEUF[1]) < 190: q[7] = 1; q[3] = max(q[3], 8.6) if q[3] < 11 else 9.
-        elif q[6] == 1 and not o_: q[6] = 5
+        elif q[6] == 1 and not oldw.contains(shapely.Point(q[0], q[1])): q[6] = 5
     out['lamp'] = G + L1
     # ---- 車止め: ごく小さく低い塊が、列になっているもの
     C = []

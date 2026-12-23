@@ -48,9 +48,10 @@ void main() {
   c = toLin(c); float ao = 1.;
   c = mix(c, vec3(.135, .125, .11) * (.75 + .5 * vn(vW.xz * 1.7)), un);
   if (vK == 0 || vK == 5) {                               // 地面・橋の床: 近くでは舗装の粒を足す
-    float w = clamp(1.15 - d / 22., 0., 1.); if (w > 0.) { vec2 p = vW.xz; float g = vn(p * 170.) * .5 + vn(p * 61.) * .3 + vn(p * 23.) * .2, fine = clamp(1.5 - d / 5., 0., 1.); c *= 1. + w * (g - .5) * mix(.35, .75, fine); }
+    c *= vec3(.86, .84, .87);
+    if (d < 40.) { vec2 p = vW.xz; float px = max(length(dFdx(p)), length(dFdy(p))), g = 0.; vec3 fd = 1. - smoothstep(vec3(.35), vec3(.9), px * vec3(150., 57., 21.)); if (fd.x > 0.) g += (vn(p * 150.) - .5) * .52 * fd.x; if (fd.y > 0.) g += (vn(p * 57.) - .5) * .30 * fd.y; if (fd.z > 0.) g += (vn(p * 21.) - .5) * .16 * fd.z; c *= 1. + g; }
     ao = vK == 5 ? .95 : (.34 + .66 * a.r) * (1. - .62 * un); }
-  else if (vK == 4) ao = .55; else ao = .95;
+  else if (vK == 4) ao = .55; else { ao = .95; if (vK < 3) c = max(mix(vec3(dot(c, vec3(.3, .59, .11))), c, 1.34), 0.) * vec3(1.07, .97, .93); }
   float nl = max(dot(n, uSunDir), 0.), s = nl > 0. ? shadowAt(vW, n) : 0.; vec3 L = uSunCol * nl * s + ambient(n, ao); if (vK == 0 || vK == 5) L += vec3(1., .72, .42) * a.g * 2.2 * uNight * (1. - .5 * un); oC = done(c * L, vW); }`,
   { uMap: f(map), uMap2: f(map2), uMix: f(map ? 1 : 0), uAux: f(aux), uO: { value: new T.Vector2(o[0], o[1]) } });
 

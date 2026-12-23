@@ -13,6 +13,7 @@ from scipy.spatial import cKDTree
 from scipy.ndimage import maximum_filter, gaussian_filter, map_coordinates
 cv2.setNumThreads(1)
 MG = 14
+YOUNG = lambda s, h: int(s) == 1 and h < 9          # 台帳で「若木」
 GEN = {0: 'Platanus', 2: 'Quercus Acer Liquidambar Ginkgo Broussonetia Ficus Vitis Crataegus', 3: 'Robinia Fraxinus Gleditsia Styphnolobium Sophora Koelreuteria Melia Juglans Ailanthus Albizia Sorbus Pterocarya Carya Gymnocladus Tipuana Phellodendron Sambucus Tamarix Acacia',
        4: 'Pinus', 5: 'Cedrus Cupressus Thuja Taxus Abies Picea Sequoia Sequoiadendron Metasequoia Taxodium Calocedrus Chamaecyparis Cupressocyparis Juniperus Cryptomeria Pseudotsuga Larix Araucaria Thujopsis Cunninghamia', 6: 'Trachycarpus Phoenix Washingtonia Chamaerops Butia Cordyline Musa Yucca'}
 GEN = {g: k for k, v in GEN.items() for g in v.split()}
@@ -84,7 +85,7 @@ def cell(X, Y):
     for r, lo, hi in ((3, 2.2, 6), (5, 6, 11), (8, 11, 18), (11, 18, 60)): mx = (maximum_filter(Hs, 2 * r + 1) == Hs) & (H >= lo) & (H < hi); a = np.argwhere(mx); tops += [(X - m + (q[1] + .5) * .5, Y - m + (q[0] + .5) * .5, float(H[q[0], q[1]])) for q in a]
     # 種: 台帳の木 + 台帳にない樹冠のてっぺん
     S = []; at = lambda x, y, r=3: float(H[max(0, int((y - Y + m) / .5) - r):int((y - Y + m) / .5) + r + 1, max(0, int((x - X + m) / .5) - r):int((x - X + m) / .5) + r + 1].max(initial=0))
-    for x, y, k, hh, s in K: S.append([x, y, at(x, y), int(k), hh, int(s), 1])
+    for x, y, k, hh, s in K: S.append([x, y, min(at(x, y), 6.5) if YOUNG(s, hh) else at(x, y), int(k), hh, int(s), 1])
     kt = cKDTree(K[:, :2]) if len(K) else None
     for x, y, hh in sorted(tops, key=lambda t: -t[2]):
         rr = max(2.2, .33 * hh)
@@ -96,7 +97,13 @@ def cell(X, Y):
     # 点 → 木。水平の距離を木の大きさで割って比べる
     own = np.full(len(V), -1); 
     if len(V):
-        W = .18 * S[:, 2] + 1.0; W[lone] = .01; best = np.full(len(V), 1e9); t = cKDTree(S[:, :2]); kk = min(6, len(S)); d, i = t.query(V[:, :2], k=kk); d, i = d.reshape(len(V), kk), i.reshape(len(V), kk); c = d / W[i]; b = c.argmin(1); own = i[np.arange(len(V)), b]; dd = d[np.arange(len(V)), b]; far = (dd > np.maximum(2.5, .55 * S[own, 2])) | ((hv < 1.6) & (dd > .8)); own[far] = -1
+        W = .18 * S[:, 2] + 1.0; W[lone] = .01; best = np.full(len(V), 1e9); t = cKDTree(S[:, :2]); kk = min(6, len(S)); d, i = t.query(V[:, :2], k=kk); d, i = d.reshape(len(V), kk), i.reshape(len(V), kk); c = d / W[i]; yg = np.array([q[6] > 0 and YOUNG(q[5], q[4]) for q in S]); c[yg[i] & ((hv[:, None] > 7.5) | (d > 2.4))] = 1e6; b = c.argmin(1); own = i[np.arange(len(V)), b]; dd = d[np.arange(len(V)), b]; far = (dd > np.maximum(2.5, .55 * S[own, 2])) | (c.min(1) > 1e5) | ((hv < 1.6) & (dd > .8)); own[far] = -1
+        for _ in range(4):                                                                        # 枝先（地面から離れた点）は、つながっている木の物にする
+            f = np.nonzero((own < 0) & (hv > 1.5))[0]; a = np.nonzero(own >= 0)[0]
+            if not len(f) or not len(a): break
+            dd, j = cKDTree(V[a]).query(V[f], distance_upper_bound=1.5); q = np.isfinite(dd); q[q] &= ~((yg[own[a[j[q]]]]) & (hv[f[q]] > 7.5))
+            if not q.any(): break
+            own[f[q]] = own[a[j[q]]]
     out = []; trk = cKDTree(oth[:, :2]) if len(oth) else None
     def emit(k, x, y, z, hh, dia, vs, pts, col):
         q = np.floor(pts / vs).astype(np.int64); u, cn = np.unique(q, axis=0, return_counts=True)
@@ -117,8 +124,11 @@ def cell(X, Y):
             top = pts[:, 2].max() - z; ext = np.ptp(pts[:, :2], axis=0).max()
             if k < 0: k = 1 if top > 3.2 else 7
             if trk is not None and top > 3:                                                   # 幹の点があれば、そこに根元を合わせる
-                j = [q for q in trk.query_ball_point((x, y), 1.9) if .5 < ho[q] < min(2.4, top * .35)]
-                if len(j) >= 5: c = np.median(oth[j][:, :2], 0); near = np.hypot(*(oth[j][:, :2] - c).T); x, y = (c if (near < .45).mean() > .6 else (x, y))
+                rs = 3.6 if top > 9 else 1.9; j = np.array([q for q in trk.query_ball_point((x, y), rs + 1.2) if .4 < ho[q] < min(2.8, top * .35)], int)
+                if len(j) >= 4:
+                    q = oth[j]; dq = np.hypot(q[:, None, 0] - q[None, :, 0], q[:, None, 1] - q[None, :, 1]); n0, n1 = (dq < .42).sum(1), ((dq > .6) & (dq < 1.15)).sum(1); ex_ = np.array([np.ptp(q[dq[u] < .42, 2]) for u in range(len(q))]); dc = np.hypot(q[:, 0] - x, q[:, 1] - y)
+                    sc = np.where((n0 >= 4) & (ex_ > .8) & (n1 < .7 * n0) & (dc < rs), np.minimum(n0, 14) * np.exp(-dc ** 2 / (2 * (.5 * rs) ** 2)), 0); u = sc.argmax()
+                    if sc[u] > 0: x, y = q[dq[u] < .42, :2].mean(0)
             dia = np.clip((.9 * top ** 1.12 + 1.1 * ext) * (1.5 if k == 0 else 1.0), 5, 130) if k != 7 else 0; vs = .4 if top < 4 else .5 if top < 9 else .65 if top < 16 else .8; emit(k, x, y, z, top, dia, vs, pts, tint(pts))
         elif kn and k >= 0:                                                                   # 台帳にあるが LiDAR に写っていない（あとから植えた若木）
             hh = hk if hk else {1: 4.0, 2: 6.0, 3: 8.0}.get(int(st), 4.5); hh = min(hh, 6.5); a, b = px(np.array([x]), np.array([y])); r = 1 if hh < 5 else 2
@@ -133,6 +143,8 @@ def cell(X, Y):
             if len(pts) < 14: continue
             a, b = px(pts[:, 0], pts[:, 1])
             if pr.max() > 0 and (ex[a, b] > 6).mean() < .2: continue
+            hh = pts[:, 2] - gz(pts[:, 0], pts[:, 1])
+            if np.percentile(hh, 10) > 1.3: continue                                             # 木からも地面からも離れた点
             c = pts.mean(0); z = float(gz(c[:1], c[1:2])[0]); emit(7, c[0], c[1], z, pts[:, 2].max() - z, 0, .4, pts, tint(pts))
     return out
 

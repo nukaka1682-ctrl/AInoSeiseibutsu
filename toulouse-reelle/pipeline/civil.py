@@ -331,7 +331,9 @@ def shape_ground(XX, YY, z, cut=.5, phys=False):
     for b in all_bridges():
         a = b['a']
         if a[0] - E0 > x1 or a[2] - E0 < x0 or a[1] - N0 > y1 or a[3] - N0 < y0: continue
-        u = (XX + E0 - a[0]) / .5 - .5; v = (a[3] - YY - N0) / .5 - .5; g = b['under']; m = cv2.dilate(b['m'], np.ones((3, 3), np.uint8)); q = cv2.remap(np.nan_to_num(nn_fill(g)), u.astype(np.float32), v.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE); k = cv2.remap(m.astype(np.float32), u.astype(np.float32), v.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT) > .5; z = np.where(k, q, z); under |= k
+        u = (XX + E0 - a[0]) / .5 - .5; v = (a[3] - YY - N0) / .5 - .5; g = b['under']; m = cv2.dilate(b['m'], np.ones((3, 3), np.uint8)); q = cv2.remap(np.nan_to_num(nn_fill(g)), u.astype(np.float32), v.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE); k = cv2.remap(m.astype(np.float32), u.astype(np.float32), v.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT) > .5; i_ = cv2.remap(b['m'].astype(np.float32), u.astype(np.float32), v.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT) > .5; dz = cv2.remap(np.nan_to_num(nn_fill(b['z'])).astype(np.float32), u.astype(np.float32), v.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        k &= i_ | (np.abs(dz - z) > .8)                                                   # 橋のたもと（地面と床が同じ高さ）には、すき間を作らない
+        z = np.where(k, q, z); under |= k
     c = (math.floor(x0 + E0) - 1, math.floor(y0 + N0) - 1, math.ceil(x1 + E0) + 1, math.ceil(y1 + N0) + 1); wz, wm = water_level(*c)
     if wm is not None and wm.any():
         ds = distance_transform_edt(wm > 0).astype(np.float32) * .5; u = ((XX + E0 - c[0]) / .5 - .5).astype(np.float32); v = ((c[3] - YY - N0) / .5 - .5).astype(np.float32); f = lambda A: cv2.remap(A.astype(np.float32), u, v, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE); k = f(wm) > .5; w = f(nn_fill(wz)) - H0; z = np.where(k, np.minimum(z, w - np.minimum(.25 + f(ds) * .45, 1.3)), z); wet = k

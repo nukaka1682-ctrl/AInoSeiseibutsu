@@ -33,9 +33,9 @@ if (DEV) {
   v = Q.get('v').split(',').map(Number); look = () => { const h = v[3] * Math.PI / 180, p = v[4] * Math.PI / 180; cam.position.set(v[0], v[2], -v[1]); cam.lookAt(v[0] + Math.sin(h) * Math.cos(p), v[2] + Math.sin(p), -(v[1] + Math.cos(h) * Math.cos(p))); }; play = Q.has('ride'); bike.place(v[0], -v[1], v[3] * Math.PI / 180); rig.fresh = true; if (!play) look(); if (Q.has('life') && data) life = O.life = new Life(data, null, world, scene, sh, N('life', 1)); window.G = { ...O, look(a) { a.forEach((x, i) => { v[i] = x; }); look(); O.quiet = 0; window.READY = 0; } };
 } else {
   // タイトルの間は、ポン・ヌフのまわりをゆっくり飛ぶ
-  const titleCam = (t, c) => { const a = -2.25 + Math.sin(t * .035) * .55, x = -118 + Math.sin(a) * 172, y = 40 + Math.cos(a) * 172; c.position.set(x, 21 + Math.sin(t * .05) * 5, -y); c.lookAt(-112 + Math.sin(t * .02) * 30, 9, -52); c.fov = c.aspect < 1 ? 66 : 48; c.updateProjectionMatrix(); };
+  const titleCam = (t, c) => { const x = -158 + Math.sin(t * .031) * 42, y = 232 + Math.cos(t * .023) * 30; c.position.set(x, 12 + Math.sin(t * .05) * 3.5, -y); c.lookAt(-128 + Math.sin(t * .02) * 18, 10, -45); c.fov = c.aspect < 1 ? 66 : 48; c.updateProjectionMatrix(); };
   const quality = () => { const q = QL[lvl()]; pr = Math.min(dpr, q[0]); gl.setPixelRatio(pr); [, city.R0, city.R1, city.size] = q; water.on = q[5] > 0; props.R = q[2] * .68; far.R = q[6]; };
-  G = new Game({ ...O, city: data, base: DATA, start: [-262, 96, 1.95], titleCam, quality }); life = O.life = G.life = new Life(data, G.geo, world, scene, sh, D.set.life); G.setTime(D.set.h, D.set.cloud); rig.mode = D.set.cam || 0; cam.position.set(-250, 25, 80); window.G = G;
+  G = new Game({ ...O, city: data, base: DATA, start: [-164.5, 32.9, 1.344], titleCam, quality }); life = O.life = G.life = new Life(data, G.geo, world, scene, sh, D.set.life); G.setTime(D.set.h, D.set.cloud); rig.mode = D.set.cam || 0; cam.position.set(-158, 12, -262); window.G = G;
 }
 
 // 重い時は、画素の細かさを自動で下げる

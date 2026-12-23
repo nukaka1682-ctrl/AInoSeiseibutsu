@@ -4,7 +4,7 @@ function ids(b) { const s = atob(b), o = []; let v = 0, k = 0, a = 0; for (let i
 export function trees(T, o) {
   const L = [], B = { p: [], n: [], u: [], i: [] }, B2 = []; let nTrunk = 0;                    // L: 葉の房 [x,y,z,大きさ,法線3,ひらけ具合,色3,種類]
   for (let q = 0; q < T.length; q++) {
-    const [k, tx, ty, tz, h, dia, vs, lo, D, code, col] = T[q], V = ids(code), n = V.length, R = rnd(tx * 31 + ty * 17 + q), set = new Set(V), C = new Float32Array(n * 3), dx = D[0], dy = D[1], dz = D[2]; let cx = 0, cy = 0, cz = 0, zb = 1e9, zt = -1e9;
+    const [k, tx, ty, tz, h, d0, vs, lo, D, code, col] = T[q], dia = d0 * (k === 0 ? 1.25 : 1.05), V = ids(code), n = V.length, R = rnd(tx * 31 + ty * 17 + q), set = new Set(V), C = new Float32Array(n * 3), dx = D[0], dy = D[1], dz = D[2]; let cx = 0, cy = 0, cz = 0, zb = 1e9, zt = -1e9;
     for (let i = 0; i < n; i++) { const v = V[i], iz = Math.floor(v / (dx * dy)), r = v - iz * dx * dy, iy = Math.floor(r / dx), ix = r - iy * dx; C[i * 3] = lo[0] + (ix + .5 + (R() - .5) * .7) * vs; C[i * 3 + 1] = lo[1] + (iy + .5 + (R() - .5) * .7) * vs; C[i * 3 + 2] = lo[2] + (iz + .5 + (R() - .5) * .7) * vs; cx += C[i * 3]; cy += C[i * 3 + 1]; cz += C[i * 3 + 2];
       // まわりの升目の偏りから、外向きの向きと、どれだけ外側にあるか
       let gx = 0, gy = 0, gz = 0, c = 0; for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) { const X = ix + b, Y = iy + a; if (X < 0 || Y < 0 || X >= dx || Y >= dy) continue; for (let e = -2; e <= 2; e++) { const Z = iz + e; if (Z < 0 || Z >= dz || !set.has((Z * dy + Y) * dx + X)) continue; gx -= b; gy -= a; gz -= e; c++; } }
