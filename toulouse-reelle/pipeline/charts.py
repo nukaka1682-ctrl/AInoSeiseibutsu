@@ -17,6 +17,9 @@ def load_cells(X, Y, m=1):
             if os.path.exists(p):
                 for k, r in enumerate(pickle.load(open(p, 'rb'))):
                     r['key'] = (X + 250 * i, Y + 250 * j, k); r['own'] = (i == 0 and j == 0); R.append(r)
+            p = f'{OUT}/civ/{X + 250 * i}_{Y + 250 * j}.pkl'                      # 護岸・橋の壁（civil.py）
+            if os.path.exists(p):
+                for k, r in enumerate(pickle.load(open(p, 'rb'))['rec']): r['key'] = (X + 250 * i, Y + 250 * j, 'c', k); r['own'] = (i == 0 and j == 0); R.append(r)
     return R
 
 def normal(r):
@@ -136,7 +139,7 @@ def build(X, Y):
             zb = min(walls[k]['vis'].bounds[1] for k in run); C.append(dict(b=bi, ring=-2, walls=run, seg=[(0.0, hi - lo, a0, d, n)], len=hi - lo, base=bool(zb < zg + 2.5)))
     for c in C:
         z = np.concatenate([np.array(walls[i]['vis'].bounds)[[1, 3]] for i in c['walls']]); c['z0'] = float(z.min()); c['z1'] = float(z.max())
-        c['area'] = float(sum(walls[i]['vis'].area for i in c['walls']))
+        c['area'] = float(sum(walls[i]['vis'].area for i in c['walls'])); c['opt'] = B[c['b']]['rec'].get('opt')         # opt: 橋など、写真の選び方を変える壁
     return B, walls, C
 
 if __name__ == '__main__':

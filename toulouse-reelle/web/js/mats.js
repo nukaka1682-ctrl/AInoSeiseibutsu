@@ -5,7 +5,7 @@ import { LIGHT, LAMP } from './shaders.js';
 const v3 = (r = 0, g = 0, b = 0) => ({ value: new T.Vector3(r, g, b) }), f = v => ({ value: v });
 // すべての材質で共有する値
 export const U = {
-  uSunDir: v3(.4, .7, .3), uSunCol: v3(3, 2.8, 2.5), uSkyUp: v3(.25, .45, .9), uSkyHor: v3(.6, .7, .85), uBounce: v3(.25, .2, .16), uFogCol: v3(.6, .7, .85), uFogSun: v3(1, .9, .7), uCam: v3(), uExpo: f(1), uFogK: f(.00035), uHaze: f(1), uNight: f(0), uTime: f(0),
+  uSunDir: v3(.4, .7, .3), uSunCol: v3(3, 2.8, 2.5), uSkyUp: v3(.25, .45, .9), uSkyHor: v3(.6, .7, .85), uBounce: v3(.25, .2, .16), uFogCol: v3(.6, .7, .85), uFogSun: v3(1, .9, .7), uCam: v3(), uExpo: f(1), uFogK: f(.00035), uHaze: f(1), uNight: f(0), uTime: f(0), uLut: f(null), uNs: f(null),
   uSh0: f(null), uSh1: f(null), uSh2: f(null), uShM: { value: [new T.Matrix4(), new T.Matrix4(), new T.Matrix4()] }, uShT: v3(.03, .1, .5)
 };
 const VS = /* glsl */`precision highp float; precision highp int; uniform mat4 modelMatrix, viewMatrix, projectionMatrix;`;
@@ -32,19 +32,25 @@ void main() {
   float k = floor(vU.z + .5), r = h21(vec2(k, 3.7)), q = h21(vec2(k, 9.1)); vec3 c = r < .45 ? mix(vec3(.66, .40, .29), vec3(.72, .47, .35), q) : r < .8 ? mix(vec3(.80, .70, .57), vec3(.76, .62, .50), q) : mix(vec3(.72, .70, .66), vec3(.62, .52, .46), q); float d = distance(vW, uCam), nz = vn(vU.xy * 1.3) * .5 + vn(vU.xy * 5.) * .3 + vn(vU.xy * 21.) * .2; c *= .86 + .26 * nz;
   // 近くでは、れんがの目地
   if (r < .45) { vec2 b = vU.xy / vec2(.42, .065); b.x += .5 * mod(floor(b.y), 2.); vec2 g = abs(fract(b) - .5); float m = smoothstep(.5, .46, g.x) * smoothstep(.5, .36, g.y), w = clamp(1.4 - d / 14., 0., 1.); c = mix(c, mix(vec3(.72, .64, .54), c * (.86 + .3 * h21(floor(b))), m), w * .8); }
+  if (k > 99.) {                                          // 橋: 100 コンクリート 101 れんがと石の胸壁 102 柵 103 鉄 104 れんがの天井 105 切り石
+    float g = vn(vU.xy * 2.) * .5 + vn(vU.xy * 9.) * .3 + vn(vU.xy * 33.) * .2; if (k < 100.5) c = vec3(.66, .64, .60) * (.82 + .3 * g); else if (k > 101.5 && k < 102.5) { float h = vU.y, b = abs(fract(vU.x / .115) - .5) * .115, pst = abs(fract(vU.x / 2.) - .5) * 2.; if (!(h > .96 || h < .10 && h > .05 || b < .011 + d * .0004 || pst < .03)) discard; c = vec3(.17, .20, .20); } else if (k > 102.5 && k < 103.5) c = vec3(.20, .27, .28) * (.8 + .4 * g);
+    else if (k > 105.5) { float st = step(abs(fract(vU.y / 3.55) - .5), .055 + .05 * step(.5, fract(vU.x / .62))); vec2 b = vU.yx / vec2(.42, .065); b.x += .5 * mod(floor(b.y), 2.); c = mix(mix(vec3(.55, .37, .29), vec3(.62, .45, .36), h21(floor(b))), vec3(.68, .63, .55), st) * (.70 + .42 * g); float wt = smoothstep(4.5, 1.5, vW.y); c = mix(c, vec3(.42, .39, .33) * (.7 + .5 * g), wt * .8); }
+    else if (k > 104.5) { vec2 b = vU.xy / vec2(.95, .42); b.x += .5 * mod(floor(b.y), 2.); vec2 e = abs(fract(b) - .5); c = vec3(.74, .69, .60) * (.74 + .36 * g) * (.9 + .16 * h21(floor(b))) * mix(1., .72, max(smoothstep(.478, .5, e.x), smoothstep(.46, .5, e.y))); }
+    else { bool cop = k < 101.5 && (vU.y > .70); vec2 b = vU.xy / vec2(.42, .065); b.x += .5 * mod(floor(b.y), 2.); vec2 e = abs(fract(b) - .5); float w = clamp(1.4 - d / 14., 0., 1.); c = cop ? vec3(.74, .69, .61) * (.8 + .34 * g) : mix(vec3(.64, .38, .28), vec3(.70, .46, .35), h21(floor(b))) * (.78 + .4 * g); if (!cop) c = mix(c, vec3(.70, .62, .53), (1. - smoothstep(.5, .46, e.x) * smoothstep(.5, .36, e.y)) * w * .8); } }
   c = toLin(c); vec3 n = flatN(vW); vec4 a = auxAt(vW + n * 1.2); float ao = wallAO(a, vH), nl = max(dot(n, uSunDir), 0.), s = nl > 0. ? shadowAt(vW, n) : 0.; oC = done(c * (uSunCol * nl * s + ambient(n, ao) + lampOn(a, vH)), vW); }`, { uAux: f(aux), uO: { value: new T.Vector2(o[0], o[1]) } });
 
 export const matTop = (map, map2, aux, o) => mk(/* glsl */`in vec4 position, normal; in vec2 uv; out vec3 vW, vN; out vec2 vU; flat out int vK; void main() { vec4 w = modelMatrix * vec4(position.xyz, 1.); vW = w.xyz; vU = uv / 12500.; vK = int(position.w + .5); vN = normal.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
   LAMP + FLATN + /* glsl */`in vec3 vW, vN; in vec2 vU; flat in int vK; uniform sampler2D uMap, uMap2; uniform float uMix;
 void main() {
-  vec3 n = vK == 0 ? normalize(vN) : flatN(vW); vec4 a = auxAt(vW); float d = distance(vW, uCam); vec3 c;
-  if (vK >= 3) c = vK == 3 ? vec3(.62, .56, .50) : vec3(.42, .33, .27); else { vec2 u = vec2(vU.x, 1. - vU.y); vec3 t = uMix <= 0. ? texture(uMap2, u).rgb : uMix >= 1. ? texture(uMap, u).rgb : mix(texture(uMap2, u).rgb, texture(uMap, u).rgb, uMix); c = t; }
+  vec3 n = vK == 0 ? normalize(vN) : flatN(vW); vec4 a = auxAt(vW); float d = distance(vW, uCam), un = vK == 0 ? smoothstep(.62, .38, a.a) : 0.; vec3 c;
+  if (vK == 3 || vK == 4) c = vK == 3 ? vec3(.62, .56, .50) : vec3(.42, .33, .27); else { vec2 u = vec2(vU.x, 1. - vU.y); vec3 t = uMix <= 0. ? texture(uMap2, u).rgb : uMix >= 1. ? texture(uMap, u).rgb : mix(texture(uMap2, u).rgb, texture(uMap, u).rgb, uMix); c = t; }
   c = toLin(c); float ao = 1.;
-  if (vK == 0) {                                          // 地面: 近くでは舗装の粒を足す
+  c = mix(c, vec3(.135, .125, .11) * (.75 + .5 * vn(vW.xz * 1.7)), un);
+  if (vK == 0 || vK == 5) {                               // 地面・橋の床: 近くでは舗装の粒を足す
     float w = clamp(1.15 - d / 22., 0., 1.); if (w > 0.) { vec2 p = vW.xz; float g = vn(p * 170.) * .5 + vn(p * 61.) * .3 + vn(p * 23.) * .2, fine = clamp(1.5 - d / 5., 0., 1.); c *= 1. + w * (g - .5) * mix(.35, .75, fine); }
-    ao = .34 + .66 * a.r; }
+    ao = vK == 5 ? .95 : (.34 + .66 * a.r) * (1. - .62 * un); }
   else if (vK == 4) ao = .55; else ao = .95;
-  float nl = max(dot(n, uSunDir), 0.), s = nl > 0. ? shadowAt(vW, n) : 0.; vec3 L = uSunCol * nl * s + ambient(n, ao); if (vK == 0) L += vec3(1., .72, .42) * a.g * 2.2 * uNight; oC = done(c * L, vW); }`,
+  float nl = max(dot(n, uSunDir), 0.), s = nl > 0. ? shadowAt(vW, n) : 0.; vec3 L = uSunCol * nl * s + ambient(n, ao); if (vK == 0 || vK == 5) L += vec3(1., .72, .42) * a.g * 2.2 * uNight * (1. - .5 * un); oC = done(c * L, vW); }`,
   { uMap: f(map), uMap2: f(map2), uMix: f(map ? 1 : 0), uAux: f(aux), uO: { value: new T.Vector2(o[0], o[1]) } });
 
 export const matDepth = new T.RawShaderMaterial({ glslVersion: T.GLSL3, side: T.DoubleSide, vertexShader: VS + `in vec4 position; void main() { gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position.xyz, 1.); }`, fragmentShader: `precision mediump float; out vec4 o; void main() { o = vec4(1.); }`, colorWrite: false });

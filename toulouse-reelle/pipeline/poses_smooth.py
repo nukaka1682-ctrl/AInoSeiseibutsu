@@ -13,7 +13,9 @@ RWG = (.30, .30, .05, 1.2, .8, .8); PRG = (4, 4, .4, 8, 6, 6)
 def smooth(s, q, sd, ok, rw, pri, it=6):
     """1 成分: s = 距離, q = 測定, sd = 誤差。外れ値に強い重みで、三重対角の方程式を解く"""
     from scipy.linalg import solveh_banded
-    n = len(s); w = np.where(ok, 1 / sd ** 2, 0.0); ds = np.maximum(np.diff(s), .3); k = 1 / (rw ** 2 * ds); u = np.zeros(n); r = np.ones(n); mu = 0.0
+    n = len(s)
+    if n == 1: w = np.where(ok, 1 / sd ** 2, 0.0) + 1 / pri ** 2; return np.where(ok, q / sd ** 2, 0) / w, np.sqrt(1 / w), np.ones(1)       # 1 枚だけの列
+    w = np.where(ok, 1 / sd ** 2, 0.0); ds = np.maximum(np.diff(s), .3); k = 1 / (rw ** 2 * ds); u = np.zeros(n); r = np.ones(n); mu = 0.0
     for _ in range(it):
         A = np.zeros((2, n)); A[1] = w * r + 1e-6 / pri ** 2; A[1, :-1] += k; A[1, 1:] += k; A[0, 1:] = -k
         A[1] += 1 / pri ** 2 / n

@@ -17,6 +17,7 @@ def charts_of(X, Y):
     return pickle.load(open(p, 'rb'))
 
 def bands_of(c, zg):
+    if c.get('opt'): return [(c['z1'], c['z0'], c['opt']['D'])]
     lo, hi = float(np.min(zg)), float(np.max(zg)); zb = max(c['z0'], lo - .3); z1 = c['z1']
     if zb > hi + 3.5: return [(z1, zb, UP)]                                                # 地面に接していない壁
     zm = hi + HL
@@ -30,7 +31,11 @@ def work(ch):
     C = G['C'][2]; img = G['img']; P = []; out = []; F.poses()
     for i in ch:
         try:
-            t = time.time(); c = C[i]; p = F.plan(c, G['sc'], img, 48)
+            t = time.time(); c = C[i]; op = c.get('opt') or {}
+            if 'pn' in op:                                                                  # ポン・ヌフの側面は専用の絵から
+                import pontneuf as PN
+                im = PN.chart_image(c, op['pn'], c['z0'], c['z1'], op['D']); out.append((i, dict(zg=np.full(4, c['z0'], np.float32), len=c['len'], ids=[], n=1, nm=[], q=1., hz=0., lum=120., miss=0., b=[dict(zt=c['z1'], zb=c['z0'], D=op['D'], sh=im.shape[:2], im=cv2.imencode('.webp', im, [cv2.IMWRITE_WEBP_QUALITY, 92])[1].tobytes(), cov=cv2.imencode('.png', np.full((4, 4), 255, np.uint8))[1].tobytes())], dt=0.))); continue
+            p = F.plan(c, G['sc'], img, (c.get('opt') or {}).get('D', 48))
             if p is None: out.append((i, None)); continue
             fu = {v['id']: G['ex'].submit(PL.get_pano, img.meta(v['id']), 'hd') for v in p['V'] if v['hd']}; P.append((i, c, p, fu, time.time() - t))
         except Exception as e: out.append((i, dict(err=repr(e)[:300])))

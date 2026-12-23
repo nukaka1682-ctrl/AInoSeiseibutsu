@@ -14,7 +14,7 @@ export function skyRad(vy, cosg, sy, haze = 1, n = 12) {      // 視線の上向
 export class Sky {
   constructor(scene) {
     const W = 64, H = 32; this.W = W; this.H = H; this.d = new Float32Array(W * H * 4); this.tex = new T.DataTexture(this.d, W, H, T.RGBAFormat, T.FloatType); this.tex.wrapS = T.ClampToEdgeWrapping; this.tex.magFilter = this.tex.minFilter = T.LinearFilter; this.noise = noiseTex();
-    this.un = { uLut: { value: this.tex }, uNs: { value: this.noise }, uCloud: { value: .45 } };
+    U.uLut.value = this.tex; U.uNs.value = this.noise; this.un = { uLut: { value: this.tex }, uNs: { value: this.noise }, uCloud: { value: .45 } };
     const m = mk(/* glsl */`in vec3 position; out vec3 vD; void main() { vD = position; vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.); gl_Position = p.xyww; }`, /* glsl */`in vec3 vD; uniform sampler2D uLut, uNs; uniform float uCloud;
 vec3 sky(vec3 d) { float y = max(d.y, 0.); vec2 a = normalize(d.xz + 1e-5), b = normalize(uSunDir.xz + 1e-5); float az = acos(clamp(dot(a, b), -1., 1.)) / 3.14159265; return texture(uLut, vec2(az * 63. / 64. + .5 / 64., sqrt(y) * 31. / 32. + .5 / 32.)).rgb; }
 void main() { vec3 d = normalize(vD), c = sky(d); float g = dot(d, uSunDir);

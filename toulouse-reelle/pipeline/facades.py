@@ -5,7 +5,7 @@ import sys, os, json, numpy as np, cv2, time, math, warnings
 from collections import OrderedDict
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
-import panolib as PL
+import panolib as PL, civil
 from embreex import rtcore_scene as rtcs
 from embreex.mesh_construction import TriangleMesh
 import maxflow
@@ -22,6 +22,13 @@ def poses():
     if _POSE is None:
         F = json.load(open(OUT + '/pose/final.json')); ids = list(F); kind = np.array([F[i]['kind'] for i in ids]); good = np.array([F[i]['good'] for i in ids]); us = np.array([F[i]['us'] for i in ids])
         X = kind == 'X'; use = np.where(X, us[:, :2].max(1) < .7, good); w = np.where(X, np.where(good, 1., .85), .70)
+        ex = OUT + '/pose/pontneuf.json'                                      # 目印に合わせて直した写真（ポン・ヌフ）
+        if os.path.exists(ex):
+            K = PL.panos()
+            for i, (C, R, _) in json.load(open(ex)).items():
+                if i in F: F[i].update(C=C, R=R); j = ids.index(i); use[j] = True; w[j] = 1.
+                else: F[i] = dict(C=C, R=R); ids.append(i); kd = K['kind'][K['idx'][i]]; kind = np.append(kind, kd); use = np.append(use, True); w = np.append(w, 1.)
+            X = kind == 'X'
         _POSE = dict(ids=ids, C=np.array([F[i]['C'] for i in ids]) - np.array([E0, N0, H0]), R=np.array([F[i]['R'] for i in ids]).reshape(-1, 3, 3), use=use, w=w, kind=kind, f=np.where(X, 1074., np.where(kind == 'imaj', 900., 700.)))
     return _POSE
 
@@ -37,7 +44,7 @@ class Scene:
     def __init__(s, B, X, Y, m=80, T0=250):
         T = [b['T'] for b in B if len(b['T'])]; x0, y0, x1, y1 = X - m, Y - m, X + T0 + m, Y + T0 + m
         g = fill_nan(ras_window('gnd', x0, y0, x1, y1)[::2, ::2]); n, k = g.shape; s.g = g - H0; s.x0, s.y1 = x0 - E0, y1 - N0
-        xs = s.x0 + .25 + np.arange(k); ys = s.y1 - .25 - np.arange(n); XX, YY = np.meshgrid(xs, ys); V = np.stack([XX, YY, s.g], -1).astype(np.float32)
+        xs = s.x0 + .25 + np.arange(k); ys = s.y1 - .25 - np.arange(n); XX, YY = np.meshgrid(xs, ys); s.g = civil.shape_ground(XX, YY, s.g.astype(np.float32), cut=1.2)[0]; V = np.stack([XX, YY, s.g], -1).astype(np.float32)
         a, b, c, d = V[:-1, :-1], V[:-1, 1:], V[1:, :-1], V[1:, 1:]; T += [np.stack([a, c, b], -2).reshape(-1, 3, 3), np.stack([b, c, d], -2).reshape(-1, 3, 3)]
         s.tri = np.concatenate(T).astype(np.float32); s.sc = rtcs.EmbreeScene(); s.mesh = TriangleMesh(s.sc, s.tri)
     def ground(s, x, y):
@@ -102,8 +109,8 @@ def grid_pts(c, scene):
 
 def pick(c, scene, D, kmax=8, rmax=45.):
     """この壁をよく見ている写真を選ぶ。戻り値: (番号, 質 (nz,ns), 見通し (nz,ns)) のリスト"""
-    P = poses(); Q, N, shp = grid_pts(c, scene); up = Q[:, 2] > scene.ground(Q[:, 0] + N[:, 0] * .5, Q[:, 1] + N[:, 1] * .5) + .1; mid = Q.mean(0); C = P['C']
-    k = np.nonzero((np.hypot(C[:, 0] - mid[0], C[:, 1] - mid[1]) < rmax + c['len'] / 2) & P['use'])[0]; out = []
+    P = poses(); op = c.get('opt') or {}; rmax = op.get('rmax', rmax); Q, N, shp = grid_pts(c, scene); up = Q[:, 2] > scene.ground(Q[:, 0] + N[:, 0] * .5, Q[:, 1] + N[:, 1] * .5) + .1; mid = Q.mean(0); C = P['C']
+    k = np.nonzero((np.hypot(C[:, 0] - mid[0], C[:, 1] - mid[1]) < rmax + c['len'] / 2) & P['use'])[0] if 'only' not in op else [P['ids'].index(i) for i in op['only'] if i in P['ids']]; out = []
     for i in k:
         d = C[i] - Q; r = np.linalg.norm(d, axis=1); dh = np.hypot(d[:, 0], d[:, 1]); cs = (d * N).sum(1) / np.maximum(dh, .1); f = P['f'][i]; ok = (cs > .20) & (r < rmax) & (r > 1.2) & up
         if ok.sum() < 2: continue

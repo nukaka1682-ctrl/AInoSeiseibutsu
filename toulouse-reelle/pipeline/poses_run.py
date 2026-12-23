@@ -5,11 +5,12 @@ import sys, os, json, numpy as np, cv2, time
 from multiprocessing import Pool
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
-import panolib as PL, pose as PO
+import panolib as PL, pose as PO, tilt as TL
 
 PD = OUT + '/pose'; F1 = PD + '/raw.jsonl'
 HCAM = dict(X=2.80, Max=2.2, osm=2.2, imaj=2.5, oth=2.2)
-SIG = dict(X=(1.0, 1.0, .08, 1.0, .5, .5), Max=(1.5, 1.5, .4, 3, 3, 3), osm=(1.5, 1.5, .4, 3, 3, 3), imaj=(1, 1, .3, 1, 1, 1), oth=(2, 2, .4, 4, 4, 4))
+SIG = dict(X=(1.0, 1.0, .08, 1.0), Max=(1.5, 1.5, .4, 3), osm=(1.5, 1.5, .4, 3), imaj=(1, 1, .3, 1), oth=(2, 2, .4, 4))
+TILT = dict(X=(.7, .35), Max=(2.5, 2.5), osm=(1.8, 1.8), imaj=(3, 1.5), oth=(1., 1.))          # 記録された傾き（縦, 横）の誤差の幅（度）。写真の中の縦の線で測り直す
 
 def select(cx, cy, R, dx=8.0, do=6.0, kinds=('X', 'Max', 'osm', 'imaj', 'oth'), near_x=0.0):
     """撮影の列ごとに、間隔をあけて選ぶ。near_x > 0 なら、X の写真から near_x 以内の X 以外は省く"""
@@ -39,6 +40,16 @@ def dsm_for(x, y):
         _D[k] = PO.Dsm(k[0] * 250, k[1] * 250, k[0] * 250 + 250, k[1] * 250 + 250)
     return _D[k]
 
+def tilt_of(i, img=None):
+    """傾き: 記録 + 縦の線の測定 → (h, pitch, roll, 誤差 2 つ, 線の数)。$OUT/tilt/xx/id.json に残す"""
+    P = PL.panos(); m = P['M'][i]; f = f"{OUT}/tilt/{m['id'][:2]}/{m['id']}.json"
+    if os.path.exists(f): return json.load(open(f))
+    if img is None: q = PL.get_pano(m, 'sd'); img = cv2.imread(q) if q else None
+    h, p, r = PL.nominal(m)
+    if img is None: return [h, p, r, *TILT[P['kind'][i]], 0]
+    if img.shape[1] != PL.SEG_W: img = cv2.resize(img, (PL.SEG_W, PL.SEG_W // 2), interpolation=cv2.INTER_AREA)
+    z = [float(v) for v in (h, *TL.solve(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), h, p, r, *TILT[P['kind'][i]]))]; os.makedirs(os.path.dirname(f), exist_ok=True); json.dump(z, open(f, 'w')); return z
+
 def prep(i, keep_sd=False):
     P = PL.panos(); m = P['M'][i]
     d = f"{PL.SEG}/{m['id'][:2]}"; lp = f"{d}/{m['id']}.png"; sg = cv2.imread(lp, cv2.IMREAD_UNCHANGED) if os.path.exists(lp) else None
@@ -51,6 +62,7 @@ def prep(i, keep_sd=False):
         raw = PL.seg_run(img[PL.SEG_Y0:PL.SEG_Y0 + PL.SEG_H, :, ::-1].copy()); a = PL.refine_sky(img, raw) > .5
         sg = raw.copy(); sg[a] = 10; sg[(raw == 10) & ~a] = 2
         os.makedirs(d, exist_ok=True); cv2.imwrite(lp, sg, [cv2.IMWRITE_PNG_COMPRESSION, 6])
+        tilt_of(i, img)
         if not keep_sd: os.remove(q)
     return sg
 
@@ -61,11 +73,13 @@ def one(i):
         if sg is None: return dict(id=m['id'], err='no image')
         x, y = P['x'][i], P['y'][i]; dsm = dsm_for(x, y); zg = dsm.ground(x, y)
         if np.isnan(zg): return dict(id=m['id'], err='no ground')
-        h, p, r = PL.nominal(m); C0 = np.array([x, y, zg + HCAM[kind]]); R0 = rot_pano(h, p, r)
+        h, p, r, sp, sr, nl = tilt_of(i); C0 = np.array([x, y, zg + HCAM[kind]]); R0 = rot_pano(h, p, r); sd = PL.ppath(m, 'sd')
+        if os.path.exists(sd): os.remove(sd)
         S, W, _ = PO.sky_sdf(PO.level_labels(sg, R0)); c = alt = None; p0 = None
         if kind != 'X': p0, c, alt = PO.coarse(dsm, S, W, C0, p0=None)
-        q, inf = PO.refine(dsm, S, W, C0, SIG[kind], p0=p0)
-        return dict(id=m['id'], kind=kind, C0=C0.round(3).tolist(), hpr=[round(v, 4) for v in (h, p, r)], q=np.round(q, 4).tolist(), inf=inf, c=c, alt=alt, dt=round(time.time() - t, 1))
+        # 縦・横の傾きの幅を、世界の軸（東西・南北まわり）にならす
+        q, inf = PO.refine(dsm, S, W, C0, (*SIG[kind], max(sp, sr), max(sp, sr)), p0=p0)
+        return dict(id=m['id'], kind=kind, C0=C0.round(3).tolist(), hpr=[round(v, 4) for v in (h, p, r)], q=np.round(q, 4).tolist(), inf=inf, st=[round(sp, 3), round(sr, 3), int(nl)], c=c, alt=alt, dt=round(time.time() - t, 1))
     except Exception as e:
         return dict(id=PL.panos()['M'][i]['id'], err=repr(e)[:200])
 
@@ -87,7 +101,7 @@ if __name__ == '__main__':
     gate = threading.Semaphore(64)
     def dl(i):
         gate.acquire(); m = P['M'][i]
-        if not os.path.exists(f"{PL.SEG}/{m['id'][:2]}/{m['id']}.png"): PL.get_pano(m, 'sd')
+        if not (os.path.exists(f"{PL.SEG}/{m['id'][:2]}/{m['id']}.png") and os.path.exists(f"{OUT}/tilt/{m['id'][:2]}/{m['id']}.json")): PL.get_pano(m, 'sd')
         return i
     with Pool(n) as pool, open(F1, 'a') as f, ThreadPoolExecutor(10) as ex:
         for j, r in enumerate(pool.imap_unordered(one, ex.map(dl, sel), chunksize=1)):

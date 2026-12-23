@@ -5,7 +5,7 @@ for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '
 import json, pickle, time, math, numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
-import facades as F, facades_run as FR, tone as T, mesh as M
+import facades as F, facades_run as FR, tone as T, mesh as M, civil as CV
 import shapely, shapely.affinity, shapely.geometry as sg, mapbox_earcut as ec
 from scipy.ndimage import distance_transform_edt
 cv2.setNumThreads(1)
@@ -129,7 +129,7 @@ def cell_walls(X, Y, dens=(48., 28.)):
                     def back(V, wl=wl, inv=inv): s = inv(V[:, :1]); return np.c_[wl['a'] + wl['d'] * (s - wl['so']), zg + (V[:, 1:] - q['zg']) / kz]
                     back.flip = fl; put(q, a if a.is_valid else a.buffer(0), back)
         for w in nr.get(t, []): generic(gen, w, O, B, False)
-        out[t] = dict(sheets=sheets, w=[g.out(dict(p=3, u=2)) for g in geo], g=gen.out(dict(p=3, u=2, k=1)), n=(len(own), len(tiles.get(t, []))))
+        out[t] = dict(sheets=sheets, w=[g.out(dict(p=3, u=2)) for g in geo], g=gen, n=(len(own), len(tiles.get(t, []))))
     return out, B, W, C
 
 def generic(gen, w, O, B, base):
@@ -162,7 +162,8 @@ def smooth_ground(g, in_b):
 
 def terrain(t, foot, inside=None):
     x0, y0 = t[0] * TS + E0, t[1] * TS + N0; m = 8; g = F.fill_nan(ras_window('gnd', x0 - m, y0 - m, x0 + TS + m, y0 + TS + m)).astype(np.float32); fb = cv2.resize(foot.astype(np.float32), (g.shape[1], g.shape[0]), interpolation=cv2.INTER_AREA) if foot is not None else np.zeros_like(g); in_b = fb > .95; s = smooth_ground(g, in_b); wt = (~in_b).astype(np.float32); lo = cv2.GaussianBlur(s * wt, (0, 0), 6) / np.maximum(cv2.GaussianBlur(wt, (0, 0), 6), 1e-3); s = np.where(cv2.erode(in_b.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0, np.where(wt.sum() > 0, lo, s) - .1, s)
-    n = 257; k = np.arange(n) / (n - 1) * TS; X, Y = np.meshgrid(k, k); z = cv2.remap(s.astype(np.float32), ((X + m) / .5 - .5).astype(np.float32), ((TS + m - Y) / .5 - .5).astype(np.float32), cv2.INTER_LINEAR) - H0
+    n = 257; k = np.arange(n) / (n - 1) * TS; X, Y = np.meshgrid(k, k); smp = lambda X, Y: cv2.remap(s.astype(np.float32), ((X + m) / .5 - .5).astype(np.float32), ((TS + m - Y) / .5 - .5).astype(np.float32), cv2.INTER_LINEAR) - H0
+    z, _, _ = CV.shape_ground(X + t[0] * TS, Y + t[1] * TS, smp(X, Y)); z = z.astype(np.float32); k1 = np.arange(126.) / 125 * TS; X1, Y1 = np.meshgrid(k1, k1); zp, un, we = CV.shape_ground(X1 + t[0] * TS, Y1 + t[1] * TS, smp(X1, Y1), cut=1.6)       # 走る計算用（壁ぎわは下の段の高さ）
     P, I = M.rtin(z, .05); V = np.c_[P * TS / (n - 1), z[P[:, 1], P[:, 0]]]; G = Geo()
     # 建物の中にすっぽり入る三角形は見えないので捨てる
     er = cv2.erode(in_b.astype(np.uint8), np.ones((3, 3), np.uint8)); q = lambda p: er[np.clip(((TS + m - p[:, 1]) / .5).astype(int), 0, er.shape[0] - 1), np.clip(((p[:, 0] + m) / .5).astype(int), 0, er.shape[1] - 1)] > 0; T3 = V[I][:, :, :2]; ins = np.ones(len(I), bool)
@@ -171,7 +172,7 @@ def terrain(t, foot, inside=None):
     # 縁のスカート（隣とのすき間を隠す）
     for ax, v in ((0, 0), (0, n - 1), (1, 0), (1, n - 1)):
         e = np.nonzero(P[:, ax] == v)[0]; e = e[np.argsort(P[e, 1 - ax])]; a = V[e]; lo = a - [0, 0, .5]; k = len(e); I2 = np.array([[j, j + 1, k + j] for j in range(k - 1)] + [[j + 1, k + j + 1, k + j] for j in range(k - 1)]); G.add(C100(np.r_[a, lo]), I2 if (ax == 1) == (v == 0) else I2[:, ::-1])
-    return G.out(dict(p=3)), z
+    return G.out(dict(p=3)), zp, un, we
 
 def eaves(t, B, W):
     """軒: 傾いた屋根が、見えている壁の上で外へ張り出す部分（上面・鼻先・軒裏）"""
@@ -292,11 +293,21 @@ def props(t):
     J = json.load(open(p)); inn = lambda x, y: x0 <= x < x0 + TS and y0 <= y < y0 + TS; c = lambda x, y, z: [round((x - x0) * 100), round((y - y0) * 100), round((z - H0) * 100)]; r = lambda v, k=100: round(v * k)
     return dict(c=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5]), r(q[6]), *q[7]] for q in J['car'] if inn(*q[:2]) and not q[8]], l=[c(*q[:3]) + [r(q[3]), r(q[4]), r(q[5]), q[6], round(q[7])] for q in J['lamp'] if inn(*q[:2])], b=[c(*q[:3]) + [r(q[3])] for q in J['post'] if inn(*q[:2])], p=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5]), r(q[6]), *q[7]] for q in J['para'] if inn(*q[:2])], i=[[q[0]] + c(*q[1:4]) + [q[4]] for q in J['item'] if inn(*q[1:3])])
 
+def civil(t, gen):
+    """橋・護岸の床（d）、水面（wa）。橋の側面は写真のない壁（gen）に足す"""
+    O = np.array([t[0] * TS, t[1] * TS]); bx = (O[0], O[1], O[0] + TS, O[1] + TS); d = Geo(); w = Geo()
+    for V, I in CV.decks(bx): d.add(np.c_[C100(V[:, :2] - O), C100(V[:, 2:])], I)
+    for V, I in CV.water(bx): w.add(np.c_[C100(V[:, :2] - O), C100(V[:, 2:])], I)
+    sd, gd = CV.sides(bx); gd = [[int(round(v * 100)) for v in (a - O[0], b - O[1], c - O[0], e - O[1], z)] for a, b, c, e, z in gd]
+    for V, s, h, k in sd:
+        uv = np.array([[s[0], h[0]], [s[1], h[0]], [s[1], h[1]], [s[0], h[1]]]) if s else np.c_[V[:, 0], V[:, 1]] - np.r_[O]; gen.add(np.c_[C100(V[:, :2] - O), C100(V[:, 2:]), C100(uv), np.full(len(V), k)], [[0, 1, 2], [0, 2, 3]] if s else [[0, 1, 2]])
+    return d.out(dict(p=3)), w.out(dict(p=3)), gd
+
 def write_cell(a):
     X, Y, out, q = a; t0 = time.time(); os.makedirs(out, exist_ok=True); tl, B, W, C = cell_walls(X, Y); st = []
     for i in range(int((X - E0) // TS), int((X - E0) // TS) + 2):
         for j in range(int((Y - N0) // TS), int((Y - N0) // TS) + 2):
-            t = (i, j); d = tl.get(t, dict(sheets=[], w=[], g=None)); x0, y0 = i * TS + E0, j * TS + N0; ft = foot_mask(x0 - 8, y0 - 8, x0 + TS + 8, y0 + TS + 8, .5, B); ter, z = terrain(t, ft); J = dict(v=1, o=[i * TS, j * TS], sh=len(d['sheets']), w=d['w'], g=d['g'], r=roofs(t, B, W), e=eaves(t, B, W), t=ter, tr=trees(t), pr=props(t), c=outlines(t, B)); sv, rh = aux_map(x0, y0, x0 + TS, y0 + TS); J['h'] = dict(n=126, d=M.delta(C100(z[::1, ::1][np.ix_(np.round(np.arange(126) * 256 / 125).astype(int), np.round(np.arange(126) * 256 / 125).astype(int))]).reshape(-1, 1))); n = f'{out}/{i}_{j}'; sz = 0; cv2.imwrite(n + '_a.png', np.dstack([np.clip(rh * 5, 0, 255), np.zeros_like(sv), np.clip(sv * 255, 0, 255)]).astype(np.uint8))
+            t = (i, j); d = tl.get(t) or dict(sheets=[], w=[], g=Geo()); x0, y0 = i * TS + E0, j * TS + N0; ft = foot_mask(x0 - 8, y0 - 8, x0 + TS + 8, y0 + TS + 8, .5, B); ter, z, un, we = terrain(t, ft); dk, wa, gd = civil(t, d['g']); J = dict(d=dk, wa=wa, gd=gd, v=1, o=[i * TS, j * TS], sh=len(d['sheets']), w=d['w'], g=d['g'].out(dict(p=3, u=2, k=1)), r=roofs(t, B, W), e=eaves(t, B, W), t=ter, tr=trees(t), pr=props(t), c=outlines(t, B)); sv, rh = aux_map(x0, y0, x0 + TS, y0 + TS); J['h'] = dict(n=126, d=M.delta(C100(z).reshape(-1, 1))); n = f'{out}/{i}_{j}'; sz = 0; cv2.imwrite(n + '_a.png', np.dstack([np.clip(rh * 5, 0, 255), ((un * 128 + we * 64)[:125, :125][::-1]).astype(np.float32), np.clip(sv * 255, 0, 255)]).astype(np.uint8))
             for k, s in enumerate(d['sheets']):
                 cv2.imwrite(f'{n}_w{k}.webp', s, [cv2.IMWRITE_WEBP_QUALITY, q]); sz += os.path.getsize(f'{n}_w{k}.webp')
             tp = top_tex(t, B); cv2.imwrite(f'{n}_t.webp', tp, [cv2.IMWRITE_WEBP_QUALITY, q]); s2 = os.path.getsize(f'{n}_t.webp')

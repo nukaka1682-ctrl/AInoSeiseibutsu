@@ -1,5 +1,5 @@
 """360° 写真の取得・領域分け（Cityscapes の 19 クラス）・一覧"""
-import os, sys, json, numpy as np, cv2
+import os, sys, json, math, numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
 
@@ -64,10 +64,13 @@ def seg(m, img=None):
     return a
 
 def nominal(m):
-    """記録された姿勢 → (方位[格子], pitch, roll)。GoPro 系は pers:* / view:azimuth を使う"""
+    """記録された姿勢 → (方位[格子], pitch, roll)。GoPro 系は pers:* / view:azimuth を使う。
+    IGN の pitch / roll は世界の軸（東西・南北）まわりの角度なので、カメラの前後・左右に直す（tilt.py の測定で確認）"""
     gn = grid_north_offset(m['lon'], m['lat'])
-    if m['src'] == 'ign' and m['cam'] == 'X' and m['h'] is not None:
-        return m['h'], m['p'] or 0.0, m['r'] or 0.0        # X の方位は Lambert-93 の格子の北が基準（スカイラインとの比較で確認）
+    if m['src'] == 'ign' and (m['p'] or m['r']):
+        h = m['h'] if m['cam'] == 'X' and m['h'] is not None else (m['h'] or 0.0) + gn       # X の方位は Lambert-93 の格子の北が基準（スカイラインとの比較で確認）
+        a = math.radians(h); p, r = m['p'] or 0.0, m['r'] or 0.0
+        return h, p * math.sin(a) - r * math.cos(a) + .39, -p * math.cos(a) - r * math.sin(a)
     h = m['az'] if m['az'] is not None else (m['h'] or 0.0)
     p = m.get('pi') if m.get('pi') is not None else (m['p'] or 0.0)
     r = m.get('ro') if m.get('ro') is not None else (m['r'] or 0.0)

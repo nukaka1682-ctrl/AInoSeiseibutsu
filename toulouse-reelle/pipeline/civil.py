@@ -1,0 +1,446 @@
+"""土木の構造物: 護岸・擁壁（高い段差の壁）、水面、橋。
+使い方: python3 civil.py <並列> <X,Y> [X,Y ...]     → $OUT/civ/X_Y.pkl"""
+import sys, os
+for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '1')
+import json, pickle, math, time, numpy as np, cv2
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from common import *
+import shapely, shapely.geometry as sg, shapely.affinity
+from shapely.strtree import STRtree
+from scipy.ndimage import distance_transform_edt
+CD = OUT + '/civ'; O = np.array([E0, N0])
+
+def vec(name):
+    d = json.load(open(f'{RAW}/vec/{name}.json')); return d if isinstance(d, list) else d['features']
+
+_W = None
+def waters():
+    """水面の多角形（BD TOPO）。川どうしは 1 つにつなぐ"""
+    global _W
+    if _W is None:
+        p = f'{OUT}/water.pkl'
+        if os.path.exists(p): _W = pickle.load(open(p, 'rb'))
+        else:
+            G = []
+            for n in ('BDTOPO_V3_surface_hydrographique', 'BDTOPO_V3_plan_d_eau'):
+                for f in vec(n):
+                    q = f['properties']
+                    if n.endswith('hydrographique') and (q.get('position_par_rapport_au_sol') or '0').startswith('-'): continue
+                    g = shapely.force_2d(sg.shape(f['geometry'])).buffer(0)
+                    if g.area > 30: G.append(g)
+            U = shapely.union_all(G).buffer(.05).buffer(-.05); _W = [p for p in (U.geoms if hasattr(U, 'geoms') else [U]) if p.area > 60]; pickle.dump(_W, open(p, 'wb'))
+    return _W
+
+def fill_poly(P, x0, y1, r, H, W, v=1, M=None):
+    M = np.zeros((H, W), np.uint8) if M is None else M
+    for p in (P.geoms if hasattr(P, 'geoms') else [P]):
+        if p.is_empty or p.geom_type != 'Polygon': continue
+        f = lambda c: np.round(np.c_[(np.array(c.coords)[:, 0] - x0) / r - .5, (y1 - np.array(c.coords)[:, 1]) / r - .5] * 16).astype(np.int32)
+        cv2.fillPoly(M, [f(p.exterior)] + [f(q) for q in p.interiors], v, cv2.LINE_8, 4)
+    return M
+
+def nn_fill(a):
+    m = np.isnan(a)
+    if not m.any(): return a
+    if m.all(): return a
+    i = distance_transform_edt(m, return_distances=False, return_indices=True); return a[tuple(i)]
+
+def water_level(x0, y0, x1, y1, m=60):
+    """0.5 m の格子の水面の高さ（水面の多角形の中だけ。外は nan）と、多角形の中 = 1 の絵"""
+    a = (x0 - m, y0 - m, x1 + m, y1 + m); r = .5; H, W = int(round((a[3] - a[1]) / r)), int(round((a[2] - a[0]) / r)); bx = sg.box(*a); Q = [p.intersection(bx) for p in waters() if p.intersects(bx)]
+    if not Q: return None, None
+    M = np.zeros((H, W), np.uint8); Z = np.full((H, W), np.nan, np.float32); w = ras_window('wat', *a); g = ras_window('gnd', *a)
+    for q in Q:
+        k = fill_poly(q, a[0], a[3], r, H, W); kk = cv2.resize(k, (W // 2, H // 2), interpolation=cv2.INTER_AREA) > 0
+        v = np.where(kk, w, np.nan)
+        if np.isfinite(v).sum() > 30:                                       # 5 m の升目の中央値 → 補間
+            s = 6; hh, ww = v.shape[0] // s, v.shape[1] // s; b = v[:hh * s, :ww * s].reshape(hh, s, ww, s).transpose(0, 2, 1, 3).reshape(hh, ww, -1); import warnings
+            with warnings.catch_warnings(): warnings.simplefilter('ignore'); c = np.nanmedian(b, -1)
+            c = nn_fill(c.astype(np.float32)); c = cv2.medianBlur(c, 3); c = cv2.GaussianBlur(c, (0, 0), .7); z = cv2.resize(c, (ww * s * 2, hh * s * 2), interpolation=cv2.INTER_LINEAR); z = cv2.copyMakeBorder(z, 0, H - z.shape[0], 0, W - z.shape[1], cv2.BORDER_REPLICATE)
+        else:                                                               # 点のない小さな水面: まわりの地面の低い方
+            e = cv2.dilate(k, np.ones((7, 7), np.uint8)) & ~k & 1; t = g[(e > 0) & np.isfinite(g)]; z = np.full((H, W), (np.percentile(t, 12) if len(t) else np.nanmedian(g)) - .15, np.float32)
+        Z = np.where(k > 0, z, Z); M |= k
+    c = int(m / r); return Z[c:-c, c:-c], M[c:-c, c:-c]
+
+# ---------------------------------------------------------------- 高い段差をたどって壁にする
+def chains(U, D, L):
+    """上の段（U）と下の段の境目を、画素の縁に沿ってたどる。上の段が左。戻り値: 画素の角の座標の列"""
+    H, W = U.shape; E = {}
+    def put(a, b): E.setdefault(a, []).append(b)
+    ok = lambda i, j, k, l: U[i, j] and not U[k, l] and min(D[i, j], D[k, l]) > 1.0 and L[i, j] - L[k, l] > .30 * max(D[i, j], D[k, l])
+    ys, xs = np.nonzero(D > 1.0)
+    for i, j in zip(ys, xs):
+        if not (0 < i < H - 1 and 0 < j < W - 1) or not U[i, j]: continue
+        if ok(i, j, i + 1, j): put((j, i + 1), (j + 1, i + 1))                # 南が低い → 東へ進む（左 = 北 = 上の段）
+        if ok(i, j, i - 1, j): put((j + 1, i), (j, i))
+        if ok(i, j, i, j + 1): put((j + 1, i + 1), (j + 1, i))
+        if ok(i, j, i, j - 1): put((j, i), (j, i + 1))
+    st = {}
+    for a, bs in E.items():
+        for b in bs: st[b] = st.get(b, 0) + 1
+    out = []; starts = [a for a in E if st.get(a, 0) < len(E[a])] + list(E)
+    for s in starts:
+        while E.get(s):
+            c = [s]; p = s
+            while E.get(p): q = E[p].pop(); c.append(q); p = q
+            if len(c) > 4: out.append(np.array(c, float))
+    return out
+
+def rdp(P, tol): return np.array(sg.LineString(P).simplify(tol).coords)
+
+def fit_line(P, w, tol):
+    """階段状の列 → 折れ線。区間ごとに直線を当て直し（w = 点の確かさ）、交点を角にする"""
+    V = rdp(P, tol)
+    if len(V) < 2: return V
+    k = [int(np.argmin(np.hypot(*(P - v).T))) for v in V]; k[0] = 0; k[-1] = len(P) - 1; S = []
+    for a, b in zip(k[:-1], k[1:]):
+        a, b = min(a, b), max(a, b); q = P[a:b + 1]; e = P[b] - P[a]; e = e / max(np.hypot(*e), 1e-9)
+        if len(q) < 4: S.append((q.mean(0), e)); continue
+        ww = (w[a:b] + w[a + 1:b + 1]) / 2; q = (q[1:] + q[:-1]) / 2; ww = ww if ww.sum() > max(4, .12 * len(q)) and np.ptp(q[ww > .3] @ e) > .35 * np.ptp(q @ e) else np.ones(len(q)); r = np.ones(len(q))
+        for _ in range(5):
+            u_ = ww * r; c = (q * u_[:, None]).sum(0) / u_.sum(); u = np.linalg.svd((q - c) * np.sqrt(u_)[:, None], full_matrices=False)[2][0]; u = u if u @ e > 0 else -u; d = np.abs((q - c) @ np.array([-u[1], u[0]])); r = 1 / (1 + (d / .35) ** 2)
+        S.append((c, u if u @ e > .9 else e))
+    R = [S[0][0] + S[0][1] * ((P[0] - S[0][0]) @ S[0][1])]
+    for (c0, u0), (c1, u1), v in zip(S[:-1], S[1:], V[1:-1]):
+        x = u0[0] * u1[1] - u0[1] * u1[0]
+        if abs(x) > .12: t = ((c1 - c0)[0] * u1[1] - (c1 - c0)[1] * u1[0]) / x; p = c0 + u0 * t; p = p if np.hypot(*(p - v)) < 2.5 * tol + 1 else v
+        else: p = (c0 + u0 * ((v - c0) @ u0) + c1 + u1 * ((v - c1) @ u1)) / 2
+        R.append(p)
+    R.append(S[-1][0] + S[-1][1] * ((P[-1] - S[-1][0]) @ S[-1][1])); return np.array(R)
+
+def join(C, gap=14.):
+    """同じ向きに続く折れ線どうしをつなぐ"""
+    C = [c for c in C]; ch = True
+    while ch:
+        ch = False
+        for i in range(len(C)):
+            for j in range(len(C)):
+                if i == j or C[i] is None or C[j] is None: continue
+                a, b = C[i], C[j]; d = b[0] - a[-1]; g = np.hypot(*d); ea = a[-1] - a[-2]; eb = b[1] - b[0]; la, lb = np.hypot(*ea), np.hypot(*eb); ea, eb = ea / max(la, 1e-9), eb / max(lb, 1e-9)
+                if g < .8: C[i] = np.r_[a, b[1:]]; C[j] = None; ch = True; continue
+                if g < min(gap, 3 + la + lb) and ea @ eb > .94 and d @ ea / g > .93 and abs(d @ np.array([-ea[1], ea[0]])) < 1.4: C[i] = np.r_[a, b]; C[j] = None; ch = True
+        C = [c for c in C if c is not None]
+    return C
+
+_Q = None
+def quays():
+    """BD TOPO の護岸・擁壁の線"""
+    global _Q
+    if _Q is None:
+        L = [np.array(l.coords)[:, :2] for f in vec('BDTOPO_V3_construction_lineaire') if f['properties']['nature'] in ('Quai', 'Mur de soutènement') for g in [shapely.force_2d(sg.shape(f['geometry']))] for l in (g.geoms if hasattr(g, 'geoms') else [g])]; L = [sg.LineString(l) for l in L if len(l) > 1]; _Q = (L, STRtree(L))
+    return _Q
+
+def snap(V, w):
+    """すぐ横に BD TOPO の線があれば、その形（まっすぐで正確）を、測った位置にずらして使う"""
+    from shapely.ops import substring
+    s = sg.LineString(V); L, tr = quays(); n = max(3, int(s.length)); Q = np.array([s.interpolate((i + .5) / n * s.length).coords[0] for i in range(n)]); best = None
+    for j in tr.query(s.buffer(4)):
+        b = L[j]; t = np.array([b.project(sg.Point(q)) for q in Q]); inn = (t > .01) & (t < b.length - .01); c = np.array([b.interpolate(v).coords[0] for v in t]); d = Q - c; ds = np.hypot(*d.T); ok = inn & (ds < 3.2)
+        if ok.mean() < .55: continue
+        t0, t1 = t[ok].min(), t[ok].max(); sg_ = 1 if np.median(np.diff(t[ok])) > 0 else -1
+        if best is None or ok.mean() > best[0]: best = (ok.mean(), b, t, ok, sg_, d)
+    if best is None: return V
+    _, b, t, ok, sg_, d = best; e = np.array([b.interpolate(min(v + .3, b.length)).coords[0] for v in t]) - np.array([b.interpolate(max(v - .3, 0)).coords[0] for v in t]); e = e / np.maximum(np.hypot(*e.T), 1e-9)[:, None]; off = float(np.median((d[:, 0] * -e[:, 1] + d[:, 1] * e[:, 0])[ok])); m = substring(b, t[ok].min(), t[ok].max()); m = m.offset_curve(off, join_style='mitre') if abs(off) > .02 else m
+    if m.is_empty or m.geom_type != 'LineString': return V
+    M = np.array(m.coords); M = M if sg_ > 0 else M[::-1]; i0, i1 = np.argmax(ok), len(ok) - 1 - np.argmax(ok[::-1]); h = [v for v in V if s.project(sg.Point(v)) < (i0 / n) * s.length - 1.5]; k = [v for v in V if s.project(sg.Point(v)) > ((i1 + 1) / n) * s.length + 1.5]; return np.array(h + list(M) + k)
+
+def denotch(V, D=4.5, off=2.3):
+    """まっすぐな壁の途中の小さな出入り（木で隠れた所の乱れ）を取る"""
+    V = [np.array(v) for v in V]; ch = True
+    while ch and len(V) > 3:
+        ch = False
+        for i in range(1, len(V) - 2):
+            e = [V[i] - V[i - 1], V[i + 1] - V[i], V[i + 2] - V[i + 1]]; l = [np.hypot(*q) for q in e]
+            if l[1] < D and l[0] > l[1] and l[2] > l[1] and (e[0] @ e[2]) / (l[0] * l[2]) > .955:
+                n0 = np.array([-e[0][1], e[0][0]]) / l[0]
+                if abs(e[1] @ n0) < off:
+                    if i == 1 and l[0] < l[2]: V[0] = V[0] + n0 * (e[1] @ n0)
+                    del V[i:i + 2]; ch = True; break
+    return np.array(V)
+
+def samp(A, x, y, a, r):
+    """格子 A（範囲 a、細かさ r）を点で読む（最近傍）"""
+    j = np.clip(((np.asarray(x) - a[0]) / r).astype(int), 0, A.shape[1] - 1); i = np.clip(((a[3] - np.asarray(y)) / r).astype(int), 0, A.shape[0] - 1); return A[i, j]
+
+def level(x0, y0, x1, y1, m, foot):
+    """段差を見るための面: 地面 + 水面 - 1.2 m。建物の中・橋の下は nan のまま"""
+    import facades as F
+    a = (x0 - m, y0 - m, x1 + m, y1 + m); g0 = ras_window('gnd', *a); H, W = g0.shape; wz, wm = water_level(*a); g = g0.copy(); art = np.zeros((H, W), bool)
+    b = fill_poly(shapely.union_all([p for p in foot]) if foot else sg.Polygon(), a[0], a[3], .5, H, W) > 0; br = np.isfinite(ras_window('brg', *a)); br = cv2.resize(br.astype(np.uint8), (W, H), interpolation=cv2.INTER_AREA) > 0; br = cv2.morphologyEx(br.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8)) > 0
+    if wm is not None: g = np.where((wm > 0) & ~br, wz - 1.2, g)
+    L = nn_fill(g).astype(np.float32); dn = distance_transform_edt(np.isnan(g)) * .5; art = (np.isnan(g) & (b | br)) | (dn > 6.); return L, art, a, wm, wz, g0, br, dn
+
+def walls(X, Y, foot, T0=250):
+    """戻り値: [dict(P (n,2), zu, zl, ph)]。P は L93 - 原点、左が上の段"""
+    m = 40; L, art, a, wm, wz, g0, br, dn = level(X, Y, X + T0, Y + T0, m, foot); k3, k5 = np.ones((3, 3), np.uint8), np.ones((5, 5), np.uint8); st = cv2.dilate(L, k3) - cv2.erode(L, k3); hi, lo = cv2.dilate(L, k5), cv2.erode(L, k5); D = np.where((cv2.dilate((st > 1.0).astype(np.uint8), k3) > 0) & ~(cv2.dilate(art.astype(np.uint8), k3) > 0), hi - lo, 0); U = L > (hi + lo) / 2
+    oth = np.nanmax(np.stack([np.nan_to_num(ras_window(k, *a), nan=-1e3) for k in ('oth', 'bld')]), 0); R = []; r = .5
+    cf = np.clip(1.6 - cv2.dilate(dn.astype(np.float32), k3) / .7, 0, 1); C = []
+    for c in chains(U, D, L):
+        P = np.c_[a[0] + c[:, 0] * r, a[3] - c[:, 1] * r]; ln = np.hypot(*np.diff(P, axis=0).T).sum()
+        if ln > 4.5: C.append(fit_line(P, samp(cf, P[:, 0], P[:, 1], a, .5), 1.7))
+    for V in join(C):
+        V = denotch(snap(V, None)); s = sg.LineString(V); q = np.array([s.interpolate(v).coords[0] for v in np.arange(0, s.length, 1.)]); s = s.simplify(.3 if samp(cf, q[:, 0], q[:, 1], a, .5).mean() > .6 else 1.2); V = np.array(s.coords)
+        if s.length < 4: continue
+        # 1 m ごとに上と下の高さ（壁から 1.3〜2 m 離れた所）
+        n = max(2, int(math.ceil(s.length))); t = (np.arange(n) + .5) / n * s.length; Q = np.array([s.interpolate(v).coords[0] for v in t]); e = np.array([s.interpolate(min(v + .1, s.length)).coords[0] for v in t]) - np.array([s.interpolate(max(v - .1, 0)).coords[0] for v in t]); e /= np.maximum(np.hypot(*e.T), 1e-9)[:, None]; nl = np.c_[-e[:, 1], e[:, 0]]      # 左 = 上の段
+        f = lambda A, d, rr=.5: samp(A, *(Q + nl * d).T, a, rr)
+        zu = np.median([f(L, 1.1), f(L, 1.5), f(L, 1.9)], 0); zl = np.median([f(L, -1.1), f(L, -1.5), f(L, -1.9)], 0); med = lambda v, w=5: np.array([np.median(v[max(0, i - w):i + w + 1]) for i in range(n)]); zu, zl = med(zu), med(zl)
+        if np.median(zu - zl) < 1.1: continue
+        # 胸壁（パラペット）: 壁の上に、地面より 0.5〜1.4 m 高い点が続いているか
+        o = np.max([f(oth, d, .25) for d in (-.35, -.1, .15, .4, .65)], 0) - zu; h = o[(o > .45) & (o < 1.6)]; wt = bool(wm is not None and np.mean(samp(wm, *(Q - nl * 1.3).T, a, .5)) > .5); ph = float(np.median(h)) if len(h) > .25 * n else (.92 if np.median(zu - zl) > 3.4 and not wt else 0.)
+        R.append(dict(P=V - O, s=s.length, t=t, zu=zu - H0, zl=zl - H0, ph=round(ph, 2), water=wt))
+    return R
+
+def dedupe(R):
+    """重なってたどられた壁は、高い方だけ残す"""
+    R = sorted(R, key=lambda w: -float(np.median(w['zu'] - w['zl'])) * w['s']); K = []
+    for w in R:
+        s = sg.LineString(w['P'])
+        for k in K:
+            if s.length < .5: break
+            q = k['_b']
+            if s.intersects(q): s = s.difference(q); s = max(s.geoms, key=lambda g: g.length) if hasattr(s, 'geoms') and len(s.geoms) else s
+        if s.is_empty or s.geom_type != 'LineString' or s.length < 3.5: continue
+        if s.length < w['s'] - .3:                                         # 残った所だけにする
+            o = sg.LineString(w['P']); t = (np.arange(max(2, int(math.ceil(s.length)))) + .5) / max(2, int(math.ceil(s.length))) * s.length; q = [o.project(s.interpolate(v)) for v in t]; w = dict(w, P=np.array(s.coords), s=s.length, zu=np.interp(q, w['t'], w['zu']), zl=np.interp(q, w['t'], w['zl']), t=t)
+        w['_b'] = sg.LineString(w['P']).buffer(.9, cap_style='flat'); K.append(w)
+    for w in K: w.pop('_b')
+    return K
+
+TH = .42
+def prof(w, t): return np.interp(t, w['t'], w['zu']), np.interp(t, w['t'], w['zl'])
+
+def record(w):
+    """壁 1 本 → 建物と同じ形の記録（外の面・内の面・天端）。60 m ごとに切る"""
+    P = w['P']; L = np.r_[0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]; N = []; T = []
+    for i in range(len(P) - 1):
+        k = max(1, int(math.ceil((L[i + 1] - L[i]) / 7.)))
+        for j in range(k): N.append(P[i] + (P[i + 1] - P[i]) * j / k); T.append(L[i] + (L[i + 1] - L[i]) * j / k)
+    N.append(P[-1]); T.append(L[-1]); N = np.array(N); T = np.array(T); e = np.diff(N, axis=0); e /= np.maximum(np.hypot(*e.T), 1e-9)[:, None]; nn = np.c_[-e[:, 1], e[:, 0]]; M = np.zeros_like(N)
+    for i in range(len(N)):                                                 # 内側の線（留め継ぎ）
+        a = nn[max(i - 1, 0)]; b = nn[min(i, len(nn) - 1)]; c = a + b; c = c / max(np.hypot(*c), 1e-6); M[i] = N[i] + c * min(TH / max(c @ a, .35), 1.1)
+    zu, zl = prof(w, T); top = zu + (w['ph'] if w['ph'] else .03); bot = zl - .9; out = []; k0 = 0
+    while k0 < len(N) - 1:
+        k1 = k0 + 1
+        while k1 < len(N) - 1 and T[k1 + 1] - T[k0] <= 62: k1 += 1
+        F = []; v = lambda p, z: [p[0], p[1], z]; pg = sg.Polygon(np.r_[N[k0:k1 + 1], M[k0:k1 + 1][::-1]])
+        if pg.is_valid and pg.area > .3:
+            for i in range(k0, k1):
+                j = i + 1; F.append([np.array([v(N[i], bot[i]), v(N[j], bot[j]), v(N[j], top[j]), v(N[i], top[i])])]); F.append([np.array([v(M[j], bot[j]), v(M[i], bot[i]), v(M[i], top[i]), v(M[j], top[j])])]); F.append([np.array([v(N[i], top[i]), v(N[j], top[j]), v(M[j], top[j]), v(M[i], top[i])])])
+            F.append([np.array([v(M[k0], bot[k0]), v(N[k0], bot[k0]), v(N[k0], top[k0]), v(M[k0], top[k0])])]); F.append([np.array([v(N[k1], bot[k1]), v(M[k1], bot[k1]), v(M[k1], top[k1]), v(N[k1], top[k1])])])
+            out.append(dict(id=-3, attr=dict(src='civ', quay=True, water=w['water'], ph=w['ph']), poly=shapely.wkb.dumps(shapely.affinity.translate(pg, E0, N0)), zg=float(np.median(zl[k0:k1 + 1])), zmin=float(zl[k0:k1 + 1].min()), cov=1., meshes=[F], h=float((top - zl)[k0:k1 + 1].max())))
+        k0 = k1
+    return out
+
+# ---------------------------------------------------------------- 橋
+def bridges(R=2900.):
+    """点群の「橋」の点のかたまり → 床版の形・高さ・下の地面。全体を 1 度に作って $OUT/bridges.pkl に置く"""
+    r = .5; cx, cy = PONT_NEUF; x0, y0, x1, y1 = [math.floor((v) / 250) * 250 for v in (cx - R, cy - R, cx + R + 250, cy + R + 250)]; n = int(round((y1 - y0) / r)), int(round((x1 - x0) / r)); b = np.full(n, np.nan, np.float32)
+    for X in range(x0, x1, 250):
+        for Y in range(y0, y1, 250):
+            q = ras_window('brg', X, Y, X + 250, Y + 250); q = np.fmax(np.fmax(q[::2, ::2], q[1::2, ::2]), np.fmax(q[::2, 1::2], q[1::2, 1::2])); i, j = int((y1 - Y - 250) / r), int((X - x0) / r); b[i:i + 500, j:j + 500] = q
+    M = cv2.morphologyEx(np.isfinite(b).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8)); M = cv2.morphologyEx(M, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)); k, lab, st, cen = cv2.connectedComponentsWithStats(M, connectivity=4); out = []
+    rd = [(sg.shape(f['geometry']), f['properties']) for f in vec('BDTOPO_V3_troncon_de_route')]; rl = [(sg.shape(f['geometry']), dict(rail=True, **f['properties'])) for f in vec('BDTOPO_V3_troncon_de_voie_ferree')]; ln = [(shapely.force_2d(g), p) for g, p in rd + rl]; tr = STRtree([g for g, _ in ln])
+    for c in range(1, k):
+        if st[c, 4] * r * r < 24: continue
+        j0, i0, w, h = st[c, :4]; p = 60; i1, j1 = min(n[0], i0 + h + p), min(n[1], j0 + w + p); i0, j0 = max(0, i0 - p) // 2 * 2, max(0, j0 - p) // 2 * 2; i1, j1 = i1 // 2 * 2, j1 // 2 * 2; m = (lab[i0:i1, j0:j1] == c).astype(np.uint8); a = (x0 + j0 * r, y1 - i1 * r, x0 + j1 * r, y1 - i0 * r)
+        if math.hypot((a[0] + a[2]) / 2 - cx, (a[1] + a[3]) / 2 - cy) > R + 200: continue
+        ct, hi = cv2.findContours(cv2.resize(m, None, fx=2, fy=2, interpolation=cv2.INTER_NEAREST), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE); f = lambda q: np.c_[a[0] + (q[:, 0, 0] + .5) * r / 2, a[3] - (q[:, 0, 1] + .5) * r / 2]; e = max((q for q, z in zip(ct, hi[0]) if z[3] < 0), key=cv2.contourArea)
+        pg = sg.Polygon(f(e), [f(q) for q, z in zip(ct, hi[0]) if z[3] >= 0 and cv2.contourArea(q) > 24 / (r * r / 4)]).buffer(.12).simplify(.45)
+        pg = pg if pg.is_valid else pg.buffer(0); pg = max(pg.geoms, key=lambda q: q.area) if hasattr(pg, 'geoms') else pg
+        # 向き: 上を通る道・線路。なければ細長い向き
+        L = [(ln[i][0].intersection(pg), ln[i][1]) for i in tr.query(pg) if ln[i][0].intersects(pg) and not str(ln[i][1].get('position_par_rapport_au_sol') or '0').startswith('-')]; L = [q for q in L if q[0].length > 3]; up = [q for q in L if str(q[1].get('position_par_rapport_au_sol') or '0') not in ('0', 'None')]; L = up or L; rc = np.array(pg.minimum_rotated_rectangle.exterior.coords); e0, e1 = rc[1] - rc[0], rc[2] - rc[1]; u = e0 if np.hypot(*e0) > np.hypot(*e1) else e1; ty = 'road'
+        if L:
+            g, q = max(L, key=lambda q: q[0].length); g = max(g.geoms, key=lambda x: x.length) if hasattr(g, 'geoms') else g; z = np.array(g.coords); v = z[-1] - z[0]; ty = 'rail' if any(q.get('rail') for _, q in L) else ('foot' if all((q.get('nature') or '') in ('Sentier', 'Chemin', 'Escalier', 'Piste cyclable', 'Voie verte') for _, q in L) else 'road')
+            if np.hypot(*v) > 4: u = v
+        u = u / np.hypot(*u); bb = b[i0:i1, j0:j1]; z = np.where(m > 0, bb, np.nan); z = nn_fill(z); z = cv2.medianBlur(z.astype(np.float32), 5); z = cv2.GaussianBlur(cv2.medianBlur(z, 5), (0, 0), 1.2)
+        # 下の地面: 橋と直角の向きに、両側の地面（水面）をつなぐ
+        g = ras_window('gnd', *a); wz, wm = water_level(*a); g = np.where((wm > 0), wz - 1.2, g) if wm is not None else g; m2 = cv2.dilate(m, np.ones((3, 3), np.uint8)); g[m2 > 0] = np.nan; g = np.where((np.isnan(g)) & (m2 == 0) & (distance_transform_edt(np.isnan(g)) < 5), nn_fill(g), g); H, W = m.shape; ii, jj = np.nonzero(m2); v = np.array([-u[1], u[0]]); S = []
+        for sgn in (1, -1):
+            zz = np.full(len(ii), np.nan); dd = np.full(len(ii), 1e3); act = np.ones(len(ii), bool)
+            for q in np.arange(1, 90, 1.):
+                y = np.round(ii[act] - v[1] * sgn * q).astype(int); x = np.round(jj[act] + v[0] * sgn * q).astype(int); ok = (y >= 0) & (y < H) & (x >= 0) & (x < W); val = np.full(len(y), np.nan); val[ok] = g[y[ok], x[ok]]; t = np.nonzero(act)[0]; hit = np.isfinite(val); zz[t[hit]] = val[hit]; dd[t[hit]] = q; act[t[hit]] = False
+                if not act.any(): break
+            S.append((zz, dd))
+        (za, da), (zb, db) = S; w_ = np.where(np.isnan(za), 0, np.where(np.isnan(zb), 1, db / (da + db))); un = np.nan_to_num(za) * w_ + np.nan_to_num(zb) * (1 - w_); un[np.isnan(za) & np.isnan(zb)] = np.nan; un = np.minimum(un, z[ii, jj] - .45); G = np.full((H, W), np.nan, np.float32); G[ii, jj] = un; cl = z[ii, jj] - un; pt = pg.representative_point()
+        out.append(dict(a=a, poly=pg, u=u, type=ty, z=(z - H0).astype(np.float32), under=G - H0, m=m, clear=float(np.nanpercentile(cl, 90)) if np.isfinite(cl).any() else 0., name=next((q.get('nom_collaboratif_gauche') or q.get('nom_voie_ban_gauche') for _, q in L if q.get('nom_collaboratif_gauche') or q.get('nom_voie_ban_gauche')), None), c=(pt.x, pt.y), dist=math.hypot(pt.x - cx, pt.y - cy)))
+    pickle.dump(out, open(f'{OUT}/bridges.pkl', 'wb')); return out
+
+if __name__ == '__main__' and sys.argv[1] == 'bridges':
+    t = time.time(); B = bridges(float(sys.argv[2]) if len(sys.argv) > 2 else 2900.); print(len(B), round(time.time() - t), 's')
+    for b in sorted(B, key=lambda b: b['dist'])[:70]: print(round(b['dist']), b['type'], round(b['poly'].area), 'clear', round(b['clear'], 1), b['name'], [round(v) for v in b['c']])
+
+_BR = None
+def all_bridges():
+    global _BR
+    if _BR is None:
+        _BR = pickle.load(open(f'{OUT}/bridges.pkl', 'rb')) if os.path.exists(f'{OUT}/bridges.pkl') else []
+        import pontneuf as PN                                                 # ポン・ヌフは専用の形（まっすぐな床、写真から測ったアーチ）
+        for b in _BR:
+            if (b['name'] or '').upper().startswith('PONT NEUF') and math.hypot(b['c'][0] - PONT_NEUF[0], b['c'][1] - PONT_NEUF[1]) < 200:
+                a = b['a']; n, m = b['z'].shape; x = a[0] + (np.arange(m) + .5) * .5; y = a[3] - (np.arange(n) + .5) * .5; xx, yy = np.meshgrid(x, y); A = (xx - PN.C0[0]) * PN.D[0] + (yy - PN.C0[1]) * PN.D[1]; V = (xx - PN.C0[0]) * PN.N[0] + (yy - PN.C0[1]) * PN.N[1]
+                b['special'] = True; b['z'] = (PN.deck(A) - H0).astype(np.float32); a0, a1, w = PN.CUT['N'][0], PN.CUT['N'][-1], PN.HW - PN.TW; b['poly'] = sg.Polygon([PN.xy(a0, -w), PN.xy(a1, -w), PN.xy(a1, w), PN.xy(a0, w)]); b['m'] = ((A > a0) & (A < a1) & (np.abs(V) < PN.HW)).astype(np.uint8)
+    return _BR
+
+def clip(w, bx):
+    """壁を升目の四角で切る"""
+    o = sg.LineString(w['P']); g = o.intersection(bx); R = []
+    for l in (g.geoms if hasattr(g, 'geoms') else [g]):
+        if l.is_empty or l.geom_type != 'LineString' or l.length < 1.: continue
+        n = max(2, int(math.ceil(l.length))); t = (np.arange(n) + .5) / n * l.length; q = [o.project(l.interpolate(v)) for v in t]; P = np.array(l.coords); P = P if o.project(sg.Point(P[-1])) > o.project(sg.Point(P[0])) else P[::-1]; q = np.sort(q); R.append(dict(w, P=P, s=l.length, t=t, zu=np.interp(q, w['t'], w['zu']), zl=np.interp(q, w['t'], w['zl'])))
+    return R
+
+def cell(a):
+    """升目 1 つ分の壁を作って保存"""
+    import buildings as BL
+    X, Y = a; f = f'{CD}/{X}_{Y}.pkl'; t0 = time.time(); os.makedirs(CD, exist_ok=True); FP = BL._fp(); ft = [FP['p'][k].buffer(.4) for k in FP['tree'].query(sg.box(X - 40, Y - 40, X + 290, Y + 290))]; W = dedupe(walls(X, Y, ft)); bx = sg.box(X - E0, Y - N0, X - E0 + 250, Y - N0 + 250); W = [q for w in W for q in clip(w, bx)]; bs = [b['poly'] for b in all_bridges() if b['poly'].intersects(sg.box(X, Y, X + 250, Y + 250))]
+    W = [w for w in W if not any(sg.LineString(w['P'] + O).within(b.buffer(-.8)) for b in bs)]; import pontneuf as PN; pickle.dump(dict(walls=W, rec=[r for w in W for r in record(w)] + PN.records().get((X, Y), [])), open(f, 'wb')); return X, Y, len(W), round(sum(w['s'] for w in W)), 'm', round(time.time() - t0, 1), 's'
+
+_CC = {}
+def load(X, Y):
+    k = (X, Y)
+    if k not in _CC: f = f'{CD}/{X}_{Y}.pkl'; _CC[k] = pickle.load(open(f, 'rb')) if os.path.exists(f) else dict(walls=[], rec=[])
+    return _CC[k]
+
+def near_walls(x0, y0, x1, y1, m=3.):
+    """範囲（原点からの m）にかかる壁"""
+    R = []
+    for X in range(int((x0 - m + E0) // 250) * 250, int(x1 + m + E0) + 1, 250):
+        for Y in range(int((y0 - m + N0) // 250) * 250, int(y1 + m + N0) + 1, 250):
+            for w in load(X, Y)['walls']:
+                a, b = w['P'].min(0), w['P'].max(0)
+                if a[0] < x1 + m and b[0] > x0 - m and a[1] < y1 + m and b[1] > y0 - m: R.append(w)
+    return R
+
+def wall_field(XX, YY, W, reach=2.2):
+    """点の並び（XX, YY）から、いちばん近い壁までの符号つきの距離（上の段が +）と、その場所の上・下の高さ"""
+    D = np.full(XX.shape, 9e3); U = np.zeros(XX.shape); L = np.zeros(XX.shape)
+    for w in W:
+        P = w['P']; l = np.r_[0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]
+        for i in range(len(P) - 1):
+            a, b = P[i], P[i + 1]; e = b - a; n = np.hypot(*e)
+            if n < 1e-3: continue
+            e = e / n; c = (XX > min(a[0], b[0]) - reach) & (XX < max(a[0], b[0]) + reach) & (YY > min(a[1], b[1]) - reach) & (YY < max(a[1], b[1]) + reach)
+            if not c.any(): continue
+            x, y = XX[c] - a[0], YY[c] - a[1]; t = x * e[0] + y * e[1]; d = -x * e[1] + y * e[0]; tc = np.clip(t, 0, n); h = np.hypot(t - tc, d); end = (t < -.35) & (i == 0) | (t > n + .35) & (i == len(P) - 2); sd = np.where(d >= 0, h, -h); D0 = D[c]; k = (np.abs(sd) < np.abs(D0) - 1e-6) & (h < reach) & ~end; zu, zl = prof(w, l[i] + tc); D0[k] = sd[k]; D[c] = D0; q = U[c]; q[k] = zu[k]; U[c] = q; q = L[c]; q[k] = zl[k]; L[c] = q
+    return D, U, L
+
+def shape_ground(XX, YY, z, cut=.5, phys=False):
+    """地面の高さを直す: 橋の下、水の中、壁ぎわ。XX, YY, z は同じ形（原点からの m、H0 からの高さ）"""
+    x0, y0, x1, y1 = XX.min(), YY.min(), XX.max(), YY.max(); z = z.copy(); under = np.zeros(z.shape, bool); wet = np.zeros(z.shape, bool)
+    for b in all_bridges():
+        a = b['a']
+        if a[0] - E0 > x1 or a[2] - E0 < x0 or a[1] - N0 > y1 or a[3] - N0 < y0: continue
+        u = (XX + E0 - a[0]) / .5 - .5; v = (a[3] - YY - N0) / .5 - .5; g = b['under']; m = cv2.dilate(b['m'], np.ones((3, 3), np.uint8)); q = cv2.remap(np.nan_to_num(nn_fill(g)), u.astype(np.float32), v.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE); k = cv2.remap(m.astype(np.float32), u.astype(np.float32), v.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT) > .5; z = np.where(k, q, z); under |= k
+    c = (math.floor(x0 + E0) - 1, math.floor(y0 + N0) - 1, math.ceil(x1 + E0) + 1, math.ceil(y1 + N0) + 1); wz, wm = water_level(*c)
+    if wm is not None and wm.any():
+        ds = distance_transform_edt(wm > 0).astype(np.float32) * .5; u = ((XX + E0 - c[0]) / .5 - .5).astype(np.float32); v = ((c[3] - YY - N0) / .5 - .5).astype(np.float32); f = lambda A: cv2.remap(A.astype(np.float32), u, v, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE); k = f(wm) > .5; w = f(nn_fill(wz)) - H0; z = np.where(k, np.minimum(z, w - np.minimum(.25 + f(ds) * .45, 1.3)), z); wet = k
+    W = near_walls(x0, y0, x1, y1)
+    if W: D, U, L = wall_field(XX, YY, W); n = np.abs(D) < 1.95; z = np.where(n & (D >= cut), U, np.where(n & (D < cut), np.minimum(L, np.where(D < 0, z + .4, 1e3)), z))
+    return z, under, wet
+
+def shelves(x0, y0, x1, y1, wd=2.0):
+    """壁の上の縁の床（地形の段差のすき間をふさぐ）: [(4 隅 (4,3))]"""
+    R = []
+    for w in near_walls(x0, y0, x1, y1, 0.):
+        P = w['P']; l = np.r_[0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]; e = np.diff(P, axis=0); e /= np.maximum(np.hypot(*e.T), 1e-9)[:, None]; n = np.c_[-e[:, 1], e[:, 0]]
+        for i in range(len(P) - 1):
+            ln = l[i + 1] - l[i]; k = max(1, int(math.ceil(ln / 3.)))
+            f = lambda j: (lambda a, b: (a + b) / max(np.hypot(*(a + b)), 1e-6) / max(((a + b) / max(np.hypot(*(a + b)), 1e-6)) @ b, .5))(n[max(j - 1, 0)], n[min(j, len(n) - 1)]); m0, m1 = f(i), f(i + 1)
+            for j in range(k):
+                a, b = j / k, (j + 1) / k; p, q = P[i] + (P[i + 1] - P[i]) * a, P[i] + (P[i + 1] - P[i]) * b; c = (p + q) / 2
+                if not (x0 <= c[0] < x1 and y0 <= c[1] < y1): continue
+                z0, z1 = prof(w, l[i] + ln * a)[0], prof(w, l[i] + ln * b)[0]; na = m0 if j == 0 else n[i]; nb = m1 if j == k - 1 else n[i]; R.append(np.array([[*p, z0 + .012], [*q, z1 + .012], [*(q + nb * wd), z1 + .012], [*(p + na * wd), z0 + .012]]))
+    return R
+
+def _bil(b, x, y, k='z'):
+    """橋の格子を点（原点からの m）で読む"""
+    a = b['a']; u = ((np.asarray(x) + E0 - a[0]) / .5 - .5).astype(np.float32).reshape(1, -1); v = ((a[3] - np.asarray(y) - N0) / .5 - .5).astype(np.float32).reshape(1, -1); return cv2.remap(b[k], u, v, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)[0]
+
+def tris(p):
+    import mapbox_earcut as ec
+    p = sg.polygon.orient(p); R = [np.array(r.coords)[:-1, :2] for r in [p.exterior] + list(p.interiors)]; V = np.concatenate(R); t = ec.triangulate_float64(V.copy(), np.cumsum([len(r) for r in R]).astype(np.uint32)).reshape(-1, 3).astype(int)
+    if len(t): a, b, c = V[t[:, 0]], V[t[:, 1]], V[t[:, 2]]; k = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0]) < 0; t[k] = t[k][:, ::-1]
+    return V, t
+
+def grid_cut(g, bx, s):
+    """多角形を s m の升目に切って三角形にする → [(V, I)]"""
+    R = []; g = g.intersection(sg.box(*bx))
+    if g.is_empty: return R
+    x0, y0, x1, y1 = g.bounds
+    for i in range(int((x0 - bx[0]) // s), int((x1 - bx[0]) // s) + 1):
+        for j in range(int((y0 - bx[1]) // s), int((y1 - bx[1]) // s) + 1):
+            q = g.intersection(sg.box(bx[0] + i * s, bx[1] + j * s, bx[0] + i * s + s, bx[1] + j * s + s))
+            for p in (q.geoms if hasattr(q, 'geoms') else [q]):
+                if p.geom_type == 'Polygon' and p.area > .02:
+                    V, I = tris(p)
+                    if len(I): R.append((V, I))
+    return R
+
+STONE = ('PONT NEUF', 'PONT DES CATALANS', 'QU ', 'PONT DU HALAGE', 'R DU PONT DE TOUNIS', 'LES PONTS JUMEAUX')            # 石・れんがの胸壁
+def local(b): return shapely.affinity.translate(b['poly'], -E0, -N0)
+
+def decks(bx):
+    """橋の床版と、壁の上の縁の床。[(V (n,3), I)]"""
+    R = [(q, np.array([[0, 1, 2], [0, 2, 3]])) for q in shelves(*bx)]
+    for b in all_bridges():
+        if b['clear'] < .8: continue
+        g = local(b)
+        if not g.intersects(sg.box(*bx)): continue
+        for V, I in grid_cut(g.buffer(.25, join_style='mitre'), bx, 6.25): R.append((np.c_[V, _bil(b, V[:, 0], V[:, 1]) + .015], I))
+    return R
+
+def water(bx):
+    """水面の三角形 [(V (n,3), I)]。岸の下へ 0.5 m のばす"""
+    g = shapely.affinity.translate(sg.MultiPolygon([p for p in waters() if p.intersects(sg.box(bx[0] + E0 - 2, bx[1] + N0 - 2, bx[2] + E0 + 2, bx[3] + N0 + 2))]).buffer(.5), -E0, -N0)
+    if g.is_empty or not g.intersects(sg.box(*bx)): return []
+    a = tuple(int(round(v)) for v in (bx[0] + E0, bx[1] + N0, bx[2] + E0, bx[3] + N0)); wz, wm = water_level(a[0] - 4, a[1] - 4, a[2] + 4, a[3] + 4)
+    if wm is None or not np.isfinite(wz).any(): return []
+    z = nn_fill(wz) - H0; R = []
+    for V, I in grid_cut(g, bx, 12.5): u = ((V[:, 0] + E0 - a[0] + 4) / .5 - .5).astype(np.float32).reshape(1, -1); v = ((a[3] + 4 - V[:, 1] - N0) / .5 - .5).astype(np.float32).reshape(1, -1); R.append((np.c_[V, cv2.remap(z, u, v, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)[0]], I))
+    return R
+
+def sides(bx):
+    """橋の側面・欄干・底 → [(V (4,3), 横 m, 高さ m, 種類)], 落ちないための線 [(x0, y0, x1, y1, z)]。
+    種類 100 コンクリート 101 石の胸壁 102 柵 103 鉄の桁 105 切り石 106 れんがの天井"""
+    import pontneuf as PN; R = PN.solid(bx); GD = PN.guards(bx); X0 = sg.box(*bx)
+    for b in all_bridges():
+        if b['clear'] < 1.2 or b.get('special'): continue
+        g = local(b)
+        if not g.intersects(X0.buffer(5)): continue
+        th = dict(road=.95, rail=1.05, foot=.45)[b['type']]; st = any((b['name'] or '').startswith(q) for q in STONE); a = b['a']; G = nn_fill(ras_window('gnd', *a)); wz, wm = water_level(*a); G = np.where(wm > 0, wz, G) if wm is not None else G; G = G - H0
+        for r in [g.exterior] + list(g.interiors):
+            c = np.array(r.coords); s = 0.; ccw = sg.LinearRing(c).is_ccw
+            for p, q in zip(c[:-1], c[1:]):
+                l = np.hypot(*(q - p)); k = max(1, int(math.ceil(l / 4.))); e = (q - p) / max(l, 1e-9); n = np.array([e[1], -e[0]]) * (1 if ccw else -1) * (1 if r is g.exterior else -1)
+                for j in range(k):
+                    u, v = p + (q - p) * j / k, p + (q - p) * (j + 1) / k; m = (u + v) / 2; s0 = s + l * j / k; s1 = s + l * (j + 1) / k
+                    if not (bx[0] <= m[0] < bx[2] and bx[1] <= m[1] < bx[3]): continue
+                    zu, zv, zm = _bil(b, [u[0], v[0], m[0]], [u[1], v[1], m[1]]); h = min(zm - samp(G, *(m + n * d + O), a, .5) for d in (.9, 1.5))
+                    if h < .75: continue
+                    t = min(th, h); R.append((np.array([[*u, zu - t], [*v, zv - t], [*v, zv + .16], [*u, zu + .16]]), [s0, s1], [0, t + .16], 100))
+                    if h > .9: GD.append((*u, *v, float(zm)))
+                    if h > 1.0:
+                        R.append((np.array([[*u, zu + .1], [*v, zv + .1], [*v, zv + (1. if st else 1.12)], [*u, zu + (1. if st else 1.12)]]), [s0, s1], [0, .9 if st else 1.02], 101 if st else 102))
+                        if st: i = n * -.32; R.append((np.array([[*(u + i), zu], [*(v + i), zv], [*(v + i), zv + 1.], [*(u + i), zu + 1.]]), [s0, s1], [0, .9], 101)); R.append((np.array([[*u, zu + 1.], [*v, zv + 1.], [*(v + i), zv + 1.], [*(u + i), zu + 1.]]), [s0, s1], [0, .32], 101))
+                s += l
+        for V, I in grid_cut(g, bx, 12.5):
+            z = _bil(b, V[:, 0], V[:, 1]) - th
+            for t in I: q = V[t]; R.append((np.c_[q, z[t]], None, None, 100))
+    return R, GD
+
+if __name__ == '__main__' and ',' in sys.argv[2] and sys.argv[1].isdigit():
+    from multiprocessing import Pool
+    with Pool(int(sys.argv[1])) as p:
+        for r in p.imap_unordered(cell, [tuple(map(int, q.split(','))) for q in sys.argv[2:]]): print(*r, flush=True)
+
+if __name__ == '__main__' and sys.argv[1] == 'test':
+    import buildings as BL
+    X0, Y0, nx, ny = map(int, sys.argv[2].split(',')); r = .25; im = np.zeros((ny * 1000, nx * 1000, 3), np.uint8); t0 = time.time(); FP = BL._fp()
+    for i in range(nx):
+        for j in range(ny):
+            X, Y = X0 + 250 * i, Y0 + 250 * j; ft = [FP['p'][k].buffer(.4) for k in FP['tree'].query(sg.box(X - 40, Y - 40, X + 290, Y + 290))]; W = dedupe(walls(X, Y, ft))
+            for w in W:
+                P = w['P'] + O; q = np.round(np.c_[(P[:, 0] - X0) / r, (Y0 + 250 * ny - P[:, 1]) / r]).astype(np.int32); cv2.polylines(im, [q], False, (0, 255, 255) if w['ph'] else ((255, 160, 0) if w['water'] else (0, 0, 255)), 2); c = q[len(q) // 2]; cv2.putText(im, f"{np.median(w['zu'] - w['zl']):.1f}/{w['ph']}", tuple(int(v) for v in c), 0, .6, (255, 255, 255), 1)
+            print(X, Y, len(W), round(time.time() - t0, 1), flush=True)
+    cv2.imwrite(WORK + '/shots/civ.png', im)
