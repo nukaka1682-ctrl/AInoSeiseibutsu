@@ -1,0 +1,75 @@
+"""250 m の升目ごとに、壁の写真をまとめて作る。
+使い方: python3 facades_run.py <並列> <X,Y> [X,Y ...]      → $OUT/fac/X_Y.pkl"""
+import sys, os
+for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '1')
+import json, pickle, time, glob, numpy as np, cv2, threading
+from concurrent.futures import ThreadPoolExecutor
+from multiprocessing import Pool
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from common import *
+import panolib as PL, charts as CH, facades as F
+FD = OUT + '/fac'; LOW, UP, HL = 64., 32., 4.6                                              # 足元の帯と上の帯の細かさ（px/m）、足元の帯の高さ
+G = {}
+
+def charts_of(X, Y):
+    p = f'{OUT}/charts/{X}_{Y}.pkl'; os.makedirs(OUT + '/charts', exist_ok=True)
+    if not os.path.exists(p): r = CH.build(X, Y); pickle.dump(r, open(p + '.tmp', 'wb')); os.replace(p + '.tmp', p)
+    return pickle.load(open(p, 'rb'))
+
+def bands_of(c, zg):
+    lo, hi = float(np.min(zg)), float(np.max(zg)); zb = max(c['z0'], lo - .3); z1 = c['z1']
+    if zb > hi + 3.5: return [(z1, zb, UP)]                                                # 地面に接していない壁
+    zm = hi + HL
+    if z1 - zm < 1.6: return [(z1, zb, LOW)]
+    return [(z1, zm, UP), (zm, zb, LOW)]
+
+def init(X, Y):
+    G['C'] = charts_of(X, Y); G['sc'] = F.Scene(G['C'][0], X, Y); G['img'] = F.Images(nsd=60, nhd=7); G['ex'] = ThreadPoolExecutor(5)
+
+def work(ch):
+    C = G['C'][2]; img = G['img']; P = []; out = []; F.poses()
+    for i in ch:
+        try:
+            t = time.time(); c = C[i]; p = F.plan(c, G['sc'], img, 48)
+            if p is None: out.append((i, None)); continue
+            fu = {v['id']: G['ex'].submit(PL.get_pano, img.meta(v['id']), 'hd') for v in p['V'] if v['hd']}; P.append((i, c, p, fu, time.time() - t))
+        except Exception as e: out.append((i, dict(err=repr(e)[:300])))
+    for i, c, p, fu, dt in P:
+        try:
+            for f in fu.values(): f.result()
+            t = time.time(); bs = bands_of(c, p['zg']); R = F.render(c, p, img, bs); r = dict(zg=p['zg'][::6], len=c['len'], ids=[v['id'] for v in p['V']], n=p['n'], nm=p['nm'], q=round(p['q'], 3), hz=round(p['hz'], 3), lum=round(p['lum'], 1), miss=round(p['miss'], 3), b=[])
+            for (zt, zb, D), (im, cov) in zip(bs, R): r['b'].append(dict(zt=zt, zb=zb, D=D, sh=im.shape[:2], im=cv2.imencode('.webp', im, [cv2.IMWRITE_WEBP_QUALITY, 92])[1].tobytes(), cov=cv2.imencode('.png', cv2.resize(cov, (max(1, cov.shape[1] // 8), max(1, cov.shape[0] // 8)), interpolation=cv2.INTER_AREA))[1].tobytes()))
+            r['dt'] = round(dt + time.time() - t, 2); out.append((i, r))
+        except Exception as e: out.append((i, dict(err=repr(e)[:300])))
+    return out
+
+def morton(x, y):
+    r = 0
+    for b in range(10): r |= ((int(x) >> b) & 1) << (2 * b) | ((int(y) >> b) & 1) << (2 * b + 1)
+    return r
+
+def clean(limit=9e9):
+    """高解像度の写真の置き場を limit 以下に保つ（古いものから消す）"""
+    fs = [(os.path.getatime(f), os.path.getsize(f), f) for f in glob.glob(RAW + '/pano/hd/*/*.jpg')]; t = sum(f[1] for f in fs)
+    for a, s, f in sorted(fs):
+        if t < limit: break
+        os.remove(f); t -= s
+
+def cell(X, Y, n):
+    p = f'{FD}/{X}_{Y}.pkl'; os.makedirs(FD, exist_ok=True)
+    if os.path.exists(p): print('skip', X, Y, flush=True); return
+    t0 = time.time(); B, W, C = charts_of(X, Y); k = []
+    for i, c in enumerate(C):
+        if c['area'] < 1.5 or c['len'] < .5: continue
+        m, _ = F.chart_points(c, np.array([c['len'] / 2]), np.array([0.])); k.append((morton((m[0, 0] + E0 - X) / 8, (m[0, 1] + N0 - Y) / 8), i))
+    k = [i for _, i in sorted(k)]; ch = [k[j:j + 10] for j in range(0, len(k), 10)]; res = {}; print(X, Y, 'charts', len(k), 'prep', round(time.time() - t0), 's', flush=True)
+    with Pool(n, init, (X, Y)) as pool:
+        for j, o in enumerate(pool.imap_unordered(work, ch)):
+            res.update(o)
+            if j % 10 == 9: print(X, Y, j + 1, len(ch), round(time.time() - t0), 's', flush=True)
+    er = [r['err'] for r in res.values() if r and 'err' in r]; ok = [r for r in res.values() if r and 'b' in r]; pickle.dump(res, open(p + '.tmp', 'wb')); os.replace(p + '.tmp', p)
+    print(X, Y, 'DONE', round(time.time() - t0), 's ok', len(ok), 'none', sum(r is None for r in res.values()), 'err', len(er), er[:2], 'MB', round(sum(len(b['im']) for r in ok for b in r['b']) / 1e6, 1), 'Mpx', round(sum(b['sh'][0] * b['sh'][1] for r in ok for b in r['b']) / 1e6, 1), flush=True); clean()
+
+if __name__ == '__main__':
+    for a in sys.argv[2:]: cell(*map(int, a.split(',')), int(sys.argv[1]))
+    print('ALLDONE', flush=True)

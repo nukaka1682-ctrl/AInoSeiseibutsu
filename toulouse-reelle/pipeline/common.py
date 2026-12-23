@@ -71,12 +71,14 @@ def pano_url(m, kind='hd'):
     return f'{b}/images/{d}.jpg' if kind == 'hd' else f'{b}/api/pictures/{i}/{kind}.jpg'
 
 def fetch(url, path, timeout=120, tries=5):
-    import time
+    import time, threading
     if os.path.exists(path) and os.path.getsize(path) > 0: return True
+    pt = f'{path}.{os.getpid()}_{threading.get_ident()}.part'                # 同じファイルを同時に取りに行っても壊れないように
     for i in range(tries):
-        r = subprocess.run(['curl', '-sS', '-f', '-L', '-m', str(timeout), '-o', path + '.part', url], capture_output=True, text=True)
-        if r.returncode == 0 and os.path.getsize(path + '.part') > 0:
-            os.replace(path + '.part', path); return True
+        r = subprocess.run(['curl', '-sS', '-f', '-L', '-m', str(timeout), '-o', pt, url], capture_output=True, text=True)
+        if r.returncode == 0 and os.path.exists(pt) and os.path.getsize(pt) > 0:
+            os.replace(pt, path); return True
+        if os.path.exists(pt): os.remove(pt)
         time.sleep(1 + 2 * i)
     return False
 
