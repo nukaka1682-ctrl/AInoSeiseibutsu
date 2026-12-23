@@ -2,16 +2,22 @@
 使い方: python3 run_cells.py pre  <並列> <E> <N> <半径>      航空写真・太陽・護岸・木（360° 写真を使わない段）
         python3 run_cells.py main <並列> <E> <N> <半径> [出力]  地面 → 小物 → 壁の写真 → 書き出し
 記録は $OUT/log/<段>_X_Y.log、済んだ印は出力ファイルそのもの。"""
-import sys, os, time, math, json, subprocess, threading, glob
+import sys, os, time, math, json, subprocess, threading, glob, signal
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
 import fetch_ortho as FO
 HERE = os.path.dirname(os.path.abspath(__file__)); LG = OUT + '/log'; PY = sys.executable
 
-def sh(tag, X, Y, *a):
+def sh(tag, X, Y, *a, limit=None, begun=None):
+    """段を別のプログラムとして動かす。limit 秒たっても終わらなければ（中の働き手だけがメモリ不足で止められると、親は待ち続ける）、まとめて止めて -9 を返す"""
     os.makedirs(LG, exist_ok=True); f = f'{LG}/{tag}_{X}_{Y}.log'; t = time.time()
-    with open(f, 'w') as o: r = subprocess.run([PY, f'{HERE}/{a[0]}', *map(str, a[1:])], stdout=o, stderr=subprocess.STDOUT)
-    return r.returncode, time.time() - t
+    with open(f, 'w') as o:
+        p = subprocess.Popen([PY, f'{HERE}/{a[0]}', *map(str, a[1:])], stdout=o, stderr=subprocess.STDOUT, start_new_session=True, env=dict(os.environ, MALLOC_ARENA_MAX='2', MALLOC_MMAP_THRESHOLD_='4000000', MALLOC_TRIM_THRESHOLD_='4000000'))
+        if begun: RUN[p.pid] = (tag, p.pid); begun()
+        try: c = p.wait(limit)
+        except subprocess.TimeoutExpired: os.killpg(p.pid, signal.SIGKILL); p.wait(); c = -9
+        RUN.pop(p.pid, None)
+    return c, time.time() - t
 
 def pre(n, cx, cy, R):
     L = FO.cells(cx, cy, R + 60); t = time.time(); from concurrent.futures import ThreadPoolExecutor
@@ -43,9 +49,33 @@ STAGE = ('ground', 'props', 'fac', 'pack')
 def goal(tag, X, Y, out):
     return {'ground': f'{OUT}/gnd/{X}_{Y}.webp', 'props': f'{OUT}/prop/{X}_{Y}.json', 'fac': f'{OUT}/fac/{X}_{Y}.done', 'pack': f'{out}/c{int((X - E0) // 125) >> 1}_{int((Y - N0) // 125) >> 1}.json'}[tag]
 
+GB = dict(ground=3.6, fac=2.9, props=2.2, pack=2.4)                                           # 段ごとに要るメモリ（いちばん多いとき）
+_ml = threading.Lock(); RUN = {}                                                              # 動いている段: 番号 → (段, セッション)
+def memory():
+    """使えるメモリの残り [GB]。このセッションだけの上限（cgroup）があれば、それで数える"""
+    free = next(int(l.split()[1]) for l in open('/proc/meminfo') if l.startswith('MemAvailable')) / 1e6
+    try:
+        c = '/sys/fs/cgroup/memory' + next(l for l in open('/proc/self/cgroup') if ':memory:' in l).strip().split(':')[2]; st = dict(l.split() for l in open(c + '/memory.stat')); free = min(free, (int(open(c + '/memory.limit_in_bytes').read()) - int(st['total_rss']) - int(st.get('total_shmem', 0))) / 1e9)
+    except (OSError, StopIteration, KeyError, ValueError): pass
+    return free
+def owed():
+    """動いている段が、これから使う分"""
+    t = 0
+    for tag, sid in list(RUN.values()):
+        r = subprocess.run(['ps', '-o', 'rss=', '-s', str(sid)], capture_output=True, text=True).stdout.split(); t += max(0, GB[tag] - sum(map(int, r)) / 1e6)
+    return t
+def roomy(tag):
+    """メモリが空くのを待つ（足りないまま始めると、途中で止められてしまう）"""
+    for _ in range(400):
+        if memory() - owed() > GB[tag] + float(os.environ.get('KEEP', 1.7)): break    # 撮り比べの道具のぶんを残す
+        time.sleep(4)
+
 def step(tag, X, Y, out):
     """1 升の 1 段。戻り値: うまくいったか, 秒"""
-    f = goal(tag, X, Y, out); a = {'ground': ('ground.py', 1), 'props': ('props.py', 1), 'fac': ('facades_run.py', 1), 'pack': ('pack.py', 1, out)}[tag]; c, t = sh(tag, X, Y, *a, f'{X},{Y}')
+    f = goal(tag, X, Y, out); a = {'ground': ('ground.py', 1), 'props': ('props.py', 1), 'fac': ('facades_run.py', 1), 'pack': ('pack.py', 1, out)}[tag]; t = 0
+    for _ in range(4):
+        _ml.acquire(); roomy(tag); c, u = sh(tag, X, Y, *a, f'{X},{Y}', limit=2400, begun=_ml.release); t += u
+        if c != -9: break                                                                     # -9 = メモリ不足で止められた。空いてからやり直す
     if tag == 'fac' and c == 0: open(f, 'w').write('ok')
     if tag == 'pack' and c == 0:                                                              # 壁の表は 1 升 10 MB 前後。書き出しが済んだら消す（要るときは作り直す）
         try: os.remove(f'{OUT}/charts/{X}_{Y}.pkl')

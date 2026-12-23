@@ -96,6 +96,13 @@ def _ras_tile(X, Y, k):
     p = f'{RAS}/{X}_{Y}_{k}.png'
     return cv2.imread(p, cv2.IMREAD_UNCHANGED) if os.path.exists(p) else None
 
+def slim():
+    """使い終わったメモリを返す（LiDAR の格子の控えも捨てる。また要る時は読み直す）"""
+    import gc, ctypes
+    _ras_tile.cache_clear(); gc.collect()
+    try: ctypes.CDLL('libc.so.6').malloc_trim(0)
+    except OSError: pass
+
 def ras_window(k, x0, y0, x1, y1):
     """格子の層 k の窓 [x0,x1)×[y0,y1) を標高 (m, float32, データなし = nan) で返す。行 0 = 北端。端は格子に揃っていること"""
     r = _RES[k]; n = int(round(1000 / r))

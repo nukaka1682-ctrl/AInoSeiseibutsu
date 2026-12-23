@@ -26,7 +26,7 @@ def bands_of(c, zg):
     return [(z1, zm, UP), (zm, zb, LOW)]
 
 def init(X, Y):
-    G['C'] = charts_of(X, Y); G['sc'] = F.Scene(G['C'][0], X, Y); G['img'] = F.Images(nsd=60, nhd=7); G['ex'] = ThreadPoolExecutor(5)
+    G['C'] = charts_of(X, Y); G['sc'] = F.Scene(G['C'][0], X, Y); G['img'] = F.Images(nsd=60, nhd=7); G['ex'] = ThreadPoolExecutor(5); slim()
 
 def work(ch):
     C = G['C'][2]; img = G['img']; P = []; out = []; F.poses()
@@ -70,6 +70,7 @@ def cell(X, Y, n):
     k = [i for _, i in sorted(k)]; ch = [k[j:j + 10] for j in range(0, len(k), 10)]
     if not k: print('skip', X, Y, flush=True); return
     print(X, Y, 'charts', len(k), 'prep', round(time.time() - t0), 's', flush=True)
+    slim()
     with Pool(n, init, (X, Y)) as pool:
         for j, o in enumerate(pool.imap_unordered(work, ch)):
             res.update(o)

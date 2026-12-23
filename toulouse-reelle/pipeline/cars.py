@@ -110,7 +110,7 @@ def mask(kind, X, Y, q, S):
     global _se
     if _se is None:
         if not os.path.exists(CD + '/net.onnx'): _se = False
-        else: import onnxruntime as ort; o = ort.SessionOptions(); o.intra_op_num_threads = 2; _se = ort.InferenceSession(CD + '/net.onnx', o, providers=['CPUExecutionProvider'])
+        else: import onnxruntime as ort; o = ort.SessionOptions(); o.intra_op_num_threads = 2; o.enable_cpu_mem_arena = o.enable_mem_pattern = False; _se = ort.InferenceSession(CD + '/net.onnx', o, providers=['CPUExecutionProvider'])
     if _se is False: return np.zeros((N, N), np.float32)
     x = (feats(kind, X, Y, q, S).astype(np.float32) - 128) / 64; return _se.run(None, {'x': x[None]})[0][0, 0]
 

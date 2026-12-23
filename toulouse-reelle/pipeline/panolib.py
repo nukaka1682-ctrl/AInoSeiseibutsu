@@ -41,7 +41,7 @@ def seg_run(rgb):
     global _S
     if _S is None:
         import onnxruntime as ort
-        o = ort.SessionOptions(); o.intra_op_num_threads = int(os.environ.get('SEG_THREADS', '1')); o.inter_op_num_threads = 1
+        o = ort.SessionOptions(); o.intra_op_num_threads = int(os.environ.get('SEG_THREADS', '1')); o.inter_op_num_threads = 1; o.enable_cpu_mem_arena = False
         _S = ort.InferenceSession(MODEL, o, providers=['CPUExecutionProvider'])
     x = np.empty((1, 3, SEG_H + 1, SEG_W + 1), np.float32); f = rgb.astype(np.float32) / 127.5 - 1
     for c in range(3): x[0, c, :SEG_H, :SEG_W] = f[:, :, c]

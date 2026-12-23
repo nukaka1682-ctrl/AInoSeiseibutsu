@@ -55,7 +55,7 @@ class Scene:
         return (g[i, j] * (1 - a) + g[i + 1, j] * a) * (1 - b) + (g[i, j + 1] * (1 - a) + g[i + 1, j + 1] * a) * b
     def far(s):
         """対岸など遠くの写真のための、広い範囲"""
-        if s._far is None: s._far = Scene(*s.a, m=250, st=4)
+        if s._far is None: s._far = Scene(*s.a, m=250, st=4); slim()
         return s._far
     def blocked(s, P, C, eps=.35):
         d = C - P; L = np.linalg.norm(d, axis=1); d = d / L[:, None]; o = P + d * eps
