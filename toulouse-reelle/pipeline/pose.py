@@ -152,8 +152,8 @@ def refine(dsm, S, W, C0, sig, scales=(2.0, 1.2, .8, .5, .4, .4), p0=None, rmax=
             A += np.diag(1 / sig ** 2); g += (p - pr) / sig ** 2
             dp = -np.linalg.solve(A, g); dp = np.clip(dp, -1.5, 1.5); p = p + dp
             if np.abs(dp).max() < .004: break
-    good = w0 > 0; ar = np.abs(r[good])
-    info = dict(n=int(len(P)), nv=int(good.sum()), med=float(np.median(ar)) if good.any() else 9.9, fr=float((ar < .7).mean()) if good.any() else 0.0, cov=np.sqrt(np.diag(np.linalg.inv(A))).round(3).tolist())
+    good = w0 > 0; ar = np.abs(r[good]); am = np.radians(ar) * np.hypot(D[good], q[good, 2]) if good.any() else np.ones(1) * 9                      # am: ずれを m で
+    info = dict(n=int(len(P)), nv=int(good.sum()), med=float(np.median(ar)) if good.any() else 9.9, fr=float((ar < .7).mean()) if good.any() else 0.0, mm=round(float(np.median(am)), 3), fm=round(float(((am < .25) | (ar < .6)).mean()), 3) if good.any() else 0., cov=np.sqrt(np.diag(np.linalg.inv(A))).round(3).tolist())
     return p, info
 
 def coarse(dsm, S, W, C0, rad=6.0, step=1.0, yaws=np.arange(-12, 12.1, 1.0), p0=None, sigxy=3.0, sigyaw=6.0):

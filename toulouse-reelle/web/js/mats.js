@@ -5,7 +5,7 @@ import { LIGHT, LAMP } from './shaders.js';
 const v3 = (r = 0, g = 0, b = 0) => ({ value: new T.Vector3(r, g, b) }), f = v => ({ value: v });
 // すべての材質で共有する値
 export const U = {
-  uSunDir: v3(.4, .7, .3), uSunCol: v3(3, 2.8, 2.5), uSkyUp: v3(.25, .45, .9), uSkyHor: v3(.6, .7, .85), uBounce: v3(.25, .2, .16), uFogCol: v3(.6, .7, .85), uFogSun: v3(1, .9, .7), uCam: v3(), uExpo: f(1), uFogK: f(.00035), uHaze: f(1), uNight: f(0), uTime: f(0), uLut: f(null), uNs: f(null),
+  uSunDir: v3(.4, .7, .3), uSunCol: v3(3, 2.8, 2.5), uSkyUp: v3(.25, .45, .9), uSkyHor: v3(.6, .7, .85), uBounce: v3(.25, .2, .16), uFogCol: v3(.6, .7, .85), uFogSun: v3(1, .9, .7), uCam: v3(), uExpo: f(1), uFogK: f(.00035), uHaze: f(1), uNight: f(0), uTime: f(0), uLut: f(null), uNs: f(null), uDet: f(null),
   uSh0: f(null), uSh1: f(null), uSh2: f(null), uShM: { value: [new T.Matrix4(), new T.Matrix4(), new T.Matrix4()] }, uShT: v3(.03, .1, .5)
 };
 const VS = /* glsl */`precision highp float; precision highp int; uniform mat4 modelMatrix, viewMatrix, projectionMatrix;`;
@@ -43,20 +43,38 @@ void main() {
     else { bool cop = k < 101.5 && (vU.y > .70); vec2 b = vU.xy / vec2(.42, .065); b.x += .5 * mod(floor(b.y), 2.); vec2 e = abs(fract(b) - .5); float w = clamp(1.4 - d / 14., 0., 1.); c = cop ? vec3(.74, .69, .61) * (.8 + .34 * g) : mix(vec3(.64, .38, .28), vec3(.70, .46, .35), h21(floor(b))) * (.78 + .4 * g); if (!cop) c = mix(c, vec3(.70, .62, .53), (1. - smoothstep(.5, .46, e.x) * smoothstep(.5, .36, e.y)) * w * .8); } }
   c = toLin(c); vec3 n = flatN(vW); vec4 a = auxAt(vW + n * 1.2); float ao = wallAO(a, vH), nl = max(dot(n, uSunDir), 0.), s = nl > 0. ? shadowAt(vW, n) : 0.; oC = done(c * (uSunCol * nl * s + ambient(n, ao) + lampOn(a, vH)), vW); }`, { uAux: f(aux), uO: { value: new T.Vector2(o[0], o[1]) } });
 
-export const matTop = (map, map2, aux, o) => mk(/* glsl */`in vec4 position, normal; in vec2 uv; out vec3 vW, vN; out vec2 vU; flat out int vK; void main() { vec4 w = modelMatrix * vec4(position.xyz, 1.); vW = w.xyz; vU = uv / 12500.; vK = int(position.w + .5); vN = normal.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-  LAMP + FLATN + /* glsl */`in vec3 vW, vN; in vec2 vU; flat in int vK; uniform sampler2D uMap, uMap2; uniform float uMix;
+const noMat = (() => { const t = new T.DataTexture(new Uint8Array([0]), 1, 1, T.RedFormat); t.needsUpdate = true; return t; })();
+// 舗装の種類と向き（0.25 m）
+export const matTex = M => { if (!M) return null; const t = new T.DataTexture(M.d, M.n, M.n, T.RedFormat); t.unpackAlignment = 1; t.minFilter = t.magFilter = T.NearestFilter; t.needsUpdate = true; return t; };
+export const matTop = (map, map2, aux, o, mt) => mk(/* glsl */`in vec4 position, normal; in vec2 uv; out vec3 vW, vN; out vec2 vU; flat out int vK; void main() { vec4 w = modelMatrix * vec4(position.xyz, 1.); vW = w.xyz; vU = uv / 12500.; vK = int(position.w + .5); vN = normal.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+  LAMP + FLATN + /* glsl */`in vec3 vW, vN; in vec2 vU; flat in int vK; uniform sampler2D uMap, uMap2, uMat; uniform float uMix; uniform highp sampler2DArray uDet;
+vec3 pic(vec2 u) { return uMix <= 0. ? texture(uMap2, u).rgb : uMix >= 1. ? texture(uMap, u).rgb : mix(texture(uMap2, u).rgb, texture(uMap, u).rgb, uMix); }
+// 近くの地面: 画素より細かい所を見る時、なめらかに引きのばしたうえで、線や標示のふちだけをくっきりさせる。圧縮でできた小さな色むらは消す
+vec3 crisp(vec2 u, vec3 t, float mg) {
+  vec2 S = vec2(textureSize(uMap, 0)), p = u * S - .5, f = fract(p); p -= f; vec4 xc = vec4(p.x - 1., p.x, p.x + 1., p.x + 2.), yc = vec4(p.y - 1., p.y, p.y + 1., p.y + 2.);
+  vec2 a = f * f, b = a * f, w0 = (1. - 3. * f + 3. * a - b) / 6., w1 = (4. - 6. * a + 3. * b) / 6., w2 = (1. + 3. * f + 3. * a - 3. * b) / 6., w3 = b / 6., s0 = w0 + w1, s1 = w2 + w3, o0 = (p - 1. + w1 / s0 + .5) / S, o1 = (p + 1. + w3 / s1 + .5) / S;
+  vec3 c = (textureLod(uMap, o0, 0.).rgb * s0.x + textureLod(uMap, vec2(o1.x, o0.y), 0.).rgb * s1.x) * s0.y + (textureLod(uMap, vec2(o0.x, o1.y), 0.).rgb * s0.x + textureLod(uMap, o1, 0.).rgb * s1.x) * s1.y, lo = vec3(9.), hi = vec3(-9.); float l0 = 9., l1 = -9.; const vec3 Y = vec3(.35, .45, .2);
+  for (int i = 0; i < 8; i++) { float q = float(i) * .7853982; vec3 v = textureLod(uMap, u + vec2(cos(q), sin(q)) * 1.9 / S, 0.).rgb; float l = dot(v, Y); if (l < l0) { l0 = l; lo = v; } if (l > l1) { l1 = l; hi = v; } }
+  vec3 dv = hi - lo; float k = clamp(dot(c - lo, dv) / max(dot(dv, dv), 1e-5), 0., 1.), sh = smoothstep(.07, .16, l1 - l0), w = clamp(.45 * mg, .06, .5); vec3 e = mix(lo, hi, smoothstep(.5 - w, .5 + w, k)); return mix(t, mix(c, e, sh * .92), smoothstep(1.1, .55, mg)); }
+// 舗装の模様: x = 明るさの倍率、yz = 傾き（東・北）
+vec3 paving(vec2 p, float d) {
+  vec2 j = (vec2(vn(p * 9.), vn(p * 9. + 41.)) - .5) * .22, g = p + j; ivec2 sz = textureSize(uMat, 0); float v = texelFetch(uMat, clamp(ivec2(vec2(g.x, 125. - g.y) / 125. * float(sz.x)), ivec2(0), sz - 1), 0).r * 255. + .5, id = floor(v / 32.), a = floor(mod(v, 32.)) * .09817477, c = cos(a), s = sin(a);
+  vec2 q = vec2(p.x * c + p.y * s, -p.x * s + p.y * c) * .25, dx = dFdx(p) * .25, dy = dFdy(p) * .25; vec4 t = textureGrad(uDet, vec3(q, id), vec2(dx.x * c + dx.y * s, -dx.x * s + dx.y * c), vec2(dy.x * c + dy.y * s, -dy.x * s + dy.y * c)); vec2 m = (t.yz - .5) * 2.; return vec3(t.x * 2., m.x * c - m.y * s, m.x * s + m.y * c); }
 void main() {
-  vec3 n = vK == 0 ? normalize(vN) : flatN(vW); vec4 a = auxAt(vW); float d = distance(vW, uCam), un = vK == 0 ? smoothstep(.62, .38, a.a) : 0.; vec3 c;
-  if (vK == 3 || vK == 4) c = vK == 3 ? vec3(.62, .56, .50) : vec3(.42, .33, .27); else { vec2 u = vec2(vU.x, 1. - vU.y); vec3 t = uMix <= 0. ? texture(uMap2, u).rgb : uMix >= 1. ? texture(uMap, u).rgb : mix(texture(uMap2, u).rgb, texture(uMap, u).rgb, uMix); c = t; }
+  vec3 n = vK == 0 || vK == 6 ? normalize(vN) : flatN(vW); vec4 a = auxAt(vW); float d = distance(vW, uCam), un = vK == 0 ? smoothstep(.62, .38, a.a) : 0.; vec3 c;
+  if (vK == 3 || vK == 4) c = vK == 3 ? vec3(.62, .56, .50) : vec3(.42, .33, .27); else if (vK == 6) {                                     // 縁石: みかげ石。1 m ごとの継ぎ目
+    vec2 u = vU * 125., w = vec2(vW.x - uO.x, vW.z + uO.y + 125.) / 125.; float st = floor(u.x), e = abs(fract(u.x) - .5), f = fwidth(u.x), g = vn(vW.xz * 160.) * .5 + vn(vec2(u.x * 60., u.y * 60.)) * .3 + vn(u * 7.) * .2; c = vec3(.665, .645, .615) * (.86 + .22 * g) * (.90 + .18 * h21(vec2(st, uO.x + uO.y))); c = mix(c, pic(w), .30); c *= 1. - .45 * smoothstep(.5 - .006 - f, .5, e) * clamp(.03 / max(f, .001), 0., 1.); }
+  else { vec2 u = vec2(vU.x, 1. - vU.y); vec3 t = pic(u); if (vK == 0 && d < 45. && uMix > 0.) {
+      float mg = max(length(dFdx(u)), length(dFdy(u))) * float(textureSize(uMap, 0).x); vec3 q = mg < 1.1 ? crisp(u, t, mg) : t, b = textureLod(uMap, u, max(log2(mg + 1e-6), 0.) + 2.4).rgb, e = q - b; float a = max(abs(e.r), max(abs(e.g), abs(e.b))); t = mix(t, clamp(b + e * smoothstep(.02, .085, a) * 1.25, 0., 1.), uMix * smoothstep(45., 20., d)); } c = t; }
   c = toLin(c); float ao = 1.;
   c = mix(c, vec3(.135, .125, .11) * (.75 + .5 * vn(vW.xz * 1.7)), un);
   if (vK == 0 || vK == 5) {                               // 地面・橋の床: 近くでは舗装の粒を足す
     c *= vec3(.86, .84, .87);
-    if (d < 40.) { vec2 p = vW.xz; float px = max(length(dFdx(p)), length(dFdy(p))), g = 0.; vec3 fd = 1. - smoothstep(vec3(.35), vec3(.9), px * vec3(150., 57., 21.)); if (fd.x > 0.) g += (vn(p * 150.) - .5) * .52 * fd.x; if (fd.y > 0.) g += (vn(p * 57.) - .5) * .30 * fd.y; if (fd.z > 0.) g += (vn(p * 21.) - .5) * .16 * fd.z; c *= 1. + g; }
+    if (d < 70.) { vec3 p = paving(vK == 0 ? vU * 125. : vec2(vW.x - uO.x, -vW.z - uO.y), d); float k = smoothstep(70., 40., d); c *= mix(1., p.x, k); n = normalize(n + vec3(p.y, 0., -p.z) * k); }
     ao = vK == 5 ? .95 : (.34 + .66 * a.r) * (1. - .62 * un); }
-  else if (vK == 4) ao = .55; else { ao = .95; if (vK < 3) c = max(mix(vec3(dot(c, vec3(.3, .59, .11))), c, 1.34), 0.) * vec3(1.07, .97, .93); }
-  float nl = max(dot(n, uSunDir), 0.), s = nl > 0. ? shadowAt(vW, n) : 0.; vec3 L = uSunCol * nl * s + ambient(n, ao); if (vK == 0 || vK == 5) L += vec3(1., .69, .37) * a.g * 1.15 * uNight * (1. - .5 * un); oC = done(c * L, vW); }`,
-  { uMap: f(map), uMap2: f(map2), uMix: f(map ? 1 : 0), uAux: f(aux), uO: { value: new T.Vector2(o[0], o[1]) } });
+  else if (vK == 4) ao = .55; else if (vK == 6) ao = .34 + .66 * a.r; else { ao = .95; if (vK < 3) c = max(mix(vec3(dot(c, vec3(.3, .59, .11))), c, 1.34), 0.) * vec3(1.07, .97, .93); }
+  float nl = max(dot(n, uSunDir), 0.), s = nl > 0. ? shadowAt(vW, n) : 0.; vec3 L = uSunCol * nl * s + ambient(n, ao); if (vK == 0 || vK > 4) L += vec3(1., .69, .37) * a.g * 1.15 * uNight * (1. - .5 * un); oC = done(c * L, vW); }`,
+  { uMap: f(map), uMap2: f(map2), uMix: f(map ? 1 : 0), uMat: f(mt || noMat), uAux: f(aux), uO: { value: new T.Vector2(o[0], o[1]) } });
 
 export const matDepth = new T.RawShaderMaterial({ glslVersion: T.GLSL3, side: T.DoubleSide, vertexShader: VS + `in vec4 position; void main() { gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position.xyz, 1.); }`, fragmentShader: `precision mediump float; out vec4 o; void main() { o = vec4(1.); }`, colorWrite: false });
 export { mk, VS, FS, FLATN };

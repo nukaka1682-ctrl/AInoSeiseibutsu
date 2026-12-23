@@ -1,0 +1,250 @@
+"""LiDAR の地面の点から、縁石（5〜30 cm の段差）の線を取り出す。
+向きつきの「段差」のフィルター（坂の分は引く）→ 山の線を細くつなぐ → なめらかにする。
+使い方: python3 kerbs.py <並列> <X,Y> …   出力 $OUT/kerb/X_Y.json : [[[x, y, 低い側の高さ, 高い側の高さ], …], …]
+（x, y は原点から、高さは H0 から。線の進む向きの左側が高い）"""
+import sys, os
+for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '1')
+import json, time, math, numpy as np, cv2, shapely
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from common import *
+import trees as TR
+from scipy.ndimage import gaussian_filter1d
+from scipy.spatial import cKDTree
+cv2.setNumThreads(1)
+S, MG = .2, 6; ND = 16
+
+def ground_points(x0, y0, x1, y1):
+    from laspy import CopcReader, Bounds
+    P = []
+    for kx in range(int(x0 // 1000), int(x1 // 1000) + 1):
+        for ky in range(int(y0 // 1000), int(y1 // 1000) + 1):
+            f = TR.lidar_path(kx * 1000 + 1, ky * 1000 + 1)
+            if not os.path.exists(f): continue
+            a, b = np.maximum([x0, y0], [kx * 1000, ky * 1000]), np.minimum([x1, y1], [kx * 1000 + 1000, ky * 1000 + 1000]); q = CopcReader.open(f).query(Bounds(mins=a.astype(float), maxs=b.astype(float))); s = np.asarray(q.classification) == 2; P.append(np.c_[np.asarray(q.x)[s], np.asarray(q.y)[s], np.asarray(q.z)[s]])
+    return np.concatenate(P) if P else np.zeros((0, 3))
+
+def kern(th, a, b, l=.55, r=6):
+    """向き th（東から反時計）へ a〜b m、横に ±l m の箱"""
+    j, i = np.meshgrid(np.arange(-r, r + 1) * S, -np.arange(-r, r + 1) * S); u, v = j * math.cos(th) + i * math.sin(th), -j * math.sin(th) + i * math.cos(th); e = lambda d: np.clip(d / S + .5, 0, 1); k = e(u - a) * e(b - u) * np.exp(-(v / l) ** 2); return k.astype(np.float32)
+
+def steps(P, x0, y1, n):
+    j, i = ((P[:, 0] - x0) / S).astype(int), ((y1 - P[:, 1]) / S).astype(int); k = (i >= 0) & (j >= 0) & (i < n) & (j < n); i, j, z = i[k], j[k], P[k, 2]; W = np.zeros((n, n), np.float32); Z = np.zeros((n, n)); np.add.at(W, (i, j), 1); np.add.at(Z, (i, j), z); b = lambda a, s: cv2.GaussianBlur(a, (0, 0), s / S); lo = b(Z.astype(np.float64), 2.) / np.maximum(b(W.astype(np.float64), 2.), 1e-6); D = (Z - lo * W).astype(np.float32)
+    best = np.zeros((n, n), np.float32); arg = np.zeros((n, n), np.int8); zl, zh = np.zeros((n, n), np.float32), np.zeros((n, n), np.float32)
+    for q in range(ND // 2):
+        th = 2 * math.pi * q / ND; m, w = [], []
+        for a, c in ((-1.0, -.52), (-.52, -.06), (.06, .52), (.52, 1.0)): k = kern(th, a, c); w.append(cv2.filter2D(W, -1, k, borderType=cv2.BORDER_CONSTANT)); m.append(cv2.filter2D(D, -1, k, borderType=cv2.BORDER_CONSTANT) / np.maximum(w[-1], 1e-3))
+        ok = (w[1] > .9) & (w[2] > .9); s1 = np.where(w[0] > .9, m[1] - m[0], 0); s2 = np.where(w[3] > .9, m[3] - m[2], 0); s1, s2 = np.clip(s1, -.12, .12), np.clip(s2, -.12, .12); d = m[2] - m[1]; r = np.where(ok, np.sign(d) * np.maximum(np.abs(d) - .60 * np.maximum(np.sign(d) * (s1 + s2), 0), 0), 0);      # 坂の分は引く。逆向きの傾きで強くはしない
+        g = np.abs(r) > np.abs(best); best[g] = r[g]; arg[g] = q; e = r > 0; l = m[1] + .5 * s1, m[2] - .5 * s2; zl[g] = np.where(e, l[0], l[1])[g]; zh[g] = np.where(e, l[1], l[0])[g]
+    th = 2 * np.pi * arg / ND + np.where(best < 0, np.pi, 0); return np.abs(best), th.astype(np.float32), zl + lo.astype(np.float32), zh + lo.astype(np.float32), W
+
+def kernr(th, a, b, r, l=.5):
+    m = int(math.ceil(.62 / r)); j, i = np.meshgrid(np.arange(-m, m + 1) * r, -np.arange(-m, m + 1) * r); u, v = j * math.cos(th) + i * math.sin(th), -j * math.sin(th) + i * math.cos(th); e = lambda d: np.clip(d / r + .5, 0, 1); return (e(u - a) * e(b - u) * np.exp(-(v / l) ** 2)).astype(np.float32)
+
+def trace(R, TH, zl, zh, bad, x0, y1, S=S):
+    zf = .2 / S; n = R.shape[0]; jj, ii = np.meshgrid(np.arange(n, dtype=np.float32), np.arange(n, dtype=np.float32)); dx, dy = np.cos(TH), -np.sin(TH); sm = lambda s: cv2.remap(R, jj + s * dx, ii + s * dy, cv2.INTER_LINEAR); a, b = sm(1.), sm(-1.); pk = (R > a) & (R >= b) & (R > .032) & (R < .42) & ~bad; off = np.clip(.5 * (a - b) / np.maximum(2 * R - a - b, 1e-4), -.7, .7); I, J = np.nonzero(pk)
+    if not len(I): return []
+    off = off[I, J]; X = J + off * dx[I, J]; Y = I + off * dy[I, J]; r = R[I, J]; t = TH[I, J]; T = cKDTree(np.c_[X, Y]); used = np.zeros(len(I), bool); L = []
+    def walk(k, sg):
+        o = []; d = t[k]
+        while True:
+            # 進む向き: 高い側を左に見て進む（向き d の右 90 度）。sg = -1 なら逆
+            a = d - math.pi / 2 * sg; ex, ey = math.cos(a), -math.sin(a); c = [q for q in T.query_ball_point((X[k], Y[k]), 3.4 * zf) if q != k and not used[q]]; best = None
+            for q in c:
+                vx, vy = X[q] - X[k], Y[q] - Y[k]; l = math.hypot(vx, vy)
+                if l < .55 * zf: continue
+                f = (vx * ex + vy * ey) / l; e = math.cos(t[q] - d)
+                if f < .80 or e < .60: continue
+                s = l / zf * (1 + 3 * (1 - f)) + 2 * (1 - e) - 6 * min(r[q], .12)
+                if best is None or s < best[0]: best = (s, q)
+            if best is None: return o
+            k = best[1]; d = d + math.atan2(math.sin(t[k] - d), math.cos(t[k] - d)) * .7; o.append(k); used[k] = True
+            shade(k)
+    def shade(k):
+        """フィルターの裾でできる、平行な弱い線を消す"""
+        for q in T.query_ball_point((X[k], Y[k]), 5.5 * zf):
+            if math.hypot(X[q] - X[k], Y[q] - Y[k]) < 1.3 * zf or abs(math.cos(t[q] - t[k])) > .6 and r[q] < (.8 if math.cos(t[q] - t[k]) < 0 else 1.05) * r[k] and abs((X[q] - X[k]) * math.cos(t[k]) - (Y[q] - Y[k]) * math.sin(t[k])) > 1.3 * zf: used[q] = True
+    for k in np.argsort(-r):
+        if used[k] or r[k] < .055: continue
+        used[k] = True; shade(k); c = walk(k, -1)[::-1] + [k] + walk(k, 1)
+        if len(c) * S >= 1.2: L.append(np.array(c))
+    L = join(L, X, Y, t, S); out = []
+    for c in L:
+        p = np.c_[x0 + (X[c] + .5) * S, y1 - (Y[c] + .5) * S, zl[I[c], J[c]], zh[I[c], J[c]]]; d = np.r_[0, np.cumsum(np.hypot(*np.diff(p[:, :2], axis=0).T))]
+        if d[-1] < 1.6 or np.median(r[c]) < .05: continue
+        u = np.arange(0, d[-1] + .1, .2); q = np.stack([np.interp(u, d, p[:, k]) for k in range(4)], 1); q[:, :2] = gaussian_filter1d(q[:, :2], 2.2, axis=0, mode='nearest'); q[:, 2:] = gaussian_filter1d(q[:, 2:], 5., axis=0, mode='nearest'); out.append(q)
+    return out
+
+def join(L, X, Y, t, S=S):
+    """車などで切れた線を、向きがそろっている時だけつなぐ（すき間 3 m まで）"""
+    L = [list(c) for c in L]; go = True
+    while go:
+        go = False; A = np.array([(X[c[0]], Y[c[0]]) for c in L]).reshape(-1, 2); T = cKDTree(A) if len(L) else None
+        for i, c in enumerate(L):
+            e = c[-1]; p = np.array((X[e], Y[e])); b = None
+            for j in T.query_ball_point(p, 3. / S):
+                if j == i or not L[j]: continue
+                g = A[j] - p; l = np.hypot(*g); a = t[e] - math.pi / 2; d = L[j][0]
+                if l < .5 or (g[0] * math.cos(a) - g[1] * math.sin(a)) / l < .94 or math.cos(t[e] - t[d]) < .85: continue
+                if b is None or l < b[0]: b = (l, j)
+            if b: L[i] = c + L[b[1]]; L[b[1]] = []; go = True; break
+        L = [c for c in L if c]
+    return [np.array(c) for c in L]
+
+def cell(X, Y, dbg=None):
+    import pack as PK, facades_run as FR
+    x0, y0 = X - MG, Y - MG; n = int((250 + 2 * MG) / S); P = ground_points(x0, y0, x0 + 250 + 2 * MG, y0 + 250 + 2 * MG)
+    if len(P) < 500: return []
+    R, TH, zl, zh, W = steps(P, x0, y0 + 250 + 2 * MG, n); B = FR.charts_of(X, Y)[0]; fm = PK.foot_mask(x0, y0, x0 + 250 + 2 * MG, y0 + 250 + 2 * MG, S, B); dw = cv2.distanceTransform((fm == 0).astype(np.uint8), cv2.DIST_L2, 5) * S; jj, ii = np.meshgrid(np.arange(n, dtype=np.float32), np.arange(n, dtype=np.float32)); up = cv2.remap(dw, jj + np.cos(TH) * .45 / S, ii - np.sin(TH) * .45 / S, cv2.INTER_LINEAR); bad = (dw < .35) | (up < .25)      # 壁ぎわの盛り上がりは縁石ではない
+    if dbg is not None: dbg.update(R=R, TH=TH, W=W, dw=dw)
+    import props as PRP
+    RD = PRP.roads(); RT = cKDTree(RD[:, :2]) if RD is not None and len(RD) else None
+    L = trace(R, TH, zl, zh, bad, x0, y0 + 250 + 2 * MG); o = []
+    for q in L:
+        h = q[:, 3] - q[:, 2]; k = shapely.LineString(q[:, :2]).simplify(.035); c = np.array(k.coords); t = cKDTree(q[:, :2]); i = np.unique(t.query(c)[1]); g = []                                            # 曲がりの少ない点を省く。直線でも 3 m ごとに残す
+        for a, b in zip(i[:-1], i[1:]): m = max(1, int(math.ceil((b - a) * .2 / 3.))); g += [int(a + (b - a) * v / m) for v in range(m)]
+        g.append(int(i[-1])); p = q[g]
+        if np.median(h) < .045 or len(q) * .2 < 2.4 and np.median(h) < .08: continue
+        m = np.array([q[len(q) // 4, :2], q[len(q) // 2, :2], q[3 * len(q) // 4, :2]])                                                    # 道の近くだけ。両側が土や草なら縁石ではない
+        if RT is not None and np.median(RT.query(m)[0]) > 14: continue
+        o.append([[round(float(v[0] - E0), 3), round(float(v[1] - N0), 3), round(float(v[2] - H0), 3), round(float(max(v[3], v[2] + .02) - H0), 3)] for v in p])
+    return [q for q in o if any(X <= v[0] + E0 < X + 250 and Y <= v[1] + N0 < Y + 250 for v in q)]
+
+class Pic:
+    """地面の絵（写真から作った、いまの姿）: 明るさと色みを、線にそった断面で調べる"""
+    def __init__(s, X, Y):
+        s.X, s.Y = X, Y; a = cv2.imread(f'{OUT}/gnd/{X}_{Y}.webp'); s.on = a is not None
+        if not s.on: return
+        s.n = 2500; s.r = 250 / s.n; x = np.log(cv2.resize(a, (s.n, s.n), interpolation=cv2.INTER_AREA).astype(np.float32) + 8); m = x.mean(-1); s.L = m; s.F = np.dstack([m, (x[..., 2] - m) * 1.6, (x[..., 0] - m) * 1.6])
+    def at(s, p, F=None):
+        return cv2.remap(s.F if F is None else F, ((p[..., 0] + E0 - s.X) / s.r - .5).astype(np.float32), ((s.Y + 250 - N0 - p[..., 1]) / s.r - .5).astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    def sect(s, q, lo=-1.2, hi=1.2, st=.08, ln=3.):
+        """線を約 3 m ずつに分け、それぞれの断面（線と直角、左が正）の中央値を返す: 位置 u, [(始まり, 終わり, 断面 (k, 3))]"""
+        d = np.r_[0, np.cumsum(np.hypot(*np.diff(q[:, :2], axis=0).T))]; v = np.arange(0, d[-1], .12); f = lambda a, w=v: np.interp(w, d, a); P = np.c_[f(q[:, 0]), f(q[:, 1])]; T_ = np.c_[f(q[:, 0], v + .3) - f(q[:, 0], v - .3), f(q[:, 1], v + .3) - f(q[:, 1], v - .3)]; T_ /= np.maximum(np.hypot(T_[:, 0], T_[:, 1]), 1e-6)[:, None]; N = np.c_[-T_[:, 1], T_[:, 0]]; u = np.arange(lo, hi + 1e-6, st); A = s.at(P[:, None] + N[:, None] * u[None, :, None]); m = max(1, int(round(d[-1] / ln))); e = np.linspace(0, len(v), m + 1).astype(int); return u, [(d[-1] * i / m, d[-1] * (i + 1) / m, np.median(A[e[i]:e[i + 1]], 0)) for i in range(m) if e[i + 1] > e[i]]
+
+def evid(u, P):
+    """断面に、線の近く（±0.3 m）のはっきりした境目があるか。戻り値: 近くの境目の強さ, 離れた所の境目の強さ, 両側の色の差"""
+    k = 2; E = np.abs(P[k:] - P[:-k]).max(-1); c = (u[k:] + u[:-k]) / 2; a, b = P[(u > .3) & (u < 1.1)].mean(0), P[(u < -.3) & (u > -1.1)].mean(0); return float(E[abs(c) <= .32].max()), float(E[abs(c) > .45].max()), float(np.abs(a - b).max())
+
+def photo_lines(X, Y, G, L):
+    """いまの写真から縁石を見つける: 車道と歩道の境目（写真からの判定）をたどり、±0.9 m の中で、明るい細い帯やはっきりした境目に吸いつける。L: 生きている LiDAR の線"""
+    C = cv2.imread(f'{OUT}/gnd/{X}_{Y}_c.png', -1); r = .1; n = 2500; one = lambda k: cv2.resize((C == k).astype(np.float32), (n, n), interpolation=cv2.INTER_LINEAR); p = cv2.GaussianBlur(one(1) - one(2) - one(3), (0, 0), .35 / r); ho = cv2.resize(((C == 0) | foot(X, Y, C.shape[0])).astype(np.float32), (n, n), interpolation=cv2.INTER_LINEAR) > .5; no = cv2.dilate(ho.astype(np.uint8), np.ones((9, 9), np.uint8)); dw = np.minimum(cv2.distanceTransform((~ho).astype(np.uint8), cv2.DIST_L2, 5) * r, 2.).astype(np.float32); px = lambda q: np.round(np.c_[(q[:, 0] + E0 - X) / r - .5, (Y + 250 - q[:, 1] - N0) / r - .5] * 16).astype(np.int32)
+    for q in L: cv2.polylines(no, [px(q)], False, 1, 24, cv2.LINE_8, 4)
+    no[:3] = no[-3:] = 1; no[:, :3] = no[:, -3:] = 1; o = []; st = .06; U = np.arange(-1.5, 1.5 + 1e-6, st); K = np.flatnonzero(abs(U) < .91); Cu = lambda A, a, b: (lambda c, i, j: (c[:, np.clip(j, 0, len(U))] - c[:, np.clip(i, 0, len(U))]) / np.maximum(np.clip(j, 0, len(U)) - np.clip(i, 0, len(U)), 1)[None, :, None])(np.concatenate([np.zeros_like(A[:, :1]), np.cumsum(A, 1)], 1), np.arange(len(U)) + int(round(a / st)), np.arange(len(U)) + int(round(b / st)) + 1)
+    for c in cv2.findContours((p > 0).astype(np.uint8), cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)[0]:
+        c = c[:, 0]; ok = no[c[:, 1], c[:, 0]] == 0
+        if ok.sum() < 25 or len(c) < 70 and ok.all(): continue
+        if not ok.all(): k = int(np.argmin(ok)); c, ok = np.roll(c, -k, 0), np.roll(ok, -k)
+        else: c, ok = np.r_[c, c[:12]], np.r_[ok, ok[:12]]
+        e = np.flatnonzero(np.diff(np.r_[0, ok.astype(np.int8), 0]))
+        for a, b in zip(e[::2], e[1::2]):
+            q = c[a:b].astype(np.float64); d = np.r_[0, np.cumsum(np.hypot(*np.diff(q, axis=0).T))]
+            if d[-1] * r < 2.5 or np.hypot(*np.ptp(q, axis=0)) * r < 2.: continue
+            w = np.arange(0, d[-1], .2 / r); q = np.c_[np.interp(w, d, q[:, 0]), np.interp(w, d, q[:, 1])]; q = gaussian_filter1d(q, 3.5, axis=0, mode='nearest'); q = np.c_[X - E0 + (q[:, 0] + .5) * r, Y + 250 - N0 - (q[:, 1] + .5) * r]
+            t = np.gradient(q, axis=0); t /= np.maximum(np.hypot(t[:, 0], t[:, 1]), 1e-6)[:, None]; N = np.c_[-t[:, 1], t[:, 0]]; f = lambda e: cv2.remap(p, ((q[:, 0] + e * N[:, 0] + E0 - X) / r - .5).astype(np.float32), ((Y + 250 - N0 - q[:, 1] - e * N[:, 1]) / r - .5).astype(np.float32), cv2.INTER_LINEAR).mean()
+            if f(.5) > f(-.5): q = q[::-1]; t = -t[::-1]; N = np.c_[-t[:, 1], t[:, 0]]                # 歩道の側（高い側）を左に
+            A = gaussian_filter1d(G.at(q[:, None] + N[:, None] * U[None, :, None]), 2., axis=0, mode='nearest'); m, l, h, l2, h2 = Cu(A, -.10, .10), Cu(A, -.46, -.20), Cu(A, .20, .46), Cu(A, -.22, -.04), Cu(A, .04, .22); sp = m[..., 0] - np.maximum(l[..., 0], h[..., 0]); gr = np.abs(h2 - l2).max(-1); sc = (np.clip(sp, -.1, .13) + .5 * np.clip(gr, 0, .2) - .05 * (U / .9) ** 2)[:, K]; P_ = q[:, None] + N[:, None] * U[K][None, :, None]; sc = sc - 1. * (cv2.remap(dw, ((P_[..., 0] + E0 - X) / r - .5).astype(np.float32), ((Y + 250 - N0 - P_[..., 1]) / r - .5).astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE) < .62); M = len(q); B = np.zeros((M, len(K)), np.int8); v = sc[0].copy()
+            for i in range(1, M):
+                z = np.stack([np.r_[-9, v[:-1]] - .012, v, np.r_[v[1:], -9] - .012]); b_ = z.argmax(0); B[i] = b_ - 1; v = z.max(0) + sc[i]
+            k = int(v.argmax()); path = np.zeros(M, int)
+            for i in range(M - 1, -1, -1): path[i] = k; k = k + B[i][k] if i else k
+            g = K[path]; I = np.arange(M); u = gaussian_filter1d(U[g], 2., mode='nearest'); q = q + N * u[:, None]; far = np.abs(h[I, g] - l[I, g]).max(-1); wt = uniform(sp[I, g], 11), uniform(gr[I, g], 11), uniform(far, 11); good = ((wt[0] > .045) | (wt[1] > .075) & (wt[2] > .06)) & (sc[I, path] > -.5); good = uniform(good.astype(float), 9) > .5; e2 = np.flatnonzero(np.diff(np.r_[0, good.astype(np.int8), 0]))
+            for a_, b_ in zip(e2[::2], e2[1::2]):
+                if (b_ - a_) * .2 >= 2.4: o.append(q[a_:b_])
+    return o
+
+def foot(X, Y, n):
+    """建物の中（True）。行 0 = 北"""
+    import pack as PK, facades_run as FR
+    B = FR.charts_of(X, Y)[0]; return PK.foot_mask(X, Y, X + 250, Y + 250, 250 / n, B)[:n, :n] != 0
+
+def uniform(a, k): return cv2.blur(np.float32(a)[None], (k, 1), borderType=cv2.BORDER_REPLICATE)[0]
+
+def current(X, Y):
+    """LiDAR の縁石のうち、いまの写真でも残っているもの（1）と、写真で見つけた新しい縁石（2）。$OUT/kerb/X_Y_v.json : [[種類, 線], …]"""
+    p, f, g = f'{OUT}/kerb/{X}_{Y}_v.json', f'{OUT}/kerb/{X}_{Y}.json', f'{OUT}/gnd/{X}_{Y}.webp'; dep = [q for q in (f, g, os.path.abspath(__file__)) if os.path.exists(q)]
+    if os.path.exists(p) and all(os.path.getmtime(p) >= os.path.getmtime(q) for q in dep[:2]): return [(k, np.float64(q)) for k, q in json.load(open(p))]
+    R = [np.float64(q) for q in json.load(open(f))] if os.path.exists(f) else []; G = Pic(X, Y)
+    if not G.on or not os.path.exists(f'{OUT}/gnd/{X}_{Y}_c.png'): return [(1, q) for q in R]
+    o = []; bad = []
+    for q in R:
+        d = np.r_[0, np.cumsum(np.hypot(*np.diff(q[:, :2], axis=0).T))]; u, S_ = G.sect(q); ok = []
+        for a, b, P in S_: e, x, s = evid(u, P); ok.append(e > .055 or s > .07 or x < .035)
+        ok = np.array(ok); k = ok.copy()
+        for i in range(len(ok)): w = ok[max(0, i - 1):i + 2]; k[i] = w.mean() >= .5
+        i = 0
+        while i < len(k):
+            j = i
+            while j + 1 < len(k) and k[j + 1] == k[i]: j += 1
+            a, b = S_[i][0], S_[j][1]; w = np.r_[a, d[(d > a + .05) & (d < b - .05)], b]; z = np.stack([np.interp(w, d, q[:, c]) for c in range(4)], 1); (o if k[i] else bad).append(z); i = j + 1
+    N = photo_lines(X, Y, G, o); C = cv2.imread(f'{OUT}/gnd/{X}_{Y}_c.png', -1); rc = 250 / C.shape[0]; NT = cKDTree(np.concatenate(N)) if N else None; k_ = []                    # 両側とも歩道で、低い側のすぐ先に新しい縁石があれば、作り直される前の縁石
+    for q in o:
+        d = np.r_[0, np.cumsum(np.hypot(*np.diff(q[:, :2], axis=0).T))]; w = np.arange(0, d[-1] + .01, .5); m = np.c_[np.interp(w, d, q[:, 0]), np.interp(w, d, q[:, 1])]
+        v = np.gradient(m, axis=0); v /= np.maximum(np.hypot(v[:, 0], v[:, 1]), 1e-6)[:, None]; n = np.c_[-v[:, 1], v[:, 0]]
+        if len(m) < 4: continue
+        g = lambda e: (C[np.clip(((Y + 250 - N0 - m[:, 1] - e * n[:, 1]) / rc).astype(int), 0, C.shape[0] - 1), np.clip(((m[:, 0] + e * n[:, 0] + E0 - X) / rc).astype(int), 0, C.shape[0] - 1)] != 1).astype(np.float32); ins = uniform((g(-.4) + g(-.7) + g(-1.) + g(.5)) / 4, 9) > .75; nr = np.zeros(len(m), bool)
+        if d[-1] < 6 and (g(-.4) + g(-.8) + g(-1.3)).mean() / 3 > .8: continue                          # 車道から離れた、短い段差（木の根もと・花だんなど）
+        if NT is not None: dd = np.stack([NT.query(m - e * n)[0] for e in (1., 2., 3., 4.)]); nr = dd.min(0) < .8
+        k = uniform((~(ins & nr)).astype(np.float32), 9) > .5; e = np.flatnonzero(np.diff(np.r_[0, k.astype(np.int8), 0]))
+        for a, b in zip(e[::2], e[1::2]):
+            a, b = w[a], (d[-1] if b >= len(w) else w[b - 1])
+            if b - a > 1.5: z = np.r_[a, d[(d > a + .05) & (d < b - .05)], b]; k_.append(np.stack([np.interp(z, d, q[:, c]) for c in range(4)], 1))
+    o = k_; J = [(1, q) for q in o if np.hypot(*np.diff(q[:, :2], axis=0).T).sum() > 1.5]
+    if N:
+        import facades as F, pack as PK
+        g_ = F.fill_nan(ras_window('gnd', X - 8, Y - 8, X + 258, Y + 258)).astype(np.float32); g_ = PK.smooth_ground(g_, np.zeros(g_.shape, bool)); A = np.concatenate([q[:, :2] for q in bad]) if bad else np.full((1, 2), 1e9); BT = cKDTree(A)
+        for q in N:
+            k = shapely.LineString(q[:, :2]).simplify(.05); c = np.array(k.coords); d = np.r_[0, np.cumsum(np.hypot(*np.diff(c, axis=0).T))]; w = np.unique(np.r_[d, np.arange(0, d[-1], 3.)]); c = np.c_[np.interp(w, d, c[:, 0]), np.interp(w, d, c[:, 1])]; z = cv2.remap(g_, ((c[:, 0] + E0 - X + 8) / .5 - .5).astype(np.float32), ((Y + 258 - N0 - c[:, 1]) / .5 - .5).astype(np.float32), cv2.INTER_LINEAR).ravel() - H0; J.append((2, np.c_[c, z - .035, z + .055]))
+    json.dump([[k, np.round(q, 3).tolist()] for k, q in J], open(p + f'.{os.getpid()}', 'w'), separators=(',', ':')); os.replace(p + f'.{os.getpid()}', p); return J
+
+_K = {}
+def lines(X, Y):
+    """升とまわりの縁石の線（同じ線は 1 度だけ）。両側が土や草の線は除く"""
+    if (X, Y) in _K: return _K[(X, Y)]
+    R, seen = [], set()
+    for i in (-250, 0, 250):
+        for j in (-250, 0, 250):
+            p = f'{OUT}/kerb/{X + i}_{Y + j}.json'; f = f'{OUT}/gnd/{X + i}_{Y + j}_c.png'
+            if not os.path.exists(p) and not os.path.exists(f): continue
+            C = cv2.imread(f, -1) if os.path.exists(f) else None
+            for kd, q in current(X + i, Y + j):
+                if len(q) < 2: continue
+                c = q[len(q) // 2, :2] + (E0, N0)
+                if not (X + i <= c[0] < X + i + 250 and Y + j <= c[1] < Y + j + 250) or q[:, 0].max() + E0 < X - 12 or q[:, 0].min() + E0 > X + 262 or q[:, 1].max() + N0 < Y - 12 or q[:, 1].min() + N0 > Y + 262: continue
+                if C is not None:
+                    d = np.r_[0, np.cumsum(np.hypot(*np.diff(q[:, :2], axis=0).T))]; u = np.linspace(0, d[-1], 12); m = np.c_[np.interp(u, d, q[:, 0]), np.interp(u, d, q[:, 1])]; v = np.gradient(m, axis=0); v /= np.maximum(np.hypot(v[:, 0], v[:, 1]), 1e-6)[:, None]; n = np.c_[-v[:, 1], v[:, 0]]; r = 250 / C.shape[0]; g = lambda e: C[np.clip(((Y + j + 250 - N0 - m[:, 1] - e * n[:, 1]) / r).astype(int), 0, C.shape[0] - 1), np.clip(((m[:, 0] + e * n[:, 0] + E0 - X - i) / r).astype(int), 0, C.shape[1] - 1)]
+                    if (g(.7) == 3).mean() > .5 and (g(-.7) == 3).mean() > .5: continue
+                R.append(q)
+    _K.clear(); _K[(X, Y)] = R; return R
+
+def classes(X, Y):
+    """0.25 m の地面の種類（1 車道 2 歩道・広場 3 土・草、行 0 = 北）。写真からの判定を、縁石を境にしてととのえる"""
+    p, f = f'{OUT}/gnd/{X}_{Y}_k.png', f'{OUT}/gnd/{X}_{Y}_c.png'; dep = [q for q in (f, f'{OUT}/kerb/{X}_{Y}.json') if os.path.exists(q)]
+    if os.path.exists(p) and all(os.path.getmtime(p) >= os.path.getmtime(q) for q in dep): return cv2.imread(p, -1)
+    if not os.path.exists(f): return None
+    C = cv2.imread(f, -1); n = C.shape[0]; r = 250 / n; L = lines(X, Y); px = lambda q: np.round(np.c_[(q[:, 0] + E0 - X) / r - .5, (Y + 250 - q[:, 1] - N0) / r - .5] * 16).astype(np.int32); wall = np.zeros((n, n), np.uint8); hi, lo = np.zeros((n, n), np.uint8), np.zeros((n, n), np.uint8); U = np.zeros((n, n, 3), np.float32)
+    for k in (1, 2, 3): U[..., k - 1] = cv2.blur((C == k).astype(np.float32), (3, 3))
+    import props as PRP
+    RD = PRP.roads(); q = RD[(abs(RD[:, 0] - X - 125) < 135) & (abs(RD[:, 1] - Y - 125) < 135) & (RD[:, 3] > 2.4)]; ax = np.zeros((n, n), np.uint8)                              # 車道のまん中は、まず車道
+    for a in q: cv2.circle(ax, (int((a[0] - X) / r * 16), int((Y + 250 - a[1]) / r * 16)), int(max(.8, min(a[3], 9.) / 2 - .9) / r * 16), 1, -1, cv2.LINE_8, 4)
+    kr = len(L) > 0; near = np.zeros((n, n), np.uint8)
+    for q in L:
+        v = np.gradient(q[:, :2], axis=0); v /= np.maximum(np.hypot(v[:, 0], v[:, 1]), 1e-6)[:, None]; m = np.c_[-v[:, 1], v[:, 0]]; cv2.polylines(wall, [px(q)], False, 1, 1, cv2.LINE_8, 4); cv2.polylines(near, [px(q)], False, 1, int(9 / r), cv2.LINE_8, 4)
+        for a, e in ((hi, .55), (lo, -.55)): z = q.copy(); z[:, :2] += e * m; cv2.polylines(a, [px(z)], False, 1, 2, cv2.LINE_8, 4)
+    U[..., 0] += 1.0 * (ax & near) + 5. * lo; U[..., 1] += 5. * hi * (C != 3); U[..., 2] += 3. * hi * (C == 3); w = (1 - wall).astype(np.float32); W = 1. + .5 * (ax & near) + 5. * (lo | hi); U *= w[..., None]; W = W * w
+    for s in (3, 3, 3, 3, 3, 5, 5, 5, 5, 5, 3, 3, 3, 3):                                        # 縁石の線をまたがずに、まわりとならす
+        for _ in range(4): b = np.maximum(cv2.blur(w, (3, 3)), 1e-3); U = cv2.blur(U, (3, 3)) / b[..., None] * w[..., None]
+    o = (U.argmax(-1) + 1).astype(np.uint8); o[C == 0] = np.where(near[C == 0] > 0, o[C == 0], 0); z = cv2.dilate(o, np.ones((3, 3), np.uint8)); o = np.where(wall > 0, z, o); cv2.imwrite(p + '.tmp.png', o); os.replace(p + '.tmp.png', p); return o
+
+def run(a):
+    X, Y = a; p = f'{OUT}/kerb/{X}_{Y}.json'
+    if os.path.exists(p): return a, 0
+    t = time.time()
+    try: o = cell(X, Y)
+    except Exception as e: import traceback; traceback.print_exc(); return a, repr(e)
+    os.makedirs(OUT + '/kerb', exist_ok=True); json.dump(o, open(p + '.tmp', 'w'), separators=(',', ':')); os.replace(p + '.tmp', p); l = sum(np.hypot(*np.diff(np.float64(q)[:, :2], axis=0).T).sum() for q in o); return a, len(o), 'm', round(l), 'pts', sum(map(len, o)), round(time.time() - t, 1)
+
+if __name__ == '__main__':
+    from multiprocessing import Pool
+    J = [tuple(map(int, a.split(','))) for a in sys.argv[2:]]
+    with Pool(int(sys.argv[1])) as p:
+        for r in p.imap_unordered(run, J): print(*r, flush=True)

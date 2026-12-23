@@ -31,7 +31,25 @@ def smooth(s, q, sd, ok, rw, pri, it=6):
     return u, np.sqrt(inv), r
 
 def quality(r):
-    i = r['inf']; return i['med'] < .75 and i['fr'] > .5 and (i.get('nv') or 0) > 150 and i['cov'] is not None
+    """角度のずれが小さいか、m で測ったずれが小さい（せまい通り）。探し直した写真（rt）は、2 番目の候補とはっきり差があること"""
+    i = r['inf']
+    if i['cov'] is None or (i.get('nv') or 0) <= 150: return False
+    if r.get('rt') and r['al'] - r['sc'] < .1: return False
+    return i['med'] < .75 and i['fr'] > .5 or i.get('fm', 0) > .55 and i['mm'] < .22
+
+def load_raw():
+    """1 回目の結果に、探し直した結果（poses_retry.py）を重ねる"""
+    R = {}; f2 = PR.PD + '/retry.jsonl'
+    for l in open(PR.F1):
+        if l.endswith('}\n'):
+            r = json.loads(l)
+            if 'err' not in r: R[r['id']] = r
+    if os.path.exists(f2):
+        for l in open(f2):
+            if l.endswith('}\n'):
+                r = json.loads(l)
+                if 'q' in r and r['id'] in R and (quality(r) or not quality(R[r['id']])): R[r['id']] = r
+    return list(R.values())
 
 def smooth_all(R, key):
     P = PL.panos(); M = P['M']; seq = {}
@@ -58,7 +76,7 @@ def two(r):
 
 if __name__ == '__main__':
     # 引数: 並列数 [中心 E, N, 半径]。範囲を付けると、その中だけを計算して final.json に足す
-    P = PL.panos(); R = [json.loads(l) for l in open(PR.F1) if l.endswith('}\n')]; R = list({r['id']: r for r in R if 'err' not in r}.values()); F = {}; fo = PR.PD + '/final.json'
+    P = PL.panos(); R = load_raw(); F = {}; fo = PR.PD + '/final.json'
     if len(sys.argv) > 4:
         cx, cy, rr = map(float, sys.argv[2:5]); R = [r for r in R if np.hypot(P['x'][P['idx'][r['id']]] - cx, P['y'][P['idx'][r['id']]] - cy) < rr]
         if os.path.exists(fo): F = json.load(open(fo))
@@ -71,9 +89,11 @@ if __name__ == '__main__':
             r = D[z['id']]
             if 'err' in z: print(z); continue
             r['q'] = z['q2']; r['inf'] = z['inf']
+            if r.pop('rt', 0): r['rt2'] = 1
     print('good after 2nd', sum(map(quality, R)), flush=True); smooth_all(R, 'q')
     for r in R:
         g = quality(r); u = np.array(r['u']); q = np.array(r['q'])
+        if (r.get('rt') or r.get('rt2')) and not (max(r['us'][:2]) < .8 and np.hypot(*(q - u)[:2]) < 1.2): g = False              # 探し直した写真は、前後の写真とも合うこと
         # 列の滑らかな値と自分の値の間（X は滑らかな値を主に、ほかは自分の値を主に）
         e = (u if r['kind'] == 'X' else q) if g else u
         C = np.array(r['C0']) + e[:3]; Rm = PO.small_rot(*e[3:]) @ rot_pano(*r['hpr']); i = r['inf']

@@ -1,0 +1,70 @@
+"""地面の舗装の種類と、目地の向きの地図（0.25 m）。OpenStreetMap の surface と、写真から決めた車道・歩道・土の区別を合わせる。
+使い方: python3 mater.py <並列> <X,Y> …   出力 $OUT/gnd/X_Y_m.png : 上 3 bit = 種類、下 5 bit = 向き（東から反時計、π/32 きざみ）
+種類: 0 アスファルト 1 小さな敷石（pavés） 2 大きな敷石（dalles） 3 れんが 4 コンクリート 5 砂・砂利 6 草 7 丸石（galets）"""
+import sys, os
+for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '1')
+import json, math, pickle, time, numpy as np, cv2, shapely
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from common import *
+cv2.setNumThreads(1)
+SURF = dict(asphalt=0, chipseal=0, paved=0, sett=1, cobblestone=1, paving_stones=2, tiles=2, bricks=3, brick=3, concrete=4, metal=4, plastic=0, wood=2, compacted=5, fine_gravel=5, gravel=5, dirt=5, ground=5, unpaved=5, sand=5, grass=6, grass_paver=6, unhewn_cobblestone=7, pebblestone=7)
+SURF.update({'concrete:plates': 4, 'concrete:lanes': 4, 'paving_stones:lanes': 2}); PED = ('footway', 'path', 'cycleway', 'steps', 'platform', 'corridor', 'bridleway')
+_W = None
+
+def ways():
+    """[(折れ線, 歩行者用か, 種類 or -1, 歩道の種類 or -1)] と [(面, 種類)]"""
+    global _W
+    if _W is not None: return _W
+    p = OUT + '/pt_surf.pkl'
+    if not os.path.exists(p):
+        W, A = [], []
+        for f in ('osm_ways', 'osm_areas'):
+            J = json.load(open(f'{RAW}/vec/{f}.json'))
+            for e in J['elements'] if isinstance(J, dict) else J:
+                t = e.get('tags') or {}; g = e.get('geometry'); h = t.get('highway')
+                if not g or not (h or t.get('area:highway') or t.get('place') == 'square' or t.get('amenity') == 'parking') or t.get('tunnel') in ('yes',) or h in ('construction', 'proposed'): continue
+                a = np.array([(q['lon'], q['lat']) for q in g if q], float)
+                if len(a) < 2: continue
+                xy = np.c_[to_l93(a[:, 0], a[:, 1])]; s = SURF.get(t.get('surface', ''), -1); cl = len(xy) > 3 and np.hypot(*(xy[0] - xy[-1])) < .1
+                if cl and (t.get('area') == 'yes' or t.get('area:highway') or t.get('place') == 'square' or t.get('amenity') == 'parking'):
+                    if s >= 0: A.append((shapely.make_valid(shapely.Polygon(xy)), s))
+                elif h: sw = next((SURF.get(t[k], -1) for k in ('sidewalk:both:surface', 'sidewalk:right:surface', 'sidewalk:left:surface', 'footway:surface') if k in t), -1); W.append((xy, h in PED, s, sw if h not in ('pedestrian', 'living_street') else s))
+        pickle.dump((W, A), open(p + f'.{os.getpid()}', 'wb')); os.replace(p + f'.{os.getpid()}', p)
+    W, A = pickle.load(open(p, 'rb')); _W = (W, shapely.STRtree([shapely.LineString(w[0]) for w in W]), A, shapely.STRtree([a[0] for a in A])); return _W
+
+def cell(X, Y):
+    import kerbs as K
+    C = K.classes(X, Y)
+    if C is None: return None
+    from scipy.ndimage import distance_transform_edt as edt
+    m, r = 20, .5; n = int((250 + 2 * m) / r); W, T, A, TA = ways(); bx = shapely.box(X - m, Y - m, X + 250 + m, Y + 250 + m); px = lambda q: np.round(np.c_[(q[:, 0] - X + m) / r - .5, (Y + 250 + m - q[:, 1]) / r - .5] * 16).astype(np.int32); L = [np.zeros((n, n), np.int32), np.zeros((n, n), np.int32)]; S = [(0, -1, -1)]
+    for i in T.query(bx):
+        xy, ped, s, sw = W[i]; d = np.r_[0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]; k = max(1, int(round(d[-1] / 25)))
+        for a, b in zip(np.linspace(0, d[-1], k + 1)[:-1], np.linspace(0, d[-1], k + 1)[1:]):                                             # 25 m ごとに 1 つの向き
+            u = np.r_[a, d[(d > a) & (d < b)], b]; q = np.c_[np.interp(u, d, xy[:, 0]), np.interp(u, d, xy[:, 1])]; v = q[-1] - q[0]; S.append((math.atan2(v[1], v[0]) % math.pi, s, sw)); cv2.polylines(L[int(ped)], [px(q)], False, len(S) - 1, 2, cv2.LINE_8, 4)
+    S = np.float64(S); D, I = [], []
+    for l in L:
+        if (l > 0).any(): d, (i, j) = edt(l == 0, return_indices=True); D.append(d * r); I.append(l[i, j])
+        else: D.append(np.full((n, n), 99.)); I.append(np.zeros((n, n), int))
+    c = np.s_[int(m / r):-int(m / r), int(m / r):-int(m / r)]; up = lambda a, it=cv2.INTER_NEAREST: cv2.resize(a, (1000, 1000), interpolation=it); Dv, Dp = [up(d[c].astype(np.float32), cv2.INTER_LINEAR) for d in D]; Iv, Ip = [up(i[c].astype(np.float32)).astype(int) for i in I]
+    ang, sv, ss, sp = S[:, 0], S[:, 1], S[:, 2], S[:, 1]; M = np.zeros((1000, 1000), int); useP = np.where(C == 1, (Dv > 9) & (Dp < Dv), (Dp < 4.) | (Dv > 14)); a = np.where(useP, ang[Ip], ang[Iv]); q = np.where(useP, sp[Ip], np.where(C == 1, sv[Iv], ss[Iv])); q = np.where((C != 1) & ~useP & (q < 0), 0, q); q[(np.where(useP, Dp, Dv) > 25)] = -1; q[q < 0] = 0; M = q
+    px2 = lambda q: np.round(np.c_[(q[:, 0] - X) / .25 - .5, (Y + 250 - q[:, 1]) / .25 - .5] * 16).astype(np.int32); Z = np.full((1000, 1000), -1, np.int16)
+    for i in sorted(TA.query(bx), key=lambda i: -A[i][0].area):
+        for g in getattr(A[i][0], 'geoms', [A[i][0]]):
+            if g.geom_type == 'Polygon': o = np.zeros((1000, 1000), np.uint8); cv2.fillPoly(o, [px2(np.array(g.exterior.coords))] + [px2(np.array(h.coords)) for h in g.interiors], 1, cv2.LINE_8, 4); Z[o > 0] = A[i][1]
+    M = np.where((Z >= 0) & ((C != 1) | (Dv > 3.5)), Z, M); f = f'{OUT}/gnd/{X}_{Y}.webp'; g = cv2.resize(cv2.imread(f), (1000, 1000), interpolation=cv2.INTER_AREA).astype(np.float32); g = cv2.GaussianBlur(g, (0, 0), 3); gr = (2 * g[..., 1] - g[..., 0] - g[..., 2]) / (g.sum(-1) + 20)
+    M = np.where(C == 3, np.where(gr > .035, 6, 5), np.where((M == 6) & (gr < .02), 5, M)); s_ = cv2.medianBlur(M.astype(np.uint8), 5); k = np.round(a / math.pi * 32).astype(int) % 32; return (s_.astype(int) * 32 + np.where((s_ == 0) | (s_ == 5) | (s_ == 6), 0, k)).astype(np.uint8)
+
+def get(X, Y):
+    p, f = f'{OUT}/gnd/{X}_{Y}_m.png', f'{OUT}/gnd/{X}_{Y}_c.png'; dep = [q for q in (f, f'{OUT}/kerb/{X}_{Y}.json') if os.path.exists(q)]
+    if os.path.exists(p) and all(os.path.getmtime(p) >= os.path.getmtime(q) for q in dep): return cv2.imread(p, -1)
+    a = cell(X, Y)
+    if a is not None: cv2.imwrite(p + '.tmp.png', a); os.replace(p + '.tmp.png', p)
+    return a
+
+if __name__ == '__main__':
+    from multiprocessing import Pool
+    J = [tuple(map(int, a.split(','))) for a in sys.argv[2:]]; ways()
+    def go(a): t = time.time(); m = get(*a); return a, None if m is None else np.bincount((m >> 5).ravel(), minlength=8).tolist(), round(time.time() - t, 1)
+    with Pool(int(sys.argv[1])) as p:
+        for q in p.imap_unordered(go, J): print(*q, flush=True)

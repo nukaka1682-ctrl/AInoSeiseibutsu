@@ -3,7 +3,7 @@ LiDAR の「未分類」の点（車、柱、屋台など）を塊に分けて�
 使い方: python3 props.py <並列> <X,Y> [X,Y ...]   出力 $OUT/prop/X_Y.json
   car   [x, y, z, 向き(度、東から反時計), 長さ, 幅, 高さ, [r,g,b], 走行中らしい 0/1]
   lamp  [x, y, z, 高さ, 腕の先 dx, dy, 種類 0 今の柱 1 壁のランタン（dx = 腕の長さ） 2 多灯 3 古い曲がり柱 4 細い光の柱 5 今の壁付け, 向き（3 では旗の有無）]
-  post  [x, y, z, 高さ]           車止め
+  post  [x, y, z, 高さ, 明るさ]   車止め
   para  [x, y, z, 向き, 長さ, 幅, 高さ, [r,g,b]]   日よけ（テラスのパラソル）
   item  [種類名, x, y, z, 向き]   ベンチなど"""
 import sys, os
@@ -239,13 +239,16 @@ def cell(X, Y, V=None):
         elif ro == 'light': out['item2'].append(['traffic_signals', round(x, 2), round(y, 2), round(z, 2), round(float(az))])
         else: out['mast'].append([round(x, 2), round(y, 2), round(z, 2), round(min(H, 9.), 2), tn])
     if V is not None: out['lamp'] = [q for q in out['lamp'] if len(q) > 8 or not any(np.hypot(q[0] - p[0], q[1] - p[1]) < 3. for p in out['lamp'] if len(p) > 8) or q[6] in (1, 5)]
-    # ---- 車止め: ごく小さく低い塊が、列になっているもの
-    C = []
+    # ---- 車止め: 写真で見つけた杭（posts.py）。写真が使えない所は、LiDAR のごく小さく低い塊が列になっているもの
+    C = []; import posts as PS; PH = os.path.exists(f'{OUT}/post/{X}_{Y}.json') and V is not None
     for c in label((h > .22) & (h < 1.6) & ~used, 0):
         q = P[c]; e = np.ptp(q[:, :2], axis=0).max(); hm = h[c].max(); x, y = np.median(q[:, :2], 0)
         if e > .42 or not .35 < hm < 1.35 or CT.query((x, y))[0] < 2.4 or wall(x, y) < .4: continue
         if (h[np.array(T.query_ball_point((x, y), .4))] > 1.45).any(): continue
         C.append((x, y, hm))
+    if PH:
+        import kerbs as KB; near = [(q['x'] + E0, q['y'] + N0, .55) for q in Q_] + [(q[0], q[1], .6) for q in out['lamp']]
+        for x, y, hh, tn in PS.pick(X, Y, KB.classes(X, Y), near, [(c[0], c[1], c[3], c[4], c[5]) for c in out['car']], C): out['post'].append([round(x, 2), round(y, 2), round(gz1(x, y), 2), hh, tn])
     if len(C) > 4:
         A = np.float64(C); t = cKDTree(A[:, :2]); good = {}
         for i in range(len(A)):
@@ -264,7 +267,7 @@ def cell(X, Y, V=None):
                         if k >= 0: good[k] = max(good.get(k, 0), n_)
         for k in good:
             x, y, hm = A[k]
-            if inn(x, y): out['post'].append([round(x, 2), round(y, 2), round(gz1(x, y), 2), round(float(np.clip(max(hm, np.median(A[list(good), 2])), .7, 1.15)), 2)])
+            if inn(x, y) and not PH: out['post'].append([round(x, 2), round(y, 2), round(gz1(x, y), 2), round(float(np.clip(max(hm, np.median(A[list(good), 2])), .7, 1.15)), 2)])
     # ---- ベンチなど
     K = osm(); K = K[(K[:, 0] >= X) & (K[:, 0] < X + 250) & (K[:, 1] >= Y) & (K[:, 1] < Y + 250)]
     for x, y, k, d in K:
@@ -302,7 +305,7 @@ def cell(X, Y, V=None):
 def run(a):
     X, Y = a; p = f'{OUT}/prop/{X}_{Y}.json'
     if os.path.exists(p): return a, 0
-    import votes, facades_run as FR; f = f'{OUT}/gnd/{X}_{Y}_c.png'; t = time.time(); V = votes.Votes(X, Y, FR.charts_of(X, Y)[0]); V = V if V.on else None; o = cell(X, Y, V); o = votes.check(X, Y, o, cv2.imread(f, -1) if os.path.exists(f) else None); json.dump(o, open(p + '.tmp', 'w'), separators=(',', ':')); os.replace(p + '.tmp', p); return a, {k: len(v) for k, v in o.items()}, round(time.time() - t, 1)
+    import votes, facades_run as FR, kerbs as KB; t = time.time(); V = votes.Votes(X, Y, FR.charts_of(X, Y)[0]); V = V if V.on else None; o = cell(X, Y, V); o = votes.check(X, Y, o, KB.classes(X, Y)); json.dump(o, open(p + '.tmp', 'w'), separators=(',', ':')); os.replace(p + '.tmp', p); return a, {k: len(v) for k, v in o.items()}, round(time.time() - t, 1)
 
 if __name__ == '__main__':
     from multiprocessing import Pool

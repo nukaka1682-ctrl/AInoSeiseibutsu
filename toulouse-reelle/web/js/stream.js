@@ -1,6 +1,6 @@
 // 街の読み込み: 125 m のタイルを、近い順に、裏方（worker）に頼んで少しずつ出す
 import * as T from 'three';
-import { matWall, matGen, matTop, matDepth } from './mats.js';
+import { matWall, matGen, matTop, matTex, matDepth } from './mats.js';
 import { matWater } from './water.js';
 export const TS = 125;
 export class Pool {
@@ -35,7 +35,7 @@ export class City {
   build(t) {
     const { g } = t, G = t.grp = new T.Group(), Q = t.shg = new T.Group(); G.position.set(g.o[0], 0, -g.o[1]); G.scale.setScalar(.01); Q.position.copy(G.position); Q.scale.copy(G.scale); t.geo = []; t.mats = []; const aux = t.aux = new T.DataTexture(g.aux.d, g.aux.w, g.aux.h, T.RGBAFormat); aux.magFilter = aux.minFilter = T.LinearFilter; aux.needsUpdate = true; t.auxd = g.aux; let hi = 0; for (let i = 1; i < g.top.p.length; i += 4) hi = Math.max(hi, g.top.p[i]);
     const bs0 = new T.Sphere(new T.Vector3(6250, hi / 2, -6250), Math.hypot(6600, 6600, hi / 2)), add = (a, attr, m, cast = true, start = 0, far = false) => { const q = new T.BufferGeometry(); for (const [k, v, s, nz] of attr) q.setAttribute(k, new T.BufferAttribute(v, s, nz)); q.setIndex(new T.BufferAttribute(a.i, 1)); const bs = far ? ball(a.p) : bs0; q.boundingSphere = bs; const o = new T.Mesh(q, m); o.matrixAutoUpdate = false; G.add(o); t.geo.push(q); t.mats.push(m); if (cast) { const s = new T.BufferGeometry(); s.setAttribute('position', q.attributes.position); s.setIndex(q.index); s.boundingSphere = bs; s.setDrawRange(start, a.i.length - start); const h = new T.Mesh(s, matDepth); h.matrixAutoUpdate = false; Q.add(h); t.geo.push(s); } return o; };
-    t.W = g.walls.map((w, k) => w && add(w, [['position', w.p, 4], ['uv', w.u, 2, true]], matWall(null, t.S[k] || grey, aux, g.o), true, 0, true)); if (g.gen) add(g.gen, [['position', g.gen.p, 4], ['uv', g.gen.u, 4]], matGen(aux, g.o), true, 0, true); t.top = add(g.top, [['position', g.top.p, 4], ['uv', g.top.u, 2], ['normal', g.top.n, 4, true]], matTop(null, t.S[g.sh] || grey, aux, g.o), true, g.top.nt); if (g.wa) { const m = add(g.wa, [['position', g.wa.p, 4]], matWater, false), b = new T.Box3().setFromBufferAttribute(new T.BufferAttribute(g.wa.w, 3)); t.mats.pop(); m.userData.s = b.getBoundingSphere(new T.Sphere()); let y = []; for (let i = 1; i < g.wa.w.length; i += 3) y.push(g.wa.w[i]); y.sort((a, b) => a - b); m.userData.y = y[y.length >> 1]; t.wm = m; this.water?.L.add(m); }
+    t.W = g.walls.map((w, k) => w && add(w, [['position', w.p, 4], ['uv', w.u, 2, true]], matWall(null, t.S[k] || grey, aux, g.o), true, 0, true)); if (g.gen) add(g.gen, [['position', g.gen.p, 4], ['uv', g.gen.u, 4]], matGen(aux, g.o), true, 0, true); t.top = add(g.top, [['position', g.top.p, 4], ['uv', g.top.u, 2], ['normal', g.top.n, 4, true]], matTop(null, t.S[g.sh] || grey, aux, g.o, t.mat = matTex(g.M)), true, g.top.nt); if (g.wa) { const m = add(g.wa, [['position', g.wa.p, 4]], matWater, false), b = new T.Box3().setFromBufferAttribute(new T.BufferAttribute(g.wa.w, 3)); t.mats.pop(); m.userData.s = b.getBoundingSphere(new T.Sphere()); let y = []; for (let i = 1; i < g.wa.w.length; i += 3) y.push(g.wa.w[i]); y.sort((a, b) => a - b); m.userData.y = y[y.length >> 1]; t.wm = m; this.water?.L.add(m); }
     this.scene.add(G); this.sh.scene.add(Q); G.updateMatrixWorld(true); Q.updateMatrixWorld(true);
   }
   async fine(t) {
@@ -43,7 +43,7 @@ export class City {
     try { await Promise.all(t.g.f.map(one)); if (this.t.get(t.k) === t) t.l0 = 2; } catch (e) { if (this.t.get(t.k) === t) { this.coarse(t); if (e.message !== 'stale') { t.l0 = -1; console.warn('fine', t.k, e.message); } } }
   }
   coarse(t) { for (const m of [t.top, ...t.W]) if (m) { m.material.uniforms.uMix.value = 0; m.material.uniforms.uMap.value = null; this.fd?.delete(m); } for (const x of t.F || []) x.dispose(); t.F = []; t.l0 = 0; }
-  drop(t) { this.t.delete(t.k); if (t.st !== 2) return; for (const f of this.onTile) f(t, false); this.coarse(t); this.scene.remove(t.grp); this.sh.scene.remove(t.shg); if (t.wm) this.water?.L.delete(t.wm); for (const g of t.geo) g.dispose(); for (const m of t.mats) m.dispose(); for (const x of t.S) x.dispose(); t.aux.dispose(); }
+  drop(t) { this.t.delete(t.k); if (t.st !== 2) return; for (const f of this.onTile) f(t, false); this.coarse(t); this.scene.remove(t.grp); this.sh.scene.remove(t.shg); if (t.wm) this.water?.L.delete(t.wm); for (const g of t.geo) g.dispose(); for (const m of t.mats) m.dispose(); for (const x of t.S) x.dispose(); t.aux.dispose(); if (t.mat) t.mat.dispose(); }
   tick(dt) { if (this.fd) for (const m of this.fd) { const u = m.material.uniforms.uMix; u.value = Math.min(1, u.value + dt * 2.5); if (u.value >= 1) this.fd.delete(m); } }
   // 地面の高さ（m）。タイルがまだなければ null
   height(x, z) { const i = Math.floor(x / TS), j = Math.floor(-z / TS), t = this.t.get(i + '_' + j); if (!t || !t.g) return null; const { n, d } = t.g.h, u = Math.max(0, Math.min(n - 1.001, x - i * TS)), v = Math.max(0, Math.min(n - 1.001, -z - j * TS)), a = u | 0, b = v | 0, p = u - a, q = v - b; return (d[b * n + a] * (1 - p) + d[b * n + a + 1] * p) * (1 - q) + (d[b * n + n + a] * (1 - p) + d[b * n + n + a + 1] * p) * q; }

@@ -1,6 +1,7 @@
 // 起動と、毎フレームの流れ。?v=x,y,高さ,方位,上下 で、決まった場所からの眺めだけを出す（確認用）
 import * as T from 'three';
 import { U } from './mats.js';
+import { makeDetail } from './detail.js';
 import { Sky, sunAt } from './sky.js';
 import { Shadows } from './shadow.js';
 import { City } from './stream.js';
@@ -26,6 +27,7 @@ const scene = new T.Scene(), cam = new T.PerspectiveCamera(N('fov', 65), innerWi
 const setTime = (h, cloud = N('cloud', .4), day = N('day', 150)) => { const [az, el] = sunAt(day, h); sky.set(az, el, cloud, N('haze', 1)); }; setTime(N('h', D.set.h ?? 16), D.set.cloud ?? .4);
 const get = p => fetch(DATA + p).then(r => { if (!r.ok) throw new Error(p); return r.json(); }), [ix, data] = await Promise.all([get('/index.json'), DEV && !Q.has('life') ? get('/city.json').catch(() => null) : get('/city.json')]);
 bp(.3);
+U.uDet.value = makeDetail(gl, touch ? 512 : 1024, 8);
 const city = new City(gl, scene, sh, DATA, ix, { R0: N('r0', R0), R1: N('r1', R1), size: N('tex', TX) }), water = city.water = new Water(gl, scene, { reflect: N('refl', RF) > 0 }), veg = new Veg(city, scene, sh), props = new Props(city, scene, sh, { R: R1 * .68 }), world = new World(city, props), bike = new Bike(world, scene, sh), rig = new Rig(cam, world), input = new Input(gl.domElement), far = new Far(city, scene, sh, DATA, ix, { R: N('far', RX) });
 const eye = new Eye(gl, sky);
 addEventListener('resize', () => { gl.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); });

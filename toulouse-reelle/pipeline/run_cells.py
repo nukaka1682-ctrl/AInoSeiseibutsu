@@ -39,37 +39,58 @@ def tidy(limit=9e9):
         try: os.remove(f); n -= s
         except OSError: pass
 
-def one(X, Y, out):
-    """1 升: 足りない段だけを順に"""
-    T = {}; i, j = int((X - E0) // 125), int((Y - N0) // 125)
-    for tag, f, a in (('ground', f'{OUT}/gnd/{X}_{Y}.webp', ('ground.py', 1)), ('props', f'{OUT}/prop/{X}_{Y}.json', ('props.py', 1)), ('fac', f'{OUT}/fac/{X}_{Y}.done', ('facades_run.py', 1)), ('pack', f'{out}/c{i >> 1}_{j >> 1}.json', ('pack.py', 1, out))):
-        if os.path.exists(f): continue
-        c, t = sh(tag, X, Y, *a, f'{X},{Y}'); T[tag] = round(t); ok = c == 0
-        if tag == 'fac' and ok: open(f, 'w').write('ok')
-        if not ok or not os.path.exists(f): T[tag] = f'FAIL({c}) {round(t)}'; open(f'{LG}/fail.txt', 'a').write(f'{tag} {X} {Y} {c}\n')
-        if tag == 'ground' and not os.path.exists(f): break
-    return T
+STAGE = ('ground', 'props', 'fac', 'pack')
+def goal(tag, X, Y, out):
+    return {'ground': f'{OUT}/gnd/{X}_{Y}.webp', 'props': f'{OUT}/prop/{X}_{Y}.json', 'fac': f'{OUT}/fac/{X}_{Y}.done', 'pack': f'{out}/c{int((X - E0) // 125) >> 1}_{int((Y - N0) // 125) >> 1}.json'}[tag]
+
+def step(tag, X, Y, out):
+    """1 升の 1 段。戻り値: うまくいったか, 秒"""
+    f = goal(tag, X, Y, out); a = {'ground': ('ground.py', 1), 'props': ('props.py', 1), 'fac': ('facades_run.py', 1), 'pack': ('pack.py', 1, out)}[tag]; c, t = sh(tag, X, Y, *a, f'{X},{Y}')
+    if tag == 'fac' and c == 0: open(f, 'w').write('ok')
+    ok = c == 0 and os.path.exists(f)
+    if not ok: open(f'{LG}/fail.txt', 'a').write(f'{tag} {X} {Y} {c}\n')
+    return ok, round(t)
 
 def first(n, L):
-    """となりの升目からも読まれるので、先に全部作っておく段: 塀と柵、写真で見つける柱、標識"""
-    for tag, d, ext in (('fences', 'fen', 'pkl'), ('poles', 'pole', 'json'), ('signs', 'sign', 'pkl')):
+    """となりの升目からも読まれるので、先に全部作っておく段: 塀と柵、写真で見つける柱、標識、縁石、車止め"""
+    for tag, d, ext in (('fences', 'fen', 'pkl'), ('poles', 'pole', 'json'), ('signs', 'sign', 'pkl'), ('kerbs', 'kerb', 'json'), ('posts', 'post', 'json')):
         q = [f'{x},{y}' for x, y in L if not os.path.exists(f'{OUT}/{d}/{x}_{y}.{ext}')]
         if q: print(tag, len(q), sh(tag, 0, 0, tag + '.py', n, *q), flush=True)
 
-def main(n, cx, cy, R, out):
-    os.makedirs(out, exist_ok=True); L = FO.cells(cx, cy, R); L.sort(key=lambda c: (int(math.hypot(c[0] + 125 - cx, c[1] + 125 - cy) // 500), math.atan2(c[1] + 125 - cy, c[0] + 125 - cx))); lk = threading.Lock(); t0 = time.time(); k = [0, 0]; first(n, L)
+def main(n, cx, cy, R, out, rings=(700, 1250, 1800)):
+    """中心から輪を広げながら作る。小物と書き出しは、となりの升の下ごしらえと地面（縁石の続き）ができてから"""
+    os.makedirs(out, exist_ok=True); t0 = time.time()
+    for r in [q for q in rings if q < R - 200] + [R]:
+        L = FO.cells(cx, cy, r); A = set(L); W = [c for c in FO.cells(cx, cy, min(r + 380, R)) if any((c[0] + a, c[1] + b) in A for a in (-250, 0, 250) for b in (-250, 0, 250))]
+        if all(os.path.exists(goal('pack', *c, out)) for c in L): continue
+        print('RING', r, len(L), 'cells, with border', len(W), round(time.time() - t0), 's', flush=True); first(n, W); ring(n, cx, cy, L, W, out, t0)
+    print('MAIN DONE', round(time.time() - t0), 's', flush=True)
+
+def ring(n, cx, cy, L, W, out, t0):
+    order = lambda c: (int(math.hypot(c[0] + 125 - cx, c[1] + 125 - cy) // 500), math.atan2(c[1] + 125 - cy, c[0] + 125 - cx)); W = sorted(W, key=order); A = set(L); W_ = set(W); lk = threading.Lock(); S = {(c, g): os.path.exists(goal(g, *c, out)) for c in W for g in STAGE if g == 'ground' or c in A}; T = {}; end = sum(S[c, 'pack'] for c in L)
+    def ready(c, g):
+        if g in ('ground', 'fac'): return True
+        nb = all(S[(c[0] + a, c[1] + b), 'ground'] in (True, None) for a in (-250, 0, 250) for b in (-250, 0, 250) if (c[0] + a, c[1] + b) in W_)
+        return nb and (g == 'props' or S[c, 'props'] is True and S[c, 'fac'] is True)
+    def pick():
+        for c in W:
+            for g in STAGE:
+                if S.get((c, g)) is False and ready(c, g): S[c, g] = 0; return c, g                  # False: まだ, 0: 作業中, True: 済み, None: 失敗
+        return None
     def loop():
+        nonlocal end
         while True:
-            with lock_():
-                if k[0] >= len(L): return
-                c = L[k[0]]; k[0] += 1
-            T = one(*c, out)
-            with lk: tidy(); k[1] += 1; print(k[1], len(L), c, T, round(time.time() - t0), 's', flush=True)
-    lock_ = lambda _l=threading.Lock(): _l
+            with lk: q = pick(); busy = any(v == 0 and v is not False for v in S.values())
+            if q is None:
+                if not busy: return
+                time.sleep(2); continue
+            c, g = q; ok, t = step(g, *c, out)
+            with lk:
+                S[c, g] = True if ok else None; T.setdefault(c, {})[g] = t if ok else f'FAIL {t}'; tidy()
+                if g == 'pack' or not ok: end += ok; print(end, len(L), c, T[c], round(time.time() - t0), 's', flush=True)
     th = [threading.Thread(target=loop) for _ in range(n)]
     for t in th: t.start(); time.sleep(3)
     for t in th: t.join()
-    print('MAIN DONE', round(time.time() - t0), 's', flush=True)
 
 if __name__ == '__main__':
     n, cx, cy, R = int(sys.argv[2]), *map(float, sys.argv[3:6])

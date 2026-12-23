@@ -235,6 +235,22 @@ def record(w):
     return out
 
 # ---------------------------------------------------------------- 橋
+def outline(m, a, r):
+    """床版の画素 → 多角形"""
+    ct, hi = cv2.findContours(cv2.resize(m, None, fx=2, fy=2, interpolation=cv2.INTER_NEAREST), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE); f = lambda q: np.c_[a[0] + (q[:, 0, 0] + .5) * r / 2, a[3] - (q[:, 0, 1] + .5) * r / 2]; e = max((q for q, z in zip(ct, hi[0]) if z[3] < 0), key=cv2.contourArea)
+    pg = sg.Polygon(f(e), [f(q) for q, z in zip(ct, hi[0]) if z[3] >= 0 and cv2.contourArea(q) > 24 / (r * r / 4)]).buffer(.12).simplify(.45); pg = pg if pg.is_valid else pg.buffer(0); return max(pg.geoms, key=lambda q: q.area) if hasattr(pg, 'geoms') else pg
+
+def bar(u, L):
+    """向き u、長さ L 画素の線（閉じる処理の型）"""
+    k = int(L) | 1; q = np.zeros((k, k), np.uint8); c = (k - 1) / 2; d = np.array([u[0], -u[1]]) * c; cv2.line(q, tuple(np.round(c - d).astype(int).tolist()), tuple(np.round(c + d).astype(int).tolist()), 1, 1); return q
+
+def heal(m, u, g, r):
+    """木の枝の下で点が欠けた所を、橋の向きに閉じる（下に地面の点が見えている所は、本当のすき間なので閉じない）"""
+    p = 70; M = cv2.copyMakeBorder(m, p, p, p, p, cv2.BORDER_CONSTANT); c = cv2.morphologyEx(M, cv2.MORPH_CLOSE, bar(u, 30 / r))[p:-p, p:-p]; ad = (c > 0) & (m == 0) & np.isnan(g); k, lab, st, _ = cv2.connectedComponentsWithStats(ad.astype(np.uint8), connectivity=4); o = m.copy()
+    for i in range(1, k):
+        if st[i, 4] * r * r > 1.5: o[lab == i] = 1
+    o = cv2.morphologyEx(cv2.copyMakeBorder(o, 9, 9, 9, 9, cv2.BORDER_CONSTANT), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))[9:-9, 9:-9]; o = cv2.morphologyEx(o, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)); k, lab, st, _ = cv2.connectedComponentsWithStats(o, connectivity=4); return (lab == 1 + int(st[1:, 4].argmax())).astype(np.uint8)
+
 def bridges(R=2900.):
     """点群の「橋」の点のかたまり → 床版の形・高さ・下の地面。全体を 1 度に作って $OUT/bridges.pkl に置く"""
     r = .5; cx, cy = PONT_NEUF; x0, y0, x1, y1 = [math.floor((v) / 250) * 250 for v in (cx - R, cy - R, cx + R + 250, cy + R + 250)]; n = int(round((y1 - y0) / r)), int(round((x1 - x0) / r)); b = np.full(n, np.nan, np.float32)
@@ -247,24 +263,33 @@ def bridges(R=2900.):
         if st[c, 4] * r * r < 24: continue
         j0, i0, w, h = st[c, :4]; p = 60; i1, j1 = min(n[0], i0 + h + p), min(n[1], j0 + w + p); i0, j0 = max(0, i0 - p) // 2 * 2, max(0, j0 - p) // 2 * 2; i1, j1 = i1 // 2 * 2, j1 // 2 * 2; m = (lab[i0:i1, j0:j1] == c).astype(np.uint8); a = (x0 + j0 * r, y1 - i1 * r, x0 + j1 * r, y1 - i0 * r)
         if math.hypot((a[0] + a[2]) / 2 - cx, (a[1] + a[3]) / 2 - cy) > R + 200: continue
-        ct, hi = cv2.findContours(cv2.resize(m, None, fx=2, fy=2, interpolation=cv2.INTER_NEAREST), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE); f = lambda q: np.c_[a[0] + (q[:, 0, 0] + .5) * r / 2, a[3] - (q[:, 0, 1] + .5) * r / 2]; e = max((q for q, z in zip(ct, hi[0]) if z[3] < 0), key=cv2.contourArea)
-        pg = sg.Polygon(f(e), [f(q) for q, z in zip(ct, hi[0]) if z[3] >= 0 and cv2.contourArea(q) > 24 / (r * r / 4)]).buffer(.12).simplify(.45)
-        pg = pg if pg.is_valid else pg.buffer(0); pg = max(pg.geoms, key=lambda q: q.area) if hasattr(pg, 'geoms') else pg
+        pg = outline(m, a, r)
         # 向き: 上を通る道・線路。なければ細長い向き
         L = [(ln[i][0].intersection(pg), ln[i][1]) for i in tr.query(pg) if ln[i][0].intersects(pg) and not str(ln[i][1].get('position_par_rapport_au_sol') or '0').startswith('-')]; L = [q for q in L if q[0].length > 3]; up = [q for q in L if str(q[1].get('position_par_rapport_au_sol') or '0') not in ('0', 'None')]; L = up or L; rc = np.array(pg.minimum_rotated_rectangle.exterior.coords); e0, e1 = rc[1] - rc[0], rc[2] - rc[1]; u = e0 if np.hypot(*e0) > np.hypot(*e1) else e1; ty = 'road'
         if L:
             g, q = max(L, key=lambda q: q[0].length); g = max(g.geoms, key=lambda x: x.length) if hasattr(g, 'geoms') else g; z = np.array(g.coords); v = z[-1] - z[0]; ty = 'rail' if any(q.get('rail') for _, q in L) else ('foot' if all((q.get('nature') or '') in ('Sentier', 'Chemin', 'Escalier', 'Piste cyclable', 'Voie verte') for _, q in L) else 'road')
             if np.hypot(*v) > 4: u = v
-        u = u / np.hypot(*u); bb = b[i0:i1, j0:j1]; z = np.where(m > 0, bb, np.nan); z = nn_fill(z); z = cv2.medianBlur(z.astype(np.float32), 5); z = cv2.GaussianBlur(cv2.medianBlur(z, 5), (0, 0), 1.2)
+        u = u / np.hypot(*u); g0 = ras_window('gnd', *a); m1 = heal(m, u, g0, r); bb = b[i0:i1, j0:j1].copy()
+        if (m1 != m).any(): m = m1; pg = outline(m, a, r)
+        z0 = nn_fill(np.where(m > 0, bb, np.nan)); z = np.where(m > 0, bb, np.nan); nb = np.isnan(z) & np.isfinite(g0) & (np.abs(g0 - z0) < .5); z = np.where(nb, g0, z); z = nn_fill(z);        # たもとでは、まわりの地面の高さにつなぐ
+        z = cv2.medianBlur(z.astype(np.float32), 5); z = cv2.GaussianBlur(cv2.medianBlur(z, 5), (0, 0), 1.2)
         # 下の地面: 橋と直角の向きに、両側の地面（水面）をつなぐ
         g = ras_window('gnd', *a); wz, wm = water_level(*a); g = np.where((wm > 0), wz - 1.2, g) if wm is not None else g; m2 = cv2.dilate(m, np.ones((3, 3), np.uint8)); g[m2 > 0] = np.nan; g = np.where((np.isnan(g)) & (m2 == 0) & (distance_transform_edt(np.isnan(g)) < 5), nn_fill(g), g); H, W = m.shape; ii, jj = np.nonzero(m2); v = np.array([-u[1], u[0]]); S = []
         for sgn in (1, -1):
             zz = np.full(len(ii), np.nan); dd = np.full(len(ii), 1e3); act = np.ones(len(ii), bool)
             for q in np.arange(1, 90, 1.):
-                y = np.round(ii[act] - v[1] * sgn * q).astype(int); x = np.round(jj[act] + v[0] * sgn * q).astype(int); ok = (y >= 0) & (y < H) & (x >= 0) & (x < W); val = np.full(len(y), np.nan); val[ok] = g[y[ok], x[ok]]; t = np.nonzero(act)[0]; hit = np.isfinite(val); zz[t[hit]] = val[hit]; dd[t[hit]] = q; act[t[hit]] = False
+                y = np.round(ii[act] - v[1] * sgn * q).astype(int); x = np.round(jj[act] + v[0] * sgn * q).astype(int); ok = (y >= 0) & (y < H) & (x >= 0) & (x < W); val = np.full(len(y), np.nan); val[ok] = g[y[ok], x[ok]]; t = np.nonzero(act)[0]; hit = np.isfinite(val); low = hit & (val < z[ii[t], jj[t]] - 1.2); zz[t[low]] = val[low]; dd[t[low]] = q; act[t[hit]] = False                  # 床と同じ高さの地面 = 橋のたもと。下の地面ではない
                 if not act.any(): break
+            # 橋の向きに 9 m の幅で見て、低い方の値にそろえる（のり面や植え込みの高い点に引っぱられない）
+            s_ = jj * u[0] - ii * u[1]; b_ = np.round((s_ - s_.min()) / 2).astype(int); k_ = np.isfinite(zz)
+            if k_.any():
+                nb_ = b_.max() + 1; lo = np.full(nb_, np.nan)
+                for t in range(nb_):
+                    q_ = k_ & (np.abs(b_ - t) <= 5)
+                    if q_.any(): lo[t] = np.percentile(zz[q_], 30)
+                t = np.nonzero(np.isfinite(lo))[0]; lo = np.interp(np.arange(nb_), t, lo[t]); zz = np.where(k_ & (np.abs(zz - lo[b_]) > .45), lo[b_], zz)
             S.append((zz, dd))
-        (za, da), (zb, db) = S; w_ = np.where(np.isnan(za), 0, np.where(np.isnan(zb), 1, db / (da + db))); un = np.nan_to_num(za) * w_ + np.nan_to_num(zb) * (1 - w_); un[np.isnan(za) & np.isnan(zb)] = np.nan; un = np.minimum(un, z[ii, jj] - .45); G = np.full((H, W), np.nan, np.float32); G[ii, jj] = un; cl = z[ii, jj] - un; pt = pg.representative_point()
+        (za, da), (zb, db) = S; w_ = np.where(np.isnan(za), 0, np.where(np.isnan(zb), 1, db / (da + db))); un = np.nan_to_num(za) * w_ + np.nan_to_num(zb) * (1 - w_); un[np.isnan(za) & np.isnan(zb)] = np.nan; G = np.full((H, W), np.nan, np.float32); G[ii, jj] = un; G = np.where(m2 > 0, nn_fill(G), np.nan) if np.isfinite(un).any() else G; un = np.fmin(G[ii, jj], z[ii, jj] - .45); G[ii, jj] = un; w_ = np.isfinite(G).astype(np.float32); G = np.where(w_ > 0, cv2.GaussianBlur(np.nan_to_num(G), (0, 0), 2.5) / np.maximum(cv2.GaussianBlur(w_, (0, 0), 2.5), 1e-3), np.nan).astype(np.float32); un = np.minimum(G[ii, jj], z[ii, jj] - .45); G[ii, jj] = un; cl = z[ii, jj] - un; pt = pg.representative_point()
         out.append(dict(a=a, poly=pg, u=u, type=ty, z=(z - H0).astype(np.float32), under=G - H0, m=m, clear=float(np.nanpercentile(cl, 90)) if np.isfinite(cl).any() else 0., name=next((q.get('nom_collaboratif_gauche') or q.get('nom_voie_ban_gauche') for _, q in L if q.get('nom_collaboratif_gauche') or q.get('nom_voie_ban_gauche')), None), c=(pt.x, pt.y), dist=math.hypot(pt.x - cx, pt.y - cy)))
     pickle.dump(out, open(f'{OUT}/bridges.pkl', 'wb')); return out
 
@@ -292,10 +317,38 @@ def clip(w, bx):
         n = max(2, int(math.ceil(l.length))); t = (np.arange(n) + .5) / n * l.length; q = [o.project(l.interpolate(v)) for v in t]; P = np.array(l.coords); P = P if o.project(sg.Point(P[-1])) > o.project(sg.Point(P[0])) else P[::-1]; q = np.sort(q); R.append(dict(w, P=P, s=l.length, t=t, zu=np.interp(q, w['t'], w['zu']), zl=np.interp(q, w['t'], w['zl'])))
     return R
 
+def meet(W, bs):
+    """橋のたもとで終わる壁: 端の小さな折れを取り、まっすぐのばして橋の縁につなぐ"""
+    if not bs: return W
+    U = shapely.union_all([shapely.affinity.translate(b, -E0, -N0) for b in bs]); R = []
+    for w in W:
+        P = [np.array(p, float) for p in w['P']]; ch = False
+        for end in (0, 1):
+            Q = P if end else P[::-1]; e = Q[-1]
+            if sg.Point(e).distance(U) > 9 or len(Q) < 2: continue
+            k = len(Q) - 1; c = [(k, 0.)]
+            if len(Q) > 2:
+                l1 = np.hypot(*(Q[-1] - Q[-2])); l0 = np.hypot(*(Q[-2] - Q[-3])); d1, d0 = (Q[-1] - Q[-2]) / max(l1, 1e-6), (Q[-2] - Q[-3]) / max(l0, 1e-6)
+                if l1 < 12 and l0 > 6 and .2 < d1 @ d0 < .985: c.append((k - 1, l1))
+            for i, more in c[::-1]:
+                d = Q[i] - Q[i - 1]; n = np.hypot(*d)
+                if n < 2.5: continue
+                ray = sg.LineString([Q[i] - d / n * min(1.5, n / 2), Q[i] + d / n * (more + 9)]); h = ray.intersection(U.boundary)
+                if h.is_empty: continue
+                q = min(((g.x, g.y) for g in (h.geoms if hasattr(h, 'geoms') else [h]) if g.geom_type == 'Point'), key=lambda g: math.hypot(g[0] - ray.coords[0][0], g[1] - ray.coords[0][1]), default=None)
+                if q is None: continue
+                Q = Q[:i] + [np.array(q) + d / n * .1]; ch = True; break
+            P = Q if end else Q[::-1]
+        if not ch: R.append(w); continue
+        s = sg.LineString(P); o = sg.LineString(w['P'])
+        if s.length < 1: continue
+        n = max(2, int(math.ceil(s.length))); t = (np.arange(n) + .5) / n * s.length; q = np.sort([o.project(s.interpolate(v)) for v in t]); R.append(dict(w, P=np.array(P), s=s.length, t=t, zu=np.interp(q, w['t'], w['zu']), zl=np.interp(q, w['t'], w['zl'])))
+    return R
+
 def cell(a):
     """升目 1 つ分の壁を作って保存"""
     import buildings as BL
-    X, Y = a; f = f'{CD}/{X}_{Y}.pkl'; t0 = time.time(); os.makedirs(CD, exist_ok=True); FP = BL._fp(); ft = [FP['p'][k].buffer(.4) for k in FP['tree'].query(sg.box(X - 40, Y - 40, X + 290, Y + 290))]; W = dedupe(walls(X, Y, ft)); bx = sg.box(X - E0, Y - N0, X - E0 + 250, Y - N0 + 250); W = [q for w in W for q in clip(w, bx)]; bs = [b['poly'] for b in all_bridges() if b['poly'].intersects(sg.box(X, Y, X + 250, Y + 250))]
+    X, Y = a; f = f'{CD}/{X}_{Y}.pkl'; t0 = time.time(); os.makedirs(CD, exist_ok=True); FP = BL._fp(); ft = [FP['p'][k].buffer(.4) for k in FP['tree'].query(sg.box(X - 40, Y - 40, X + 290, Y + 290))]; W = meet(dedupe(walls(X, Y, ft)), [b['poly'] for b in all_bridges() if b['clear'] >= .8 and b['poly'].intersects(sg.box(X - 40, Y - 40, X + 290, Y + 290))]); bx = sg.box(X - E0, Y - N0, X - E0 + 250, Y - N0 + 250); W = [q for w in W for q in clip(w, bx)]; bs = [b['poly'] for b in all_bridges() if b['poly'].intersects(sg.box(X, Y, X + 250, Y + 250))]
     W = [w for w in W if not any(sg.LineString(w['P'] + O).within(b.buffer(-.8)) for b in bs)]; import pontneuf as PN; pickle.dump(dict(walls=W, rec=[r for w in W for r in record(w)] + PN.records().get((X, Y), [])), open(f, 'wb')); return X, Y, len(W), round(sum(w['s'] for w in W)), 'm', round(time.time() - t0, 1), 's'
 
 _CC = {}
