@@ -27,6 +27,46 @@ def when(m):
     if d.tzinfo: d = d.astimezone(D.timezone.utc)
     return d.hour + d.minute / 60 + 2., d.timetuple().tm_yday      # sunAt は夏時間（UTC+2）で数える
 
+def lab(pid, C, R, yaw, pit, n=160):
+    """切り出す範囲に写っている物の割合（街なみの写真の種類分け 0〜18）と、空の青さ"""
+    f_ = f"{PL.SEG}/{pid[:2]}/{pid}.png"; sg = cv2.imread(f_, cv2.IMREAD_UNCHANGED)
+    if sg is None: return None
+    W = PL.SEG_W; H = W // 2; full = np.full((H, W), 255, np.uint8); full[PL.SEG_Y0:PL.SEG_Y0 + PL.SEG_H] = sg; h = int(n / AR); f = n / 2 / math.tan(math.radians(HF / 2)); a, p = math.radians(yaw), math.radians(pit); fw = np.array([math.sin(a) * math.cos(p), math.cos(a) * math.cos(p), math.sin(p)]); rt = np.array([math.cos(a), -math.sin(a), 0]); up = np.cross(rt, fw)
+    x, y = np.meshgrid(np.arange(n) + .5 - n / 2, h / 2 - np.arange(h) - .5); d = fw * f + x[..., None] * rt + y[..., None] * up; u, v, _ = project_equirect(d.reshape(-1, 3) + C, C, R, W, H); l = full[np.clip(v.astype(int), 0, H - 1), u.astype(int) % W]; b = np.bincount(l, minlength=256)[:19] / len(l); return b
+
+def choose(R_, gap, cap):
+    """見比べる場所を選ぶ。名所のそばを先に、残りは街じゅうに散らす → [(写真の番号, 方位, 仰角, 題)]"""
+    import landmarks as LM; P = F.poses(); C = P['C']; ok = P['use'] & (P['w'] >= .7) & (np.hypot(C[:, 0] + E0 - PONT_NEUF[0], C[:, 1] + N0 - PONT_NEUF[1]) < R_ - 15); K = np.nonzero(ok)[0]; xy = C[K, :2]; rng = np.random.default_rng(5); got = []; out = []
+    good = lambda b: b is not None and b[[13, 14, 15, 16]].sum() < .07 and b[[11, 12, 17, 18]].sum() < .05 and b[8] < .45 and b[2] > .16 and .08 < b[10] < .62
+    val = lambda b: b[2] * 1.2 + b[10] * .4 - b[[13, 14, 15]].sum() * 5 - b[[11, 12, 17, 18]].sum() * 4 - max(0, b[8] - .2)
+    for q in LM.L:
+        x, y = q[3] - E0, q[4] - N0; d = np.hypot(xy[:, 0] - x, xy[:, 1] - y); r = min(q[5], 70); c = K[(d > max(14, r * .35)) & (d < r + 75)]; best = None
+        for i in rng.permutation(c)[:60]:
+            yaw = math.degrees(math.atan2(x - C[i, 0], y - C[i, 1])) % 360; b = lab(P['ids'][i], C[i], P['R'][i], yaw, 7)
+            if not good(b): continue
+            v = val(b) + (.15 if P['kind'][i] == 'X' else 0) - abs(math.hypot(x - C[i, 0], y - C[i, 1]) - r - 15) / 250
+            if best is None or v > best[0]: best = (v, i, yaw)
+        if best: out.append((best[1], best[2], 7., q[2])); got.append(C[best[1], :2])
+    n0 = len(out)
+    for i in rng.permutation(K):
+        if len(out) >= cap: break
+        if any(np.hypot(*(C[i, :2] - g)) < gap for g in got): continue
+        t = []
+        for a in (0, 180, 50, -50): yaw = (forward(P['R'][i]) + a) % 360; b = lab(P['ids'][i], C[i], P['R'][i], yaw, 6); t.append((val(b) - (.12 if a in (50, -50) else 0), yaw)) if good(b) else None
+        if t: v = max(t); out.append((int(i), v[1], 6., '')); got.append(C[i, :2])
+    print('compare', len(out), 'landmark', n0); return out
+
+def make_set(R_, dst, gap=170, cap=110, w=1280):
+    """cmp.json と cmp/<番号>.webp"""
+    P = F.poses(); M = PL.panos(); os.makedirs(dst + '/cmp', exist_ok=True); L = []; S = []; k = 0
+    for i, yaw, pit, cap_ in choose(R_, gap, cap):
+        m = M['M'][M['idx'][P['ids'][i]]]; pth = PL.get_pano(m, 'hd')
+        if not pth: continue
+        im = crop(pth, P['C'][i], P['R'][i], yaw, pit, w); h, day = when(m); top = im[:im.shape[0] // 3].reshape(-1, 3).astype(float); sk = top[top.mean(1) > 90]; br = float(np.median(sk[:, 0] / np.maximum(sk[:, 2], 1))) if len(sk) > 500 else 1.3; cl = .2 if br > 1.35 else .55 if br > 1.12 else .95
+        cr = {'X': '© IGN (Panoramax)', 'osm': '© barnes38 (Panoramax, CC BY-SA 4.0)'}.get(P['kind'][i], '© IGN / Panoramax'); cr += f" {str(m.get('t') or m.get('datetime') or m.get('date') or '')[:7]}"; S.append(cr) if cr not in S else None
+        cv2.imwrite(f'{dst}/cmp/{k}.webp', im, [cv2.IMWRITE_WEBP_QUALITY, 80]); c = P['C'][i]; L.append([int(round(c[0] * 100)), int(round(c[1] * 100)), int(round(c[2] * 100)), int(round(yaw * 100)), int(pit * 100), cap_, S.index(cr), int(round(min(20.3, max(7.5, h)) * 100)), day, int(cl * 100)]); k += 1
+    json.dump(dict(p=L, f=[HF, AR], s=S), open(dst + '/cmp.json', 'w'), ensure_ascii=False, separators=(',', ':')); print('cmp', len(L), sum(os.path.getsize(f'{dst}/cmp/{j}.webp') for j in range(k)) // 1024, 'KB')
+
 if __name__ == '__main__':
     P = F.poses(); K = PL.panos(); M = K['M']; ix = K['idx']; H = lambda i: PL.get_pano(M[ix[P['ids'][i]]], 'hd')
     if sys.argv[1] == 'qa':
@@ -41,3 +81,4 @@ if __name__ == '__main__':
             got.append(q[:2]); yaw = (forward(P['R'][i]) + rng.choice([0, 0, 180, 60, -60, 120])) % 360; h, day = when(M[ix[P['ids'][i]]]); cv2.imwrite(f'{out}_{len(L)}.jpg', crop(pth, P['C'][i], P['R'][i], yaw, 6, 960), [1, 90]); L.append([*np.round(q, 2).tolist(), round(yaw, 1), 6, round(min(20.5, max(7.5, h)), 2), day, P['ids'][i], P['kind'][i]])
             if len(L) == n: break
         json.dump(L, open(out + '.json', 'w')); print(json.dumps(L))
+    elif sys.argv[1] == 'set': make_set(float(sys.argv[2]), sys.argv[3], *map(float, sys.argv[4:5]))

@@ -64,15 +64,49 @@ def eave_width(w, bld, bx, by, res=.25):
     return 0.
 
 def complete(ims, covs, bands, zg):
-    """写真が欠けた所（車・木・人のうしろ）を、同じ壁の同じ高さの別の場所から写して埋める"""
+    """写真が欠けた所（車・木・人のうしろ）を埋める。壁の足元は、柱や扉が下まで続くように、すぐ上の模様を下へのばす。それ以外は、同じ壁の同じ高さの別の場所から写す"""
     import ground as GR
     d = 12.; H = [max(4, int(round((b['zt'] - b['zb']) * d))) for b in bands]; w = max(8, int(round(ims[0].shape[1] / bands[0]['D'] * d))); lo = np.vstack([cv2.resize(i, (w, h), interpolation=cv2.INTER_AREA) for i, h in zip(ims, H)]); cv = np.vstack([cv2.resize(c, (w, h), interpolation=cv2.INTER_LINEAR) for c, h in zip(covs, H)]).astype(np.float32) / 255
     z = np.concatenate([b['zt'] - (np.arange(h) + .5) / h * (b['zt'] - b['zb']) for b, h in zip(bands, H)]); gl = np.interp(np.arange(w), np.linspace(0, w, len(zg)), zg); above = z[:, None] > gl[None] - .05; hole = (cv < .5) & above; src = cv2.erode(((cv > .7) & above).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0; fr = hole.sum() / max(above.sum(), 1)
     if fr < .004 or src.sum() < 400: return ims, fr
-    hole = cv2.dilate(hole.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0; hole |= ~above; src &= ~hole; g = np.repeat((z[:, None] - np.minimum(gl, z.max())[None] * .0)[..., None].astype(np.float32), w, 1) if False else np.broadcast_to(z[:, None, None], (len(z), w, 1)).astype(np.float32); g = np.concatenate([g, g * 0, g * 0], -1); nn, _ = GR.fill_holes(np.log(lo.astype(np.float32) + 6), g, hole, src, gw=.8, levels=min(4, max(2, int(math.log2(max(8, min(lo.shape[:2])) / 12)))), iters=4); y0 = 0; o = []
-    for im, b, h in zip(ims, bands, H):
+    n = len(z); hole = cv2.dilate(hole.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0; hole |= ~above; down = np.full((n, w), -1, np.int32); L = np.log(lo.astype(np.float32) + 6).mean(-1); sg_ = np.zeros((n, w), bool)
+    # 足元: 幅 1 m ごとに、穴のすぐ上の、縦に変化の少ない帯をくり返す
+    low = np.zeros(w, int); bad = hole & above
+    for x in range(w):
+        ys = np.nonzero(above[:, x])[0]
+        if not len(ys): low[x] = n; continue
+        y = ys[-1]; g = 0; t = y + 1                                                       # 下から上へ。1 m 続けて写っている所まで
+        while y >= 0 and g < 9:
+            if bad[y, x]: t = y; g = 0
+            else: g += 1
+            if z[y] - gl[x] > 3.4: break
+            y -= 1
+        low[x] = t - (2 if t <= ys[-1] else 0)
+    k = max(1, int(round(w / 12.))); e = np.linspace(0, w, k + 1).astype(int)
+    for a, b in zip(e[:-1], e[1:]):
+        a_, b_ = max(0, a - 1), min(w, b + 1); t = int(low[a_:b_].min()); ht = z[min(max(t, 0), n - 1)] - gl[a:b].mean()
+        if t >= n or not bad[max(t, 0):, a:b].any(): continue
+        if ht > 2.7 or t < 6: continue
+        best = None
+        for hs in (4, 5, 6, 8):
+            for y1 in range(t, max(hs, t - 12), -1):
+                q = L[y1 - hs:y1, a:b]
+                if hole[y1 - hs:y1, a:b].mean() > .12: continue
+                v = np.abs(np.diff(q, axis=0)).mean() * 1.5 + np.abs(q[0] - q[-1]).mean() + np.abs(q[0] - L[max(t - 1, 0), a:b]).mean() * .7 + (t - y1) * .004 - hs * .004
+                if best is None or v < best[0]: best = (v, y1, hs)
+        if best is None: continue
+        _, y1, hs = best; r = np.arange(t, n); sy = y1 - hs + (r - t) % hs; down[t:n, a:b] = sy[:, None] * w + np.arange(a, b)[None]; sg_[t:n, a:b] = True
+    hole |= sg_; src &= ~hole; g = np.broadcast_to(z[:, None, None], (n, w, 1)).astype(np.float32); g = np.concatenate([g, g * 0, g * 0], -1); rest = hole & ~sg_ & above
+    if rest.any() and src.sum() > 200: nn, _ = GR.fill_holes(np.log(lo.astype(np.float32) + 6), g, hole, src, gw=.8, levels=min(4, max(2, int(math.log2(max(8, min(lo.shape[:2])) / 12)))), iters=4)
+    else: nn = np.full((n, w), -1, np.int32)
+    nn = np.where(sg_, down, nn); y0 = 0; o = []; st = np.r_[0, np.cumsum(H)]
+    for bi, (im, b, h) in enumerate(zip(ims, bands, H)):
         hh, ww = im.shape[:2]; f = hh / h; fx = ww / w; ys, xs = np.mgrid[0:hh, 0:ww]; ly = np.minimum((ys / f).astype(int), h - 1); lx = np.minimum((xs / fx).astype(int), w - 1); q = nn[ly + y0, lx]; m = q >= 0; sy = (q // w - y0) + (ys / f - ly); sx = q % w + (xs / fx - lx); r = im.copy(); inb = m & (sy >= 0) & (sy < h)
-        t = cv2.remap(im, (sx * fx).astype(np.float32), (sy * f).astype(np.float32), cv2.INTER_NEAREST, borderMode=cv2.BORDER_REPLICATE); al = cv2.GaussianBlur(np.where(inb, 1, 0).astype(np.float32), (0, 0), max(1, .06 * b['D'])); al = np.where(inb, np.clip(al * 2 - .6, 0, 1), 0)[..., None]; o.append((im * (1 - al) + t * al).astype(np.uint8)); y0 += h
+        t = cv2.remap(im, (sx * fx).astype(np.float32), (sy * f).astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        if (m & ~inb).any() and bi > 0:                                                    # 写し元が上の帯（細かさのちがう絵）にある時
+            p, hp = ims[bi - 1], H[bi - 1]; sy2 = (q // w - st[bi - 1]) + (ys / f - ly); k2 = m & ~inb & (sy2 >= 0) & (sy2 < hp)
+            if k2.any(): t2 = cv2.remap(p, (sx * p.shape[1] / w).astype(np.float32), (sy2 * p.shape[0] / hp).astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE); t = np.where(k2[..., None], t2, t); inb |= k2
+        al = cv2.GaussianBlur(np.where(inb, 1, 0).astype(np.float32), (0, 0), max(1, .06 * b['D'])); al = np.where(inb, np.clip(al * 2 - .6, 0, 1), 0)[..., None]; o.append((im * (1 - al) + t * al).astype(np.uint8)); y0 += h
     return o, fr
 
 def to_local(wl):

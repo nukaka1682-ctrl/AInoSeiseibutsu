@@ -157,13 +157,14 @@ def calib(cells):
         a.append(float(s)); b.append(float(o))
     json.dump(dict(a=a, b=b), open(sun.SD + '/calib.json', 'w')); print('calib', np.round(a, 3), np.round(b, 3), 'n', len(U), 'resid', round(float(np.median(e)), 3))
 
-def reference(p, h):
+def reference(p, h, mp=None, mh=None):
     """影のない、車のない「大きな濃淡」の見本。戻り値: 見本、確かさ、それぞれの写真の一時的な物の度合い"""
     cp = p['base'] * (1 - .8 * p['m']); ch = h['base'] * (1 - .8 * h['m']) * (1 - .9 * h['near']) * .7; s = .5 / RL; lp, wp = nblur(p['Lc'], p['base'] + 1e-3, s); lh, wh = nblur(h['Lc'], h['base'] + 1e-3, s); w = cp + ch; mix = (lp * cp[..., None] + lh * ch[..., None]) / np.maximum(w, 1e-3)[..., None]
     from scipy.ndimage import distance_transform_edt
     q = mix[tuple(distance_transform_edt(w < .05, return_distances=False, return_indices=True))]; bgm = np.stack([T.big_median(q[..., j], int(6 / RL)) for j in range(3)], -1); bgm = gb(bgm, 2)
     fp, _ = nblur(p['Lc'], p['base'] + 1e-3, 1.1); fh, _ = nblur(h['Lc'], h['base'] + 1e-3, 1.1); K = np.ones((3, 3), np.uint8); lo, hi = cv2.erode(fh, K), cv2.dilate(fh, K); d = np.maximum(np.maximum(lo - fp, fp - hi), 0).max(-1); both = (p['base'] > 0) & (h['base'] > 0) & (h['near'] < .5); D = np.clip((d - .10) / .16, 0, 1) * both; ep, eh = np.abs(fp - bgm).max(-1), np.abs(fh - bgm).max(-1)
     tp = D * np.clip((ep - eh) / .12 + .5, 0, 1); th = D * np.clip((eh - ep) / .12 + .5, 0, 1); f = lambda t: np.clip(cv2.dilate(gb(t.astype(np.float32), 1.2), np.ones((3, 3), np.uint8)) * 1.6, 0, 1); tp, th = f(tp), f(th); tp[p['base'] == 0] = 0; th[h['base'] == 0] = 0
+    if mp is not None: tp, th = np.maximum(tp, mp), np.maximum(th, mh)
     cp, ch = cp * (1 - .97 * tp), ch * (1 - .97 * th); bt = np.minimum(cp, ch); dl = (gb((lp - lh) * bt[..., None], 8 / RL) / (gb(bt, 8 / RL) + .02)[..., None]).astype(np.float32); h['Lc'] = h['Lc'] + dl; w = cp + ch; mix = (p['Lc'] * cp[..., None] + h['Lc'] * ch[..., None]); R = gb(mix, SL) / np.maximum(gb(w, SL), 1e-4)[..., None]; return R, np.clip(gb(w, SL) * 2, 0, 1), tp, th, bgm
 
 _so = None
@@ -179,7 +180,7 @@ def cell(X, Y, n, dbg=None):
     t0 = time.time(); B, _, _ = FR.charts_of(X, Y); P = F.poses(); c = P['C']; M = PL.panos(); k = np.nonzero((np.abs(c[:, 0] + E0 - X - 125) < 138) & (np.abs(c[:, 1] + N0 - Y - 125) < 138) & P['use'])[0]
     x0, y1 = X - MG - E0, Y + 250 + MG - N0; S = geometry(X, Y, B); ft = S['ft'] > 0
     with ThreadPoolExecutor(8) as ex, Pool(n, init, (X, Y)) as pool:
-        fu = [ex.submit(PL.get_pano, M['M'][M['idx'][P['ids'][i]]], 'sd') for i in k]; fv = pool.map_async(one_low, k.tolist(), chunksize=4); p = aerial('pcrs', X, Y, S); h = aerial('hr', X, Y, S); R, wr, tp, th, bgm = reference(p, h); V = [v for v in fv.get() if v is not None]; t1 = time.time()
+        fu = [ex.submit(PL.get_pano, M['M'][M['idx'][P['ids'][i]]], 'sd') for i in k]; fv = pool.map_async(one_low, k.tolist(), chunksize=4); p = aerial('pcrs', X, Y, S); h = aerial('hr', X, Y, S); import cars as CS; mk_ = lambda q, k: cv2.dilate(np.clip((CS.mask(k, X, Y, q, S) - .5) / .25, 0, 1).astype(np.float32), np.ones((3, 3), np.uint8)); mp, mh = mk_(p, 'pcrs'), mk_(h, 'hr'); R, wr, tp, th, bgm = reference(p, h, mp, mh); V = [v for v in fv.get() if v is not None]; t1 = time.time()
         for v in V: v['L'] = np.log(v['a'].astype(np.float32) + 6); v['c'] = int(round((v['x0'] - x0) / RL)); v['r0'] = int(round((y1 - v['y1']) / RL)); c0, r0, nn = v['c'], v['r0'], v['n']; a0, a1, e0, e1 = max(0, c0), min(N, c0 + nn), max(0, r0), min(N, r0 + nn); v['sg'] = np.s_[e0:e1, a0:a1]; v['sl'] = np.s_[e0 - r0:e1 - r0, a0 - c0:a1 - c0]
         V = [v for v in V if (v['ok'] > .5).sum() > 40 and v['sg'][0].stop > v['sg'][0].start and v['sg'][1].stop > v['sg'][1].start]; nv = len(V)
         # 360° 写真の明るさ: 航空写真の見本と、写真どうしの重なりから

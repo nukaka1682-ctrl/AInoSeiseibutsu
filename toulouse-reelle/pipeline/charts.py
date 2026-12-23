@@ -20,7 +20,7 @@ def load_cells(X, Y, m=1):
             p = f'{OUT}/civ/{X + 250 * i}_{Y + 250 * j}.pkl'                      # 護岸・橋の壁（civil.py）
             if os.path.exists(p):
                 for k, r in enumerate(pickle.load(open(p, 'rb'))['rec']): r['key'] = (X + 250 * i, Y + 250 * j, 'c', k); r['own'] = (i == 0 and j == 0); R.append(r)
-    return R
+    import ruin as RU; return [r for r in R if not RU.hit(r)]
 
 def normal(r):
     q = np.roll(r, -1, 0); c = np.cross(r - r[0], q - r[0]).sum(0); a = np.linalg.norm(c); return c / max(a, 1e-9), a / 2

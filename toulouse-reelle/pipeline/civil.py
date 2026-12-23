@@ -60,6 +60,8 @@ def water_level(x0, y0, x1, y1, m=60):
         else:                                                               # 点のない小さな水面: まわりの地面の低い方
             e = cv2.dilate(k, np.ones((7, 7), np.uint8)) & ~k & 1; t = g[(e > 0) & np.isfinite(g)]; z = np.full((H, W), (np.percentile(t, 12) if len(t) else np.nanmedian(g)) - .15, np.float32)
         Z = np.where(k > 0, z, Z); M |= k
+    import ruin as RU; g_ = shapely.affinity.translate(RU.GAP, E0, N0)
+    if g_.intersects(bx): k = fill_poly(g_, a[0], a[3], r, H, W); Z = np.where((k > 0) & (M == 0), RU.WL + H0, Z).astype(np.float32); M |= k     # 昔の橋のアーチの下も水面
     c = int(m / r); return Z[c:-c, c:-c], M[c:-c, c:-c]
 
 # ---------------------------------------------------------------- 高い段差をたどって壁にする
@@ -405,7 +407,7 @@ def water(bx):
 def sides(bx):
     """橋の側面・欄干・底 → [(V (4,3), 横 m, 高さ m, 種類)], 落ちないための線 [(x0, y0, x1, y1, z)]。
     種類 100 コンクリート 101 石の胸壁 102 柵 103 鉄の桁 105 切り石 106 れんがの天井 107 抜き穴の中（奥ほど暗い）"""
-    import pontneuf as PN; R = PN.solid(bx); GD = PN.guards(bx); X0 = sg.box(*bx)
+    import pontneuf as PN; import ruin as RU; R = PN.solid(bx) + RU.faces(bx); GD = PN.guards(bx); X0 = sg.box(*bx)
     for b in all_bridges():
         if b['clear'] < 1.2 or b.get('special'): continue
         g = local(b)

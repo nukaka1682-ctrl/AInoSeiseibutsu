@@ -58,7 +58,7 @@ def two(r):
 
 if __name__ == '__main__':
     # 引数: 並列数 [中心 E, N, 半径]。範囲を付けると、その中だけを計算して final.json に足す
-    P = PL.panos(); R = [json.loads(l) for l in open(PR.F1)]; R = list({r['id']: r for r in R if 'err' not in r}.values()); F = {}; fo = PR.PD + '/final.json'
+    P = PL.panos(); R = [json.loads(l) for l in open(PR.F1) if l.endswith('}\n')]; R = list({r['id']: r for r in R if 'err' not in r}.values()); F = {}; fo = PR.PD + '/final.json'
     if len(sys.argv) > 4:
         cx, cy, rr = map(float, sys.argv[2:5]); R = [r for r in R if np.hypot(P['x'][P['idx'][r['id']]] - cx, P['y'][P['idx'][r['id']]] - cy) < rr]
         if os.path.exists(fo): F = json.load(open(fo))
