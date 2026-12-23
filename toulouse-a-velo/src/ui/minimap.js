@@ -71,7 +71,7 @@ export class MapRenderer {
       for (const r of roads) {
         const car = CAR_ROADS.has(r.type) || r.type === 'pedestrian' || r.type === 'living_street' || r.type === 'service';
         if (!car) continue;
-        ctx.strokeStyle = pass ? (r.type === 'pedestrian' || r.type === 'living_street' ? COLORS.plaza : COLORS.road) : COLORS.roadCase;
+        ctx.strokeStyle = pass ? (r.type === 'pedestrian' || (r.type === 'living_street' && !r.asphalt) ? COLORS.plaza : COLORS.road) : COLORS.roadCase;
         ctx.lineWidth = Math.max(1.2, r.width * this.scale) + (pass ? 0 : 1.6);
         line(r.pts);
         ctx.stroke();

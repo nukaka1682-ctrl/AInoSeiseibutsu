@@ -107,7 +107,7 @@ for (let v of views) {
       const a = P.project(v.cam.posLL[0], v.cam.posLL[1]), b = P.project(v.cam.lookLL[0], v.cam.lookLL[1]);
       v.cam.pos = [a[0], v.cam.posLL[2], a[1]];
       v.cam.look = [b[0], v.cam.lookLL[2], b[1]];
-      if (!v.cam.deck) v.cam.ground = true;
+      if (!v.cam.deck && !v.cam.under) v.cam.ground = true;
       if (v.x == null && !v.lm && !v.street) [v.x, v.z] = a;
     }
     return v;
@@ -171,6 +171,11 @@ for (let v of views) {
         const at = ([r, u, f]) => [b.x + fz * -r + fx * f, b.y + u, b.z + fx * r + fz * f];
         c.position.set(...at(cam.pos));
         c.lookAt(...at(cam.look));
+      } else if (cam.under) {
+        // under: 台の下の地下道の中（路面からの高さ）
+        const g = (x, z) => s.world.spawnY(x, z, 'under');
+        c.position.set(cam.pos[0], cam.pos[1] + g(cam.pos[0], cam.pos[2]), cam.pos[2]);
+        c.lookAt(cam.look[0], cam.look[1] + g(cam.look[0], cam.look[2]), cam.look[2]);
       } else if (cam.ground || cam.deck) {
         // ground: y は地面（岸壁の上の歩道の板を含む）からの高さ（写真と同じ目の高さで撮る）
         // deck: 橋の上（いちばん上の橋面）からの高さ

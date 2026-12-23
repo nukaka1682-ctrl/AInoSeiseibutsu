@@ -28,7 +28,7 @@ import { ASHLAR } from './textures.js';
 import { pitchKind, pitchLines, photoSurfaceFor, trackParts } from './pitches.js';
 import { buildFarTerrain, createTerrainMaterials, splitGeometry, TERRAIN_ORDER } from './terrainmesh.js';
 import { conditionRoads, despike, sharpenQuays, sinkRiverBeds, SMOOTH_ZONES, smoothZones, WALK_DEF } from './terraincond.js';
-import { fillManualHeights, flattenManualQuays, linkQuayEnds, manualChains, manualLawns, nearManualQuay, quayChains, quaySegments } from './quays.js';
+import { MANUAL_QUAYS, fillManualHeights, flattenManualQuays, linkQuayEnds, manualChains, manualLawns, nearManualQuay, quayChains, quaySegments } from './quays.js';
 import { buildMetroEntrances, chooseEntrances, createMetroMaterials, fillMetroPits, orientRamps, projectEntrances, writeEntranceMasks } from './metro.js';
 
 export const ORDER = {
@@ -613,8 +613,10 @@ export function roadStyle(road) {
   const loose = /^(gravel|fine_gravel|compacted|dirt|ground|earth|grass|sand|pebblestone|unpaved)$/.test(s);
   // 自転車道: トゥールーズは赤茶色の舗装（ユーザーの写真 6・33。灰色のアスファルトのテクスチャに掛けて赤茶に見える色）
   if (t === 'cycleway') return { order: ORDER.cycleway, tex: 'asphalt', color: [2.05, 0.8, 0.6] };
-  // 旧市街の外の名前のない歩行者の道（parse.js の markPlainPedestrian）: 歩道と同じアスファルトか、砂利
-  if (t === 'pedestrian' && road.plainPed) return loose ? { order: ORDER.pedestrian, tex: 'gravel', color: c3('#ffffff') } : { order: ORDER.pedestrian, tex: 'sidewalk', color: c3('#efebe5') };
+  // 旧市街の外の歩行者の道（parse.js の markPlainPedestrian）: 歩道と同じアスファルトか、砂利か、白っぽいコンクリート
+  if (t === 'pedestrian' && road.plainPed) return loose ? { order: ORDER.pedestrian, tex: 'gravel', color: c3('#ffffff') } : { order: ORDER.pedestrian, tex: 'sidewalk', color: s === 'concrete' ? [1.85, 1.82, 1.74] : c3('#efebe5') };
+  // 団地・病院・大学・駐車場の中の「関係者のみ通行」の道（parse.js の markAsphaltAccess）
+  if (t === 'living_street' && road.asphalt) return { order: ORDER.service, tex: 'asphalt', color: c3('#e6e6e6') };
   if (t === 'pedestrian' || t === 'living_street') return { order: ORDER.pedestrian, tex: 'paving', color: c3('#ffffff') };
   if (t === 'footway' || t === 'path' || t === 'bridleway' || t === 'track' || t === 'steps') {
     if (loose) return { order: ORDER.footway, tex: 'gravel', color: c3('#ffffff') };
@@ -750,6 +752,10 @@ const QUAY_PARAPET = 1.0; // 岸壁の上のレンガの手すり壁の高さ（
 // アレーヌの駅前の切り通しの擁壁は淡いコンクリート（航空写真）
 const STONE_QUAYS = [[43.598547, 1.437515, 55], [43.59360, 1.41908, 40]];
 const STONE_QUAY = c3('#c6bca8', 1.16);
+// 橋のたもとの大通りの台（quays.js の coping）のレンガ: 1 色の、くすんだ灰茶（写真帖 J08-220・425・K08-314・315 の壁の色の比
+// 1 : 0.85 : 0.76）。上の手すり壁は少し赤い
+export const PLATFORM_BRICK = c3('#ac9d8f', 1.16);
+const PLATFORM_CAP = c3('#ab9284', 1.12);
 export function buildQuayWalls(list, mats, proj = null) {
   const stoneDiscs = proj ? STONE_QUAYS.map(([lat, lon, r]) => [...proj.project(lat, lon), r]) : [];
   const stoneAt = (x, z) => stoneDiscs.some(([cx, cz, r]) => Math.hypot(x - cx, z - cz) < r);
@@ -787,7 +793,7 @@ export function buildQuayWalls(list, mats, proj = null) {
     // 射影から）。us・vs: テクスチャの横・縦の 1 m あたり
     const stone = q.stone || stoneAt((ax + bx) / 2, (az + bz) / 2), us = stone ? 1 / ASHLAR.u : 0.25, vs = stone ? 1 / ASHLAR.v : 0.25;
     const uo = stone ? ((ax * (bx - ax) + az * (bz - az)) / (L || 1)) * us : 0, vo = stone ? h0 * vs : 0, sw = stone ? ash : w;
-    const brick = stone ? STONE_QUAY : BANK.brickA.map((c, j) => c * (1 - t) + BANK.brickB[j] * t);
+    const brick = stone ? STONE_QUAY : q.coping ? PLATFORM_BRICK : BANK.brickA.map((c, j) => c * (1 - t) + BANK.brickB[j] * t), cap = q.coping && !stone ? PLATFORM_CAP : brick;
     // 端の点の向き（手すり壁の厚さは壁の面に垂直に保つので、向きの違いの分だけ 1.6 倍まで伸ばす）
     const [aex, aez] = dirAt(ax, az) || [nx, nz], [bex, bez] = dirAt(bx, bz) || [nx, nz];
     const am = Math.min(1.6, 1 / Math.max(0.3, aex * nx + aez * nz)), bm = Math.min(1.6, 1 / Math.max(0.3, bex * nx + bez * nz));
@@ -807,11 +813,14 @@ export function buildQuayWalls(list, mats, proj = null) {
       continue;
     }
     const hq = q.gap ?? h0, dv = (hq - h0) * vs;
-    sw.quad([ax, hq, az], [bx, hq, bz], [bx, tb, bz], [ax, ta, az], [nx, 0, nz], [uo, vo + dv], [uo + L * us, vo + dv], [uo + L * us, vo + (hb + P) * vs], [uo, vo + (ha + P) * vs], brick);
+    if (q.coping && P > 0 && !stone) {
+      sw.quad([ax, hq, az], [bx, hq, bz], [bx, bt, bz], [ax, at, az], [nx, 0, nz], [0, dv], [L * us, dv], [L * us, hb * vs], [0, ha * vs], brick);
+      sw.quad([ax, at, az], [bx, bt, bz], [bx, tb, bz], [ax, ta, az], [nx, 0, nz], [0, ha * vs], [L * us, hb * vs], [L * us, (hb + P) * vs], [0, (ha + P) * vs], cap);
+    } else sw.quad([ax, hq, az], [bx, hq, bz], [bx, tb, bz], [ax, ta, az], [nx, 0, nz], [uo, vo + dv], [uo + L * us, vo + dv], [uo + L * us, vo + (hb + P) * vs], [uo, vo + (ha + P) * vs], brick);
     // 手すり壁の内側の面と上面（厚さ 0.45 m、レンガの笠）
     const T = 0.45, pax = ax - anx * T, paz = az - anz * T, pbx = bx - bnx * T, pbz = bz - bnz * T;
-    if (P > 0) sw.quad([pbx, bt, pbz], [pax, at, paz], [pax, ta, paz], [pbx, tb, pbz], [-nx, 0, -nz], [0, 0], [L * us, 0], [L * us, P * vs], [0, P * vs], brick);
-    if (P > 0) sw.quad([ax, ta, az], [pax, ta, paz], [pbx, tb, pbz], [bx, tb, bz], [0, 1, 0], [uo, 0], [uo, T * vs], [uo + L * us, T * vs], [uo + L * us, 0], brick.map((c) => c * (stone ? 0.95 : 0.85)));
+    if (P > 0) sw.quad([pbx, bt, pbz], [pax, at, paz], [pax, ta, paz], [pbx, tb, pbz], [-nx, 0, -nz], [0, 0], [L * us, 0], [L * us, P * vs], [0, P * vs], cap);
+    if (P > 0) sw.quad([ax, ta, az], [pax, ta, paz], [pbx, tb, pbz], [bx, tb, bz], [0, 1, 0], [uo, 0], [uo, T * vs], [uo + L * us, T * vs], [uo + L * us, 0], cap.map((c) => c * (stone ? 0.95 : 0.85)));
     // coping: 手すり壁の上の淡い笠石と、その下（上の段の高さ）の少し出たレンガの帯（写真帖 J08-303・304・425・K08-306〜315:
     // 橋のたもとの大通りの台）。足元の石積みの帯はない
     if (q.coping && P > 0) {
@@ -846,6 +855,7 @@ export function buildQuayWalls(list, mats, proj = null) {
     }
   }
   writeQuayFittings(w, list.filter((q) => !q.concrete && !q.coping));
+  if (proj) writePlatformPosts(ash, list.filter((q) => q.coping), proj);
   writeWallRailings(w, list.filter((q) => q.railing));
   const g = new THREE.Group();
   g.name = 'quay-walls';
@@ -857,6 +867,37 @@ export function buildQuayWalls(list, mats, proj = null) {
     g.add(m);
   }
   return g;
+}
+
+// 台の壁の石の付け柱（幅 1 m、壁から 0.1 m 出て、足元から手すり壁の下の帯まで）と、角の石の柱（0.95 m 角。手すり壁より 0.35 m 高く、
+// 笠石が載る）。MANUAL_QUAYS の pilasters・piers（写真帖 J08-303・425）
+function writePlatformPosts(w, list, proj) {
+  const box = (o, u, n, hw, d0, d1, y0, y1, color) => { // u: 壁に沿う向き、n: 表の向き
+    const V = (m, d, y) => [o[0] + u[0] * m + n[0] * d, y, o[1] + u[1] * m + n[1] * d];
+    const f = (no, uv, ...p) => w.quad(...p, no, ...p.map(uv), color), s = (v) => (v[0] * u[0] + v[2] * u[1]) / ASHLAR.u, t = (v) => (v[0] * n[0] + v[2] * n[1]) / ASHLAR.u;
+    f([n[0], 0, n[1]], (v) => [s(v), v[1] / ASHLAR.v], V(-hw, d1, y0), V(hw, d1, y0), V(hw, d1, y1), V(-hw, d1, y1));
+    f([-n[0], 0, -n[1]], (v) => [s(v), v[1] / ASHLAR.v], V(-hw, d0, y0), V(hw, d0, y0), V(hw, d0, y1), V(-hw, d0, y1));
+    for (const sg of [-1, 1]) f([u[0] * sg, 0, u[1] * sg], (v) => [t(v), v[1] / ASHLAR.v], V(hw * sg, d0, y0), V(hw * sg, d1, y0), V(hw * sg, d1, y1), V(hw * sg, d0, y1));
+    f([0, 1, 0], (v) => [s(v), t(v)], V(-hw, d0, y1), V(hw, d0, y1), V(hw, d1, y1), V(-hw, d1, y1));
+  };
+  for (const m of MANUAL_QUAYS) {
+    for (const [ll, pier] of [...(m.pilasters || []).map((p) => [p, false]), ...(m.piers || []).map((p) => [p, true])]) {
+      const [x, z] = proj.project(...ll);
+      let best = null;
+      for (const q of list) {
+        const h = closestOnSegment(x, z, q.ax, q.az, q.bx, q.bz);
+        if (h.d2 < (best?.d2 ?? 4)) best = { ...h, q };
+      }
+      if (!best) continue;
+      const { q, t } = best, L = Math.hypot(q.bx - q.ax, q.bz - q.az) || 1, u = [(q.bx - q.ax) / L, (q.bz - q.az) / L], n = [q.nx, q.nz];
+      const o = [q.ax + (q.bx - q.ax) * t, q.az + (q.bz - q.az) * t], top = q.at + (q.bt - q.at) * t, bot = q.ab + (q.bb - q.ab) * t - 0.4;
+      if (!pier) box(o, u, n, 0.5, 0, 0.1, bot, top - 0.13, STONE_QUAY);
+      else {
+        box(o, u, n, 0.47, -0.7, 0.25, bot, top + 1.3, STONE_QUAY);
+        box(o, u, n, 0.57, -0.8, 0.35, top + 1.3, top + 1.48, STONE_QUAY.map((c) => c * 1.06));
+      }
+    }
+  }
 }
 
 // 壁の上の低い縁に立つ鉄の手すり（MANUAL_QUAYS の railing。続く線分をつないで、柱の間隔をそろえる）

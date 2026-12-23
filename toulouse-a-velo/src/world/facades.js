@@ -12,10 +12,10 @@
 import * as THREE from 'three';
 import { mulberry32 } from '../geo.js';
 
-export const FACADE_STYLES = 19;
+export const FACADE_STYLES = 20;
 // haussmann: 19 世紀末の切り石の建物（Rue d'Alsace-Lorraine・Rue de Metz）。2 階と 5 階（上の階の 2 段目と 5 段目）は
 // 通しのバルコニーのセル（haussmannFilant。シェーダーで差し替える。様式としては選ばない）
-export const STYLE = { brickStone: 0, brickShutters: 1, ochre: 2, taupe: 3, salmon: 4, cream: 5, modern: 6, rose: 7, arcade: 8, haussmann: 9, haussmannFilant: 10, residence: 11, whiteModern: 12, glass: 13, brickGrid: 14, faubourg: 15, whiteHome: 16, pavillon: 17, pavillonWarm: 18 };
+export const STYLE = { brickStone: 0, brickShutters: 1, ochre: 2, taupe: 3, salmon: 4, cream: 5, modern: 6, rose: 7, arcade: 8, haussmann: 9, haussmannFilant: 10, residence: 11, whiteModern: 12, glass: 13, brickGrid: 14, faubourg: 15, whiteHome: 16, pavillon: 17, pavillonWarm: 18, brickModern: 19 };
 
 const W = 1024, CELL = 256, BAYW = 256;
 
@@ -53,6 +53,9 @@ const STYLES = [
   // 淡い黄色〜ベージュの家は木の鎧戸
   { wall: 'plaster', plaster: '#e9e5dc', trim: 'none', shutters: ['#f3f2ed', '#e7e5dd', '#9c7c60', '#eceae3'], panes: 2, balcony: [0, 0, 0, 0], band: 'none', pavillon: true, roller: true, door: '#6a5a4a', shop: '#3a4046' },
   { wall: 'plaster', plaster: '#e4d5ae', trim: 'none', shutters: ['#8c6c52', '#f1efe9', '#7f8b7d', '#a88868'], panes: 2, balcony: [0, 0, 0, 0], band: 'none', pavillon: true, door: '#5a4636', shop: '#3a4046' },
+  // 1985 年以降のレンガ色の集合住宅（写真帖 K08-302・315 Rue Robert Champeaux・L07-215・J12-534・N09-132・I07-376）: 目地の目立たない
+  // サーモン色がかった赤いレンガの平らな壁、床まである縦長の窓と淡い灰色の手すり、2 ベイ続きの引っ込んだベランダに白い床板と腰壁
+  { wall: 'plaster', plaster: '#c27a63', courses: true, trim: 'none', shutters: null, panes: 1, balcony: [0, 0, 0, 0], band: 'none', modern: true, loggia: true, door: '#3c4246', shop: '#353b3f' },
 ];
 
 function canvas(w, h) {
@@ -134,6 +137,16 @@ function plasterFill(ctx, x0, y0, w, h, color, rnd, ashlar = false) {
 function wallFill(ctx, x0, y0, w, h, st, rnd) {
   if (st.wall === 'brick') brickFill(ctx, x0, y0, w, h, st, rnd);
   else plasterFill(ctx, x0, y0, w, h, st.plaster, rnd, st.wall === 'stone');
+  if (!st.courses) return;
+  // 目地の目立たない化粧レンガ: 7.5 cm の段の細い筋と、少し色の違うレンガ
+  for (let y = y0, i = 0; y < y0 + h; y += 5.5, i++) {
+    ctx.fillStyle = 'rgba(96,44,30,0.13)';
+    ctx.fillRect(x0, y, w, 1);
+    for (let k = 0; k < 14; k++) {
+      ctx.fillStyle = rnd() < 0.5 ? 'rgba(110,40,22,0.10)' : 'rgba(255,214,190,0.10)';
+      ctx.fillRect(x0 + Math.floor(rnd() * (w / 16)) * 16 + (i % 2) * 8, y + 1, 16, 4.5);
+    }
+  }
 }
 
 const STONE = '#e6dac2', STONE_DARK = '#cbbd9f', BRICK_TRIM = ['#ad5c43', '#a1543e', '#b6654a', '#a8583f'];
@@ -563,9 +576,83 @@ function curtainWall(ctx, rnd, ground) {
   }
 }
 
+// 床まである縦長の窓（白い枠、外に淡い灰色の縦棒の手すり）
+function tallWindow(ctx, x, w, top, bottom, rnd) {
+  ctx.fillStyle = 'rgba(40,20,14,0.35)';
+  ctx.fillRect(x - 3, top - 4, w + 6, 4);
+  ctx.fillStyle = '#e4e2dc';
+  ctx.fillRect(x, top, w, bottom - top);
+  glass(ctx, x + 5, top + 5, w - 10, bottom - top - 8, rnd, rnd() < 0.5);
+  if (w > 80) {
+    ctx.fillStyle = '#e4e2dc';
+    ctx.fillRect(x + w / 2 - 3, top, 6, bottom - top);
+  }
+  ctx.fillStyle = '#d9d6cf';
+  ctx.fillRect(x - 5, bottom, w + 10, 6);
+  ctx.fillStyle = 'rgba(0,0,0,0.22)';
+  ctx.fillRect(x - 5, bottom + 6, w + 10, 2);
+  const y = bottom - 74;
+  ctx.fillStyle = '#b9bfc1';
+  ctx.fillRect(x - 3, y, w + 6, 4);
+  ctx.fillRect(x - 3, bottom - 8, w + 6, 3);
+  for (let k = x - 2; k <= x + w; k += 8) ctx.fillRect(k, y, 2.5, 70);
+}
+
+// 1985 年以降のレンガ色の集合住宅の 1 フロア（brickModern）: 縦長の窓・2 ベイ続きの引っ込んだベランダ・横長の窓
+function brickModernFloor(ctx, rnd) {
+  // 階の境の細い溝
+  ctx.fillStyle = 'rgba(70,28,16,0.4)';
+  ctx.fillRect(0, CELL - 3, W, 3);
+  ctx.fillStyle = 'rgba(255,220,200,0.12)';
+  ctx.fillRect(0, 0, W, 2);
+  tallWindow(ctx, 92, 66, 40, 238, rnd);
+  // ベランダ: 奥の淡い壁と引き違いの窓（上は床板の影で暗い）、白い床板と腰壁
+  const x = BAYW + 34, w = BAYW * 2 - 68, top = 14, floor = CELL - 14;
+  ctx.fillStyle = '#b3a797';
+  ctx.fillRect(x, top, w, floor - top);
+  for (const [gx, gw] of [[x + 26, 168], [x + w - 194, 168]]) {
+    ctx.fillStyle = '#e4e2dc';
+    ctx.fillRect(gx, 52, gw, floor - 52);
+    glass(ctx, gx + 6, 58, gw / 2 - 9, floor - 58, rnd, rnd() < 0.5);
+    glass(ctx, gx + gw / 2 + 3, 58, gw / 2 - 9, floor - 58, rnd, rnd() < 0.5);
+  }
+  const g = ctx.createLinearGradient(0, top, 0, floor);
+  g.addColorStop(0, 'rgba(22,18,16,0.78)');
+  g.addColorStop(0.4, 'rgba(22,18,16,0.45)');
+  g.addColorStop(1, 'rgba(22,18,16,0.25)');
+  ctx.fillStyle = g;
+  ctx.fillRect(x, top, w, floor - top);
+  ctx.fillStyle = 'rgba(22,18,16,0.5)';
+  ctx.fillRect(x, top, 12, floor - top);
+  ctx.fillRect(x + w / 2 - 5, top, 10, floor - top);
+  const py = floor - 78;
+  ctx.fillStyle = '#ece9e2';
+  ctx.fillRect(x - 10, py, w + 20, 92);
+  ctx.fillStyle = 'rgba(255,255,255,0.5)';
+  ctx.fillRect(x - 10, py, w + 20, 4);
+  ctx.fillStyle = 'rgba(60,50,40,0.18)';
+  ctx.fillRect(x - 10, py + 84, w + 20, 8);
+  ctx.fillStyle = 'rgba(60,50,40,0.10)';
+  ctx.fillRect(x + w / 2 - 1, py, 2, 86);
+  rainStreaks(ctx, x + 20, x + w - 20, py + 10, rnd);
+  // 横長の窓（白い枠と巻き上げシャッターの箱）
+  const wx = BAYW * 3 + 66, ww = 124, wy = 62, wh = 118;
+  ctx.fillStyle = '#d5d2cb';
+  ctx.fillRect(wx - 3, wy - 16, ww + 6, 15);
+  ctx.fillStyle = '#e4e2dc';
+  ctx.fillRect(wx, wy, ww, wh);
+  glass(ctx, wx + 5, wy + 5, ww / 2 - 8, wh - 10, rnd, true);
+  glass(ctx, wx + ww / 2 + 3, wy + 5, ww / 2 - 8, wh - 10, rnd, true);
+  ctx.fillStyle = '#d9d6cf';
+  ctx.fillRect(wx - 6, wy + wh, ww + 12, 7);
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.fillRect(wx - 6, wy + wh + 7, ww + 12, 2);
+}
+
 function drawUpper(ctx, st, rnd) {
   if (st.curtain) return curtainWall(ctx, rnd, false);
   wallFill(ctx, 0, 0, W, CELL, st, rnd);
+  if (st.loggia) return brickModernFloor(ctx, rnd);
   // 階の境の帯（石・レンガの持ち送り）
   if (st.band === 'stone') {
     ctx.fillStyle = STONE;

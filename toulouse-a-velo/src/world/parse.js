@@ -140,6 +140,9 @@ const ROAD_FIXES = [
   { name: /^Rue Matabiau$/i, box: [43.6097, 1.4464, 43.6129, 1.4490], when: (t) => +t.width <= 4, park: [-0.5, 1], fix: { width: '8.5', lanes: '2' } },
   // 写真帖 L10-110〜L10-135・K10-057（2026 年 5 月）: Tounis・Pont Neuf の下の段の遊歩道（OSM では Promenade Henri Martin）は
   // 白っぽいコンクリート（灰色のアスファルトの帯に見えていた。下の段の覆いは cover.js の PLAIN_QUAYS の遊歩道）
+  // 写真帖 J08-425・航空写真: Ramier du Bazacle（Pont des Catalans の右岸の台の東から Bazacle まで）は、縁石のあるアスファルトの並木道。
+  // IGN の「関係者のみ通行」で、旧市街の石畳の通りの姿になっていた
+  { name: /^Ramier du Bazacle$/i, box: [43.6030, 1.4280, 43.6050, 1.4325], fix: { highway: 'residential', width: '4' } },
   { name: /^Promenade (Henri Martin|Fran[çc]ois Gauzy)$/i, box: [43.5930, 1.4389, 43.6009, 1.4412], when: (t) => t.highway === 'footway' || t.highway === 'path', fix: { surface: 'concrete' } },
 ];
 // tags: 道のタグ、a・b: 道の両端 [緯度, 経度]（一方通行は進む向きの順）
@@ -804,7 +807,8 @@ export function parseOsm(osm, proj, rect, bdtopo = []) {
   markNoParking(roads, proj); // 写真で駐車のない通り
   addMultiLaneParking(roads, proj); // 車線が 2 本以上の一方通行の、車線の外の片側の駐車の帯
   alignParkSides(roads); // 駐車の側の決まっていない通りは、通りの同じ物理的な側に（furniture.js）
-  markPlainPedestrian(roads, proj); // 旧市街の外の名前のない歩行者の道はアスファルト（ground.js の roadStyle）
+  markPlainPedestrian(roads, proj); // 旧市街の外の歩行者の道はアスファルト（ground.js の roadStyle）
+  markAsphaltAccess(roads, proj); // 団地・病院・大学・駐車場の中の「関係者のみ通行」の道もアスファルト
   markConcretePaths(roads, proj); // 南の Garonne の右岸の堤防の上の遊歩道は白っぽいコンクリート
   unifyWaterLevels(areas);
   paleBasins(areas, proj); // Grand Rond の噴水の浅い淡い水（parks.js）
@@ -993,6 +997,9 @@ export const NO_PARKING = [
   { name: /^Boulevard de Bonrepos$/i, box: [43.6085, 1.4515, 43.6116, 1.4545] },
   // 写真帖 L09-470〜486（2024 年 9 月）: Rue du Pont Saint-Pierre（サン・シプリアン。都心へ向かう一方通行の 20 km/h の通り）は駐車なし
   { name: /^Rue du Pont Saint[- ]Pierre$/i, box: [43.5978, 1.4316, 43.6005, 1.4340] },
+  // 写真帖 K08-306・307・313〜315（2026 年 4 月）: 台の下のトンネルの前後の Rue Robert Champeaux は、縁石と車止めの 1 車線で駐車なし
+  { name: /^Rue Robert Champeaux$/i, box: [43.6010, 1.4268, 43.6022, 1.4290] },
+  { name: /^Ramier du Bazacle$/i, box: [43.6030, 1.4280, 43.6050, 1.4325] },
   { ...METZ_REDONE, shared: true },
 ];
 export function markNoParking(roads, proj) {
@@ -1044,15 +1051,40 @@ export function markConcretePaths(roads, proj) {
   return n;
 }
 
+// 旧市街の外の名前のある歩行者の道で、石やコンクリートの板の広場のもの（航空写真の 18 か所。Place du Fer à Cheval・Allée de l'Octroi など）。
+// 団地や運河沿いの Allée・Boulevard の歩行者の道はアスファルト
+const PALE_WALK = /^(Place|Parvis|Esplanade|Espace|All[ée]es Jules Guesde|All[ée]e de l'Octroi)(?![a-zà-ü])/i;
+// 白っぽいコンクリートの細い遊歩道（同じ航空写真。Garonne の左岸とトラムの脇）
+const CONCRETE_WALK = /^All[ée]e (H[ée]l[èe]ne Rivi[èe]re|Jos[ée]phine Baker)$/i;
 export function markPlainPedestrian(roads, proj) {
   if (!proj) return 0;
   const old = oldTownTest(proj);
   let n = 0;
   for (const r of roads) {
-    if (r.type !== 'pedestrian' || r.name || r.bridge || r.pts.length < 2) continue;
+    if (r.type !== 'pedestrian' || PALE_WALK.test(r.name || '') || r.bridge || r.pts.length < 2) continue;
     const m = r.pts[r.pts.length >> 1];
     if (old(m[0], m[1])) continue;
     r.plainPed = true;
+    if (CONCRETE_WALK.test(r.name || '')) r.surface = 'concrete';
+    n++;
+  }
+  return n;
+}
+
+// IGN の「関係者のみ通行」（Restreint aux ayants droit → living_street）の道は、旧市街の石畳の通りのほかに、団地・病院・大学・駅の構内や
+// 駐車場の通路が大半（中心から 3.5 km で 29 km のうち、旧市街の名前のある通りは 2.5 km）。航空写真で無作為に選んだ 48 か所の
+// うち 45 か所がアスファルトだった（すべてが淡い石畳に見えていた）。石の舗装は旧市街の名前のある通りと、次の広場だけ
+const PAVED_ACCESS = /^(All[ée]es Jules Guesde|Place Alfon[sc]e Jourdain|Esplanade de la Capitainerie|Espace )/i;
+const ASPHALT_ACCESS = /^(Place de Bologne)$/i; // 旧市街の中のアスファルトの駐車場（写真帖 K09-058・航空写真）
+export function markAsphaltAccess(roads, proj) {
+  if (!proj) return 0;
+  const old = oldTownTest(proj);
+  let n = 0;
+  for (const r of roads) {
+    if (r.type !== 'living_street' || r.pts.length < 2 || PAVED_ACCESS.test(r.name || '')) continue;
+    const m = r.pts[r.pts.length >> 1];
+    if (r.name && old(m[0], m[1]) && !ASPHALT_ACCESS.test(r.name)) continue;
+    r.asphalt = true;
     n++;
   }
   return n;

@@ -2,14 +2,14 @@
 // 淡い石の縁取り、台の脇の外階段。寸法は underpassdata.js、台のレンガの壁は quays.js（ground.js の buildQuayWalls が描く）。
 //
 // 写真帖で確かめた形:
-// - 右岸（J08-219〜221・307）: 車道 2 車線と両側の低い歩道。灰色のコンクリートの壁、上の 2 つの角を斜めに落とした暗い天井。
+// - 右岸（J08-219〜221・307）: 車道 2 車線と南の側の歩道（縁に車止めと X の柵）。灰色のコンクリートの壁、上の 2 つの角を斜めに落とした暗い天井。
 //   口は淡い石で縁取られ、まぐさの真ん中が高くなって、中央に四角い石の板が付く
 // - 左岸（K08-094・095・313〜315）: 一方通行の 1 車線。南の壁は淡い板の縦溝、北の側は 2 m 高い歩行者の通路（コンクリートの壁の上に、
 //   平たい縦の棒の淡い手すり）。天井は南の角だけ斜めに落ちる
 // - 台の脇の階段（J08-425）: レンガの壁に沿って上る細い階段と、外の縁の灰緑の手すり
 import * as THREE from 'three';
 import { MeshWriter, triangulate } from './meshwriter.js';
-import { roadStyle } from './ground.js';
+import { PLATFORM_BRICK, roadStyle } from './ground.js';
 import { writeEdgeRailing } from './decks.js';
 import { CELL, CELLS } from './markings.js';
 import { PASSAGE_STAIRS, passagePoint } from './underpassdata.js';
@@ -26,7 +26,7 @@ const ROAD_LIFT = 0.05; // 外の車道の面（地面 + DRAPE_LIFT）とそろ�
 const KERB = 0.2, STEP = 2.5;
 const COL = {
   wall: c3('#aaa69c', 1.2), joint: c3('#5d5a54'), ceil: c3('#8d877b', 1.1), rib: c3('#d3cbbd', 1.2), ribBack: c3('#8f887b', 1.1), beam: c3('#b9b1a3', 1.2),
-  stone: c3('#d6c4b2', 1.25), stoneJoint: c3('#9c8a79', 1.1), plaque: c3('#dccfbf', 1.25), curbTop: [1.7, 1.63, 1.5], curbFace: [1.05, 1.0, 0.93],
+  stone: c3('#dcc6b4', 1.35), stoneJoint: c3('#a08c7b', 1.1), plaque: c3('#e2d2c2', 1.35), guard: c3('#2f3a36'), curbTop: [1.7, 1.63, 1.5], curbFace: [1.05, 1.0, 0.93],
   walk: c3('#c9c4bb'), path: c3('#c9c1b5'), step: c3('#c2bbae', 1.2), riser: c3('#a29b8f', 1.2), lamp: [2.4, 2.35, 2.1],
 };
 // 口の縁取りと天井の角。chamfer: [横, 縦]（南・北の角。なければ null）、jamb: 縦の石の幅 [南, 北]
@@ -37,7 +37,19 @@ const PORTAL = {
 const DEFAULT_PORTAL = { chamfer: [[1, 0.8], [1, 0.8]], jamb: [0.8, 0.8], band: 0.6, rise: 0, plaque: false };
 
 // 日の当たらない所の暗さ（口からの距離 d m）
-export const passageShade = (d) => 0.26 + 0.74 * Math.exp(-Math.max(0, d) / 4.5);
+export const passageShade = (d) => 0.17 + 0.83 * Math.exp(-Math.max(0, d) / 4);
+
+// a から b への細い棒（角の太さ 2r）
+function bar(w, a, b, r, color) {
+  const d = [0, 1, 2].map((k) => b[k] - a[k]), l = Math.hypot(...d) || 1, u = d.map((v) => v / l), up = Math.abs(u[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+  const cross = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]], e = cross(u, up), el = Math.hypot(...e), s = e.map((v) => v / el), t = cross(s, u);
+  const V = (p, i, j) => p.map((v, k) => v + (s[k] * i + t[k] * j) * r), C = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+  C.forEach(([i, j], k) => {
+    const [m, n] = C[(k + 1) % 4], no = s.map((v, q) => (v * (i + m) + t[q] * (j + n)) / 2);
+    w.quad(V(a, i, j), V(b, i, j), V(b, m, n), V(a, m, n), no, FLAT, FLAT, FLAT, FLAT, color);
+  });
+  w.quad(...C.map(([i, j]) => V(b, i, j)), u, FLAT, FLAT, FLAT, FLAT, color);
+}
 
 // U: projectUnderpasses の要素。書く先 w: { deck（アスファルト）, pave（歩道）, con（コンクリート）, post（色だけ）, marks（路面の線） }
 export function writePassage(w, U) {
@@ -112,6 +124,23 @@ export function writePassage(w, U) {
     }
   });
 
+  // 歩道の縁の車止めと、X の柵（高さ 1 m、幅 1.6 m。交互に並ぶ）
+  if (U.guard) {
+    const [, f1, , h0, h1] = U.strips[0], g = (p) => f1 * width(p) - 0.32, y = (p) => floor(p) + lerp(h0, h1, p);
+    const box = (a, b, r, s) => bar(w.post, a, b, r, mul(COL.guard, s));
+    for (let t = 1.2, i = 0; t < U.len - 0.6; i++) {
+      const cross = i % 2 === 1, p0 = t / U.len, p1 = Math.min(1, (t + 1.6) / U.len), k = shade((p0 + p1) / 2), A = (h) => at(p0, g(p0), y(p0) + h), B = (h) => at(p1, g(p1), y(p1) + h);
+      box(A(0), A(cross ? 1.02 : 1.0), cross ? 0.03 : 0.055, k);
+      if (cross) {
+        box(B(0), B(1.02), 0.03, k);
+        box(A(0.98), B(0.98), 0.025, k);
+        box(A(0.12), B(0.94), 0.015, k);
+        box(A(0.94), B(0.12), 0.015, k);
+      }
+      t += cross ? 3.1 : 1.5;
+    }
+  }
+
   // ---- 側壁と天井 ----
   for (const side of [0, 1]) {
     const cham = cfg.chamfer[side], nor = side ? outward : inward, base = side ? U.strips[U.strips.length - 1] : U.strips[0];
@@ -119,9 +148,9 @@ export function writePassage(w, U) {
     const y0 = (p) => floor(p) + lerp(base[3], base[4], p) - 0.05, yt = (p) => ceil(p) - (cham ? cham[1] : 0);
     if (U.ribs && !side) {
       // 縦溝の付いた淡い板（溝の間隔 0.6 m）と、その上の梁
-      const beam = 0.35, yb = (p) => yt(p) - beam, pitch = 0.6, m = Math.floor(U.len / pitch), D = 0.12;
+      const beam = 0.35, yb = (p) => yt(p) - beam, m = Math.round(U.len / 0.6), pitch = U.len / m, D = 0.12;
       for (let i = 0; i < m; i++) {
-        const q = [0, 0.3, 0.38, 0.52, 0.6].map((v) => ((i * pitch + v) / U.len)), depth = [D, D, 0, 0, D];
+        const q = [0, 0.5, 0.63, 0.87, 1].map((v) => (i + v) / m), depth = [D, D, 0, 0, D];
         for (let j = 0; j < 4; j++) {
           const slope = depth[j] !== depth[j + 1], k = slope ? 0.8 : 1, wr = w.con;
           const a = (p, d, y) => at(p, X(p, d), y(p));
@@ -135,6 +164,13 @@ export function writePassage(w, U) {
         strip(w.con, p0, p1, (p) => at(p, X(p, 0.16), yb(p)), (p) => at(p, X(p, 0.16), yt(p)), nor, uvS, COL.beam);
         strip(w.con, p0, p1, (p) => at(p, X(p, 0), yb(p)), (p) => at(p, X(p, 0.16), yb(p)), DOWN, uvF, COL.beam, 0.7);
       });
+      // 板と梁と斜めの天井の小口（口の縁取りとのあいだ。ないと、斜めから見たとき外の景色が見える）
+      for (const p of [0, 1]) {
+        const no = [U.u[0] * (p ? 1 : -1), 0, U.u[1] * (p ? 1 : -1)], V = (m, y) => at(p, X(p, m), y), T = [V(0, yt(p)), V(0.16, yt(p)), V(cham ? cham[0] : 0.16, cham ? ceil(p) : yt(p))];
+        const E = [V(0, y0(p)), V(0.16, y0(p)), V(0.16, yt(p)), V(0, yt(p))];
+        w.con.quad(...E, no, ...E.map(uvS), COL.rib);
+        if (cham) w.con.tri(...T, no, ...T.map(uvS), COL.beam);
+      }
     } else {
       const yj = (p) => floor(p) + 2.35;
       along((p0, p1) => {
@@ -247,7 +283,9 @@ export function writePassageStairs(w, proj, list = PASSAGE_STAIRS) {
       const t0 = i * run, t1 = t0 + run, y = y0 + rise * (i + 1);
       q(back, COL.riser, uv, P(t0, -hw, y - rise), P(t0, hw, y - rise), P(t0, hw, y), P(t0, -hw, y));
       q(UP, COL.step, uvF, P(t0, -hw, y), P(t1, -hw, y), P(t1, hw, y), P(t0, hw, y));
-      q(face, COL.step, uv, P(t0, hw, y0 - 0.6), P(t1, hw, y0 - 0.6), P(t1, hw, y), P(t0, hw, y)); // 外の側面
+      const V = [P(t0, hw, y0 - 0.6), P(t1, hw, y0 - 0.6), P(t1, hw, y - 0.16), P(t0, hw, y - 0.16)], S = [P(t0, hw, y - 0.16), P(t1, hw, y - 0.16), P(t1, hw, y), P(t0, hw, y)];
+      (w.brick || w.con).quad(...V, face, ...V.map(uv), PLATFORM_BRICK); // 外の側面はレンガ、段の口は石（写真帖 J08-425）
+      q(face, COL.step, uv, ...S);
     }
     // 外の縁の手すり（上の端は台の縁。quays.js の open の切れ目）
     writeEdgeRailing(w.post, [P(0.1, hw - 0.08, y0 + rise), P(L, hw - 0.08, y1)].map((v) => [v[0], v[2], v[1]]), 'green', 0.14);
@@ -259,15 +297,15 @@ export function writePassageStairs(w, proj, list = PASSAGE_STAIRS) {
 
 // passages: projectUnderpasses の一覧（T.passages）。返り値: { group, segs（階段の当たり判定） }
 export function buildUnderpasses(passages, proj, mats) {
-  const w = { deck: new MeshWriter(), pave: new MeshWriter(), con: new MeshWriter(), post: new MeshWriter(), marks: new MeshWriter() };
+  const w = { deck: new MeshWriter(), pave: new MeshWriter(), con: new MeshWriter(), post: new MeshWriter(), marks: new MeshWriter(), brick: new MeshWriter() };
   for (const U of passages) writePassage(w, U);
   const segs = writePassageStairs(w, proj), group = new THREE.Group();
   group.name = 'underpasses';
-  for (const [k, mat] of [['deck', mats.deck], ['pave', mats.deckPave], ['con', mats.concrete || mats.quai], ['post', mats.raised.post], ['marks', mats.deckMarks]]) {
+  for (const [k, mat] of [['deck', mats.deck], ['pave', mats.deckPave], ['con', mats.concrete || mats.quai], ['post', mats.raised.post], ['marks', mats.deckMarks], ['brick', mats.quai]]) {
     if (w[k].empty) continue;
     const m = new THREE.Mesh(w[k].toGeometry(), mat);
     m.name = `underpass-${k}`;
-    m.castShadow = k === 'con' || k === 'post';
+    m.castShadow = k === 'con' || k === 'post' || k === 'brick';
     m.receiveShadow = true;
     if (k === 'marks') m.renderOrder = 1;
     group.add(m);

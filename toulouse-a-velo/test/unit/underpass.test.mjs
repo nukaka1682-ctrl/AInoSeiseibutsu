@@ -5,7 +5,7 @@ import { DATUM, DECK_TOP, LATTICE, Terrain, offDeck, roadLevel, surfaceFns } fro
 import { latticeFor } from '../../src/data/terrainbake.js';
 import { cliffSeams } from '../../src/world/cliffcells.js';
 import { MeshWriter } from '../../src/world/meshwriter.js';
-import { LocalProjection } from '../../src/geo.js';
+import { LocalProjection, closestOnSegment } from '../../src/geo.js';
 import { PASSAGE_STAIRS, UNDERPASSES, applyUnderpasses, inPassage, locatePassage, passageFloor, passagePoint, projectUnderpasses, stripCentre } from '../../src/world/underpassdata.js';
 import { buildUnderpasses, passageShade, writePassage, writePassageStairs } from '../../src/world/underpass.js';
 import { manualChains, quaySegments } from '../../src/world/quays.js';
@@ -118,7 +118,7 @@ test('橋の面: 端の先は橋ではない（幅の広い橋でも）。横へ
 });
 
 test('トンネルを描く: 面は箱の中におさまり、壁は内側・天井は下を向く。口から離れるほど暗い', () => {
-  assert.ok(passageShade(0) === 1 && passageShade(5) < 0.6 && passageShade(40) > 0.25);
+  assert.ok(passageShade(0) === 1 && passageShade(5) < 0.45 && passageShade(40) > 0.16);
   for (const U of PASSAGES) {
     const w = { deck: new MeshWriter(), pave: new MeshWriter(), con: new MeshWriter(), post: new MeshWriter(), marks: new MeshWriter() };
     writePassage(w, U);
@@ -150,8 +150,8 @@ test('トンネルを描く: 面は箱の中におさまり、壁は内側・天
   });
   const ys = w.con.pos.filter((_, i) => i % 3 === 1);
   assert.ok(Math.max(...ys) < 141 - DATUM && Math.min(...ys) > 133.5 - DATUM);
-  const M = new THREE.MeshBasicMaterial(), g = buildUnderpasses(PASSAGES, P, { deck: M, deckPave: M, concrete: M, raised: { post: M }, deckMarks: M });
-  assert.deepEqual(g.group.children.map((c) => c.name), ['underpass-deck', 'underpass-pave', 'underpass-con', 'underpass-post', 'underpass-marks']);
+  const M = new THREE.MeshBasicMaterial(), g = buildUnderpasses(PASSAGES, P, { deck: M, deckPave: M, concrete: M, raised: { post: M }, deckMarks: M, quai: M });
+  assert.deepEqual(g.group.children.map((c) => c.name), ['underpass-deck', 'underpass-pave', 'underpass-con', 'underpass-post', 'underpass-marks', 'underpass-brick']);
 });
 
 test('大通りの台の壁: 点ごとの高さ。トンネルの口はまぐさから上だけで、下の道が横切っても切れない。階段の上の端は手すり壁なし', () => {
@@ -171,6 +171,15 @@ test('大通りの台の壁: 点ごとの高さ。トンネルの口はまぐさ
   }
   const wall = quaySegments(chains.filter((c) => c.spec.id === 'champeaux-est'));
   assert.ok(wall.length && wall.every((q) => q.railing === 'pale' && q.concrete === 'plain'));
+  // 切石の柱と階段の上の門柱は、台の壁の線の上（壁からの距離）
+  const onWall = (c, p) => Math.min(...c.pts.slice(1).map((b, i) => Math.sqrt(closestOnSegment(...P.project(...p), c.pts[i].x, c.pts[i].z, b.x, b.z).d2)));
+  for (const id of ['sejourne-ouest', 'sejourne-est']) {
+    const c = chains.find((q) => q.spec.id === id), at = [...c.spec.pilasters, ...c.spec.piers];
+    assert.ok(at.length >= 3 && at.every((p) => onWall(c, p) < 1.2), `${id} ${at.map((p) => onWall(c, p).toFixed(2))}`);
+  }
+  // 左岸の口の東の、庭の擁壁（高い側は庭）
+  const garden = quaySegments(chains.filter((c) => c.spec.id === 'champeaux-jardin'));
+  assert.ok(garden.length && garden.every((q) => q.at - q.ab > 3 && q.at - q.ab < 4));
 });
 
 test('崖: 段が 3 つ出会う所でも、台の上・通路・車道がそれぞれの高さのまま（solveCliffs）', () => {

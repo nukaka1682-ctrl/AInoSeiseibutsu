@@ -268,7 +268,7 @@ test('作り直した Rue de Metz: 壁から壁までの石の舗装・駐車な
   assert.ok(shrubs.length > young.length * 3 && young.length >= mb.beds.length);
 });
 
-test('旧市街の外の名前のない歩行者の道はアスファルト（運河の曳舟道・団地の通路）、旧市街の中と名前のある通りは石畳のまま', async () => {
+test('旧市街の外の歩行者の道はアスファルト（運河の曳舟道・団地の通路）、旧市街の中と広場は石畳のまま', async () => {
   const { LocalProjection } = await import('../../src/geo.js');
   const { markPlainPedestrian } = await import('../../src/world/parse.js');
   const { roadStyle } = await import('../../src/world/ground.js');
@@ -276,16 +276,38 @@ test('旧市街の外の名前のない歩行者の道はアスファルト（�
   const P = (la, lo) => proj.project(la, lo);
   const towpath = road(1, 'pedestrian', 4, [P(43.6196, 1.4410), P(43.6205, 1.4425)], { name: '' }); // Boulevard des Minimes の運河沿い
   const named = road(2, 'pedestrian', 6, [P(43.6196, 1.4400), P(43.6205, 1.4405)], { name: 'Allée Test' });
+  const square = road(6, 'pedestrian', 6, [P(43.5925, 1.4339), P(43.5927, 1.4341)], { name: 'Place du Fer à Cheval' });
+  const river = road(7, 'pedestrian', 6, [P(43.5776, 1.4274), P(43.5780, 1.4276)], { name: 'Allée Hélène Rivière' });
   const core = road(3, 'pedestrian', 5, [P(43.6040, 1.4430), P(43.6045, 1.4440)], { name: '' }); // Capitole の近く
   const gravel = road(4, 'pedestrian', 3, [P(43.6190, 1.4410), P(43.6192, 1.4415)], { name: '', surface: 'gravel' });
   const bridge = road(5, 'pedestrian', 4, [P(43.6188, 1.4410), P(43.6189, 1.4415)], { name: '', bridge: true });
-  assert.equal(markPlainPedestrian([towpath, named, core, gravel, bridge], proj), 2);
-  assert.ok(towpath.plainPed && gravel.plainPed && !named.plainPed && !core.plainPed && !bridge.plainPed);
+  assert.equal(markPlainPedestrian([towpath, named, core, gravel, bridge, square, river], proj), 4);
+  assert.ok(towpath.plainPed && gravel.plainPed && named.plainPed && river.plainPed && !square.plainPed && !core.plainPed && !bridge.plainPed);
   assert.equal(roadStyle(towpath).tex, 'sidewalk');
   assert.equal(roadStyle(gravel).tex, 'gravel');
-  assert.equal(roadStyle(named).tex, 'paving');
+  assert.equal(roadStyle(named).tex, 'sidewalk');
+  assert.equal(roadStyle(square).tex, 'paving');
   assert.equal(roadStyle(core).tex, 'paving');
+  assert.ok(roadStyle(river).color[0] > roadStyle(named).color[0] * 1.5, 'コンクリートの遊歩道は白っぽい');
   assert.equal(markPlainPedestrian([towpath], null), 0);
+});
+
+test('関係者のみ通行の道（living_street）は、旧市街の名前のある通りと一部の広場だけが石畳で、構内の道・駐車場の通路はアスファルト', async () => {
+  const { LocalProjection } = await import('../../src/geo.js');
+  const { markAsphaltAccess } = await import('../../src/world/parse.js');
+  const { roadStyle } = await import('../../src/world/ground.js');
+  const { classifyStreet } = await import('../../src/world/streets.js');
+  const proj = new LocalProjection(43.6045, 1.4440);
+  const at = (id, la, lo, name, width = 4) => road(id, 'living_street', width, [proj.project(la, lo), proj.project(la + 0.0001, lo + 0.0001)], { name });
+  const taur = at(1, 43.6076, 1.4420, 'Rue du Taur'), campus = at(2, 43.6070, 1.4369, ''), depot = at(3, 43.5927, 1.4193, ''), herm = at(4, 43.5860, 1.4700, "Rue du Commandant l'Herminier"), guesde = at(5, 43.5947, 1.4503, 'Allées Jules Guesde'), bologne = at(6, 43.6032, 1.4365, 'Place de Bologne');
+  assert.equal(markAsphaltAccess([taur, campus, depot, herm, guesde, bologne], proj), 4);
+  for (const r of [campus, depot, herm, bologne]) {
+    assert.equal(roadStyle(r).tex, 'asphalt');
+    assert.equal(classifyStreet(r, true).kind, 'plain', '縁石も石畳の通りの側溝もない');
+  }
+  for (const r of [taur, guesde]) assert.equal(roadStyle(r).tex, 'paving');
+  assert.equal(classifyStreet(taur, true).kind, 'shared');
+  assert.equal(markAsphaltAccess([depot], null), 0);
 });
 
 test('歩道の舗装: 旧市街の外は大半が灰色のアスファルト（写真帖の 30 枚で赤茶色は 1 割未満）、旧市街は 7 割ほどの通りが両側とも赤茶色', () => {

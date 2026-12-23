@@ -198,6 +198,9 @@ function postwarStyle(b, mat, lv, h) {
   }
   // レンガ造り（IGN の壁の構造）も写真帖の 15 枚では 4 分の 3 が漆喰塗り（K07-292 の 1975 年の棟、L08-464・H13-147・K06-123）。
   // むき出しのレンガ（I12-263 の 1991 年の棟など）は 4 分の 1
+  // 1985 年以降の棟は、レンガ色の壁に白いベランダのものが多い（写真帖の 24 枚で 8 枚: K06-213・N11-087・I07-376・J12-534・N09-132・
+  // H06-078・L07-215・L08-463。IGN の壁の材料にかかわらず）
+  if (buildYear(b) >= 1985 && hash01(b.id, 28) < (mat === 'brick' ? 0.42 : 0.26)) return STYLE.brickModern;
   if (mat === 'brick' && hash01(b.id, 26) < 0.25) return STYLE.brickGrid;
   if (b.oldTown ? lv >= 8 && h >= 25 : lv >= 7 || h >= 20) return r < 0.55 ? STYLE.residence : r < 0.85 ? whiteStyle(b) : STYLE.modern;
   return r < 0.4 ? STYLE.residence : r < 0.8 ? STYLE.modern : whiteStyle(b);
@@ -250,7 +253,7 @@ function roofColor(b, material) {
 // 灰色の陸屋根は、コンクリートの屋根・IGN が平らとする屋根・大きな工場や商業施設だけにする
 const BIG_FLAT_KINDS = /^(industrial|warehouse|retail|supermarket|parking|hangar|garages|greenhouse|service|office)$/;
 const POINTY = new Set(['pyramidal', 'dome', 'onion', 'cone', 'round']);
-const MODERN_STYLES = new Set([STYLE.residence, STYLE.whiteModern, STYLE.whiteHome, STYLE.modern, STYLE.glass, STYLE.brickGrid]);
+const MODERN_STYLES = new Set([STYLE.residence, STYLE.whiteModern, STYLE.whiteHome, STYLE.modern, STYLE.glass, STYLE.brickGrid, STYLE.brickModern]);
 export function roofPlan(b) {
   const info = b.info, t = b.tags;
   const mat = t['roof:material'];
@@ -644,7 +647,7 @@ export function traditionalHouse(b, plan) {
   if (BIG_FLAT_KINDS.test(info.kind) || NOT_HOUSE.test(info.kind)) return false;
   if (info.kind === 'commercial' && info.area > 800) return false; // 大きな商業施設
   const st = facadeStyle(b);
-  return st !== STYLE.modern && st !== STYLE.whiteModern && st !== STYLE.whiteHome && st !== STYLE.glass && st !== STYLE.brickGrid;
+  return !MODERN_STYLES.has(st) || st === STYLE.residence;
 }
 
 // 頂点の座標の鍵（屋根の三角形の頂点と外形の頂点を突き合わせる）

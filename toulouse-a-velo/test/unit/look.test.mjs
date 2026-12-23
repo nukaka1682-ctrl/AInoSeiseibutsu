@@ -8,7 +8,7 @@ import {
   shadowLook, sunDirection, toneMap,
 } from '../../src/world/light.js';
 import { facadeStyle } from '../../src/world/buildings.js';
-import { MODERN_GROUND, STYLE, stylePlainColor } from '../../src/world/facades.js';
+import { FACADE_STYLES, MODERN_GROUND, STYLE, stylePlainColor } from '../../src/world/facades.js';
 import { facingSquare } from '../../src/world/landmarkfacades.js';
 import {
   FurnitureSet, LAMP_HEADS, binGeometry, candelabraGeometry, capitoleLampGeometry, discLampGeometry, furnitureMaterial, lampGeometry,
@@ -379,6 +379,16 @@ test('IGN の建てられた年: 1950 年以降は戦後の様式、1940 年よ�
   assert.ok(MOD.has(facadeStyle({ ...mk(3, 1972, 'concrete', 5, 16), oldTown: true })), '旧市街のコンクリートの 1972 年の棟');
   assert.equal(plainGroundFloor(mk(1, 1880, 'concrete', 2, 6)), false, '19 世紀のフォーブールの家は店・馬車門のまま');
   assert.equal(plainGroundFloor(mk(1, 1968, 'concrete', 2, 6, { building: 'commercial' })), false);
+});
+
+test('1985 年以降の集合住宅: 3〜4 割はレンガ色の壁に白いベランダの様式（写真帖の 24 枚で 8 枚）。それより前の棟にはない', () => {
+  const mk = (id, year, mat) => ({ id, tags: { 'building:material': mat, start_date: String(year) }, oldTown: false, inside: [900, 300], info: { levels: 5, height: 16 } });
+  const share = (year, mat) => { let n = 0; for (let id = 1; id <= 2000; id++) if (facadeStyle(mk(id, year, mat)) === STYLE.brickModern) n++; return n / 2000; };
+  assert.ok(share(1998, 'brick') > 0.36 && share(1998, 'brick') < 0.48, `レンガ ${share(1998, 'brick')}`);
+  assert.ok(share(2005, 'concrete') > 0.2 && share(2005, 'concrete') < 0.32, `コンクリート ${share(2005, 'concrete')}`);
+  assert.equal(share(1972, 'brick'), 0);
+  assert.equal(STYLE.brickModern, FACADE_STYLES - 1);
+  assert.match(stylePlainColor(STYLE.brickModern), /^#[0-9a-f]{6}$/, '窓のない壁も同じレンガ色');
 });
 
 test('白い漆喰の戦後の集合住宅は、4 割が 1 階に店の並び、6 割は店のない住宅の棟（1 階は戦後の玄関・車庫・窓）', () => {

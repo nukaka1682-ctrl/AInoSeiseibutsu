@@ -255,7 +255,7 @@ export function makeSurfaceAt(parsed, roadnet) {
     if (s && Math.sqrt(s.d2) < s.seg.road.width / 2 + 0.3) {
       const r = s.seg.road;
       if (/^(gravel|fine_gravel|compacted|dirt|ground|earth|grass|sand|unpaved)$/.test(r.surface)) return 'gravel';
-      if ((r.type === 'pedestrian' && !r.plainPed) || r.type === 'living_street' || /^(paving_stones|sett|cobblestone)$/.test(r.surface)) return 'paving';
+      if ((r.type === 'pedestrian' && !r.plainPed) || (r.type === 'living_street' && !r.asphalt) || /^(paving_stones|sett|cobblestone)$/.test(r.surface)) return 'paving';
       return 'road';
     }
     let g = false;

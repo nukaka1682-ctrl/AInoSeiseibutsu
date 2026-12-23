@@ -128,6 +128,9 @@ const PHOTO_STYLES = [
   { at: [43.614115, 1.430463], style: 'glass' },
   { at: [43.614366, 1.429903], style: 'glass' },
   { at: [43.614483, 1.429528], style: 'glass' },
+  // Pont des Catalans の左岸の台の脇の、2000 年の集合住宅（写真帖 K08-302・314・315: 赤いレンガ色の壁と白い窓。八角の棟は灰色の平らな屋根）
+  { at: [43.6018, 1.42891], style: 'brickModern', keepRoof: true },
+  { at: [43.60144, 1.42879], style: 'brickModern', keepRoof: true },
   { at: [43.6154, 1.43332], style: 'brickGrid' },
   { at: [43.61581, 1.43294], style: 'brickGrid' },
   { at: [43.61617, 1.43345], style: 'brickGrid' },

@@ -79,6 +79,7 @@ export function classifyStreet(road, old) {
   // 作り直した通り（Rue de Metz の東半分。metz.js・parse.js の NO_PARKING）: 壁から壁まで段差のない、淡いばら色がかった
   // ベージュの石の舗装。車道も同じ石で、側溝・白線・横断歩道はない（写真帖 K11-187〜223、2026-06-17）
   if (road.sharedStreet) return { kind: 'shared', slabs: true, pink: true, band: Math.max(road.width / 2 + 1.2, 3), gutter: null, near };
+  if (road.asphalt) return { kind: 'plain', band: road.width / 2, near }; // 構内の道・駐車場の通路（parse.js の markAsphaltAccess）
   if (old && (t === 'pedestrian' || t === 'living_street') && road.width > 6.5) {
     // 旧市街の広い歩行者の通り（Rue d'Alsace-Lorraine・Rue de la Pomme の広い所）: 壁から壁まで段差のない石の板、
     // 真ん中に 2 列の石の側溝

@@ -11,14 +11,15 @@ import { DATUM } from './terrain.js';
 
 // nw・sw・ne・se: トンネルの内側の壁の端 [緯度, 経度]（w: 西の口、e: 東の口、n: 北の壁、s: 南の壁）。floor・ceil: 車道と天井の標高
 // [西の口, 東の口]。strips: 南の壁（0）から北の壁（1）までの帯 [始まり, 終わり, 種類, 車道からの高さ 西, 東]
-// 種類: road 車道、walk 歩道、path 一段高い歩行者の通路（車道との境は壁と手すり）。ribs: 南の壁が縦の溝の付いた板、dash: 真ん中の破線
+// 種類: road 車道、walk 歩道、path 一段高い歩行者の通路（車道との境は壁と手すり）。ribs: 南の壁が縦の溝の付いた板、dash: 真ん中の破線、
+// guard: 南の歩道の縁の車止めと X の柵
 export const UNDERPASSES = [
   {
     id: 'sejourne', // Avenue Paul Séjourné の下の Avenue de l'Ancien Vélodrome（右岸）
     nw: [43.604675, 1.427886], sw: [43.604585, 1.42788], ne: [43.604668, 1.428263], se: [43.604572, 1.428256],
     floor: [134.0, 134.2], ceil: [138.6, 138.65],
-    strips: [[0, 0.2, 'walk', 0.13, 0.13], [0.2, 0.79, 'road', 0, 0], [0.79, 1, 'walk', 0.13, 0.13]],
-    dash: true,
+    strips: [[0, 0.225, 'walk', 0.13, 0.13], [0.225, 0.965, 'road', 0, 0], [0.965, 1, 'walk', 0.13, 0.13]],
+    dash: true, guard: true, // 写真帖 J08-307: 南の歩道だけ広く、縁に車止めと X の柵。北の壁の下は細い縁石
   },
   {
     id: 'fitte', // Allées Charles de Fitte の下の Rue Robert Champeaux（左岸。一方通行の 1 車線と、北の側に 2 m 高い歩行者の通路）
