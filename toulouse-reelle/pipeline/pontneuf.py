@@ -121,7 +121,7 @@ def solid(bx):
         a, b = hole_line(qn), hole_line(qs); t = np.r_[0, np.cumsum(np.hypot(*np.diff(np.r_[a, a[:1]], axis=0).T))]; c = np.array([qn[0], (qn[2] + qn[3]) / 2])
         for i in range(len(a)):
             j = (i + 1) % len(a); m = (a[i] + a[j]) / 2
-            for u, v in ((0, .5), (.5, 1)): w = lambda k, x: (a[k] + (b[k] - a[k]) * x); p0, p1, p2, p3 = w(i, u), w(j, u), w(j, v), w(i, v); y0, y1 = HW - 2 * HW * u, HW - 2 * HW * v; quad([(p0[0], y0, p0[1]), (p1[0], y0, p1[1]), (p2[0], y1, p2[1]), (p3[0], y1, p3[1])], [t[i], t[i + 1]], [HW - y0, HW - y1], 105, (c[0] - m[0], 0, c[1] - m[1]))
+            for u, v in ((0, .5), (.5, 1)): w = lambda k, x: (a[k] + (b[k] - a[k]) * x); p0, p1, p2, p3 = w(i, u), w(j, u), w(j, v), w(i, v); y0, y1 = HW - 2 * HW * u, HW - 2 * HW * v; quad([(p0[0], y0, p0[1]), (p1[0], y0, p1[1]), (p2[0], y1, p2[1]), (p3[0], y1, p3[1])], [t[i], t[i + 1]], [HW - y0, HW - y1], 107, (c[0] - m[0], 0, c[1] - m[1]))
     for side in 'NS':
         s = 1 if side == 'N' else -1
         for c, w, zc in zip(PIER[side], WID[side], CAPZ):
@@ -163,7 +163,24 @@ def texture(side):
     if side == 'S':                                                                                      # 南側で塀に隠れて見えない所: 北側の絵を橋脚の位置に合わせて借りる
         n = texture('N').astype(np.float32); x = np.interp(A, np.r_[TA[0], PIER['S'], TA[1]], np.r_[TA[0], PIER['N'], TA[1]]); xx = np.tile(((x - TA[0]) * TD - .5).astype(np.float32)[None], (h, 1)); yy = np.tile((np.arange(h) + .3 * TD * 0).astype(np.float32)[:, None], (1, w)); n = cv2.remap(n, xx, yy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE); o = (am > .5) & (A > 20)[None] & below & (Z > 137)[:, None]; g = np.array([np.median(np.log((acc[..., c][o] + 6) / (n[..., c][o] + 6))) for c in range(3)]); I.append(np.clip((n + 6) * np.exp(g) - 6, 0, 255)); L[(L < 0) & below] = len(I) - 1
     s = L < 0; L[s] = L.max(); o = F.multiband(I, [cv2.GaussianBlur((L == j).astype(np.float32), (0, 0), 2.) for j in range(len(I))], 4); o = np.clip(o, 0, 255)
-    top = ((TZ[1] - deck(A) - PH + .10) * TD).astype(int); yy = np.maximum(np.arange(h)[:, None], top[None]); o = o[yy, np.arange(w)[None]]; cv2.imwrite(f, o.astype(np.uint8)); return o.astype(np.uint8)
+    top = ((TZ[1] - deck(A) - PH + .10) * TD).astype(int); yy = np.maximum(np.arange(h)[:, None], top[None]); o = recolor(o[yy, np.arange(w)[None]], side); cv2.imwrite(f, o.astype(np.uint8)); return o.astype(np.uint8)
+
+def recolor(im, side):
+    """石とレンガの色を、くもりの日の光で見た色に寄せる（北側は青い日かげと露出オーバー、南側は日なたで撮れているため）"""
+    import cv2
+    h, w = im.shape[:2]; m = np.zeros((h, w), np.uint8); f = lambda r: np.array([[(a - TA[0]) * TD, (TZ[1] - z) * TD] for a, z in np.array(r.coords)]).astype(np.int32)
+    for _, _, ps in face(side):
+        for p in ps:
+            q = np.zeros((h, w), np.uint8); cv2.fillPoly(q, [f(p.exterior)], 1)
+            for i in p.interiors: cv2.fillPoly(q, [f(i)], 0)
+            m |= q
+    A = TA[0] + (np.arange(w) + .5) / TD; Z = TZ[1] - (np.arange(h) + .5) / TD; m = cv2.erode(m, np.ones((5, 5), np.uint8)) * (Z[:, None] > 137) * (Z[:, None] < deck(A)[None] + PH - .3); L = cv2.cvtColor((im / 255).astype(np.float32), cv2.COLOR_BGR2Lab); T = []; xs = np.arange(-108, 110, 8.)
+    for x in xs:
+        c0, c1 = max(0, int((x - 10 - TA[0]) * TD)), min(w, int((x + 10 - TA[0]) * TD)); v = L[:, c0:c1][m[:, c0:c1] > 0]; hi, lo = np.percentile(v[:, 1], 78), np.percentile(v[:, 1], 40); b, t = np.median(v[v[:, 1] >= hi], 0), np.median(v[v[:, 1] <= lo], 0); T.append(np.r_[t, b])
+    T = np.array(T); T = np.stack([cv2.GaussianBlur(T[:, i].astype(np.float32)[None], (0, 0), 1.2)[0] for i in range(6)], 1); g = np.stack([np.interp(A, xs, T[:, i]) for i in range(6)], 1)[None]; C = cv2.GaussianBlur(L[..., 1:], (0, 0), 1.6); o = L.copy(); da = np.maximum(g[..., 4] - g[..., 1], 1.); ka = np.clip((17. if side == 'N' else 15.) / da, 1., 3.4); kb = np.clip(ka * .55, .8, 1.6); o[..., 1] = 1.5 + (C[..., 0] - g[..., 1]) * ka; o[..., 2] = 11 + (C[..., 1] - g[..., 2]) * kb
+    if side == 'N': kl = np.clip(20 / np.maximum(g[..., 0] - g[..., 3], 4), .9, 1.5); o[..., 0] = 72 + (L[..., 0] - g[..., 0]) * kl
+    else: y = cv2.GaussianBlur(L[..., 0] * (m > 0), (0, 0), 3 * TD) / np.maximum(cv2.GaussianBlur((m > 0).astype(np.float32), (0, 0), 3 * TD), 1e-3); o[..., 0] = 62 + (L[..., 0] - y) + (y - 62) * .35
+    o[..., 1] = np.clip(o[..., 1], -6, 30); o[..., 2] = np.clip(o[..., 2], -4, 34); o[..., 0] = np.clip(o[..., 0], 3, 97); return np.clip(cv2.cvtColor(o.astype(np.float32), cv2.COLOR_Lab2BGR) * 255, 0, 255)
 
 def chart_image(c, side, z0, z1, D):
     """チャート（charts.py）の範囲を、仕上げの絵から切り出す"""

@@ -57,14 +57,21 @@ def two(r):
     except Exception as e: return dict(id=r['id'], err=repr(e)[:200])
 
 if __name__ == '__main__':
-    R = [json.loads(l) for l in open(PR.F1)]; R = list({r['id']: r for r in R if 'err' not in r}.values()); print('n', len(R), 'good', sum(map(quality, R)), flush=True)
-    smooth_all(R, 'q'); D = {r['id']: r for r in R}
+    # 引数: 並列数 [中心 E, N, 半径]。範囲を付けると、その中だけを計算して final.json に足す
+    P = PL.panos(); R = [json.loads(l) for l in open(PR.F1)]; R = list({r['id']: r for r in R if 'err' not in r}.values()); F = {}; fo = PR.PD + '/final.json'
+    if len(sys.argv) > 4:
+        cx, cy, rr = map(float, sys.argv[2:5]); R = [r for r in R if np.hypot(P['x'][P['idx'][r['id']]] - cx, P['y'][P['idx'][r['id']]] - cy) < rr]
+        if os.path.exists(fo): F = json.load(open(fo))
+    print('n', len(R), 'good', sum(map(quality, R)), flush=True); smooth_all(R, 'q'); D = {r['id']: r for r in R}
+    # 自分の値と列の滑らかな値がよく合っている写真は、2 回目を省く
+    fl = np.array((.10, .10, .04, .15, .10, .10)); todo = [r for r in R if not (quality(r) and (np.abs(np.array(r['q']) - np.array(r['u'])) < (fl if r['kind'] == 'X' else fl * 2.5)).all())]; print('2nd', len(todo), flush=True)
+    for r in R: r['q1'] = r['q']; r['inf1'] = r['inf']
     with Pool(int(sys.argv[1])) as pool:
-        for z in pool.imap_unordered(two, R, chunksize=8):
+        for z in pool.imap_unordered(two, todo, chunksize=8):
             r = D[z['id']]
             if 'err' in z: print(z); continue
-            r['q1'] = r['q']; r['inf1'] = r['inf']; r['q'] = z['q2']; r['inf'] = z['inf']
-    print('good after 2nd', sum(map(quality, R)), flush=True); smooth_all(R, 'q'); F = {}
+            r['q'] = z['q2']; r['inf'] = z['inf']
+    print('good after 2nd', sum(map(quality, R)), flush=True); smooth_all(R, 'q')
     for r in R:
         g = quality(r); u = np.array(r['u']); q = np.array(r['q'])
         # 列の滑らかな値と自分の値の間（X は滑らかな値を主に、ほかは自分の値を主に）

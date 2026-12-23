@@ -53,6 +53,7 @@ def master(r, W=None):
 
 def toned(r, target=math.log(160)):
     """光をならした帯の絵のリスト"""
+    if r.get('fin'): return [cv2.imdecode(np.frombuffer(b['im'], np.uint8), 1) for b in r['b']]          # 仕上げずみの絵（橋）
     a, ok, hl = master(r); G, mr, ch = T.wall_gain(a, ok, hl, target=target, keep=.45, cc=.30); y = 0; o = []
     for b in r['b']:
         im = b.pop('a').astype(np.float32); h = max(2, int(round((b['zt'] - b['zb']) * T.DT))); g = cv2.resize(G[y:y + h], (im.shape[1], im.shape[0]), interpolation=cv2.INTER_LINEAR); y += h; o.append(np.clip(T.soft_clip((im + 6) * np.exp(g) - 6), 0, 255).astype(np.uint8))
