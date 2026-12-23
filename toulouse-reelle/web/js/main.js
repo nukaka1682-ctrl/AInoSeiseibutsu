@@ -17,7 +17,7 @@ import { Eye } from './eye.js';
 import { Game } from './game.js';
 import { D, save } from './save.js';
 
-const Q = new URLSearchParams(location.search), N = (k, d) => Q.has(k) ? +Q.get(k) : d, DEV = Q.has('v'), touch = matchMedia('(pointer: coarse)').matches, DATA = Q.get('data') || './city';
+const Q = new URLSearchParams(location.search), N = (k, d) => Q.has(k) ? +Q.get(k) : d, DEV = Q.has('v'), touch = matchMedia('(pointer: coarse)').matches, DATA = Q.has('data') ? new URL(Q.get('data'), location.href).href : new URL('../city', import.meta.url).href;
 // 画質: [画素の細かさの上限, 細かい絵の範囲, 街の範囲, 絵の大きさ, 影の大きさ, 水の映り込み, 遠景の範囲]
 const QL = { low: [1, 55, 200, 1024, 1024, 0, 1100], mid: [1.5, 80, 260, 1024, 1536, 1, 1700], high: [2, 115, 340, 2048, 2048, 1, 2600] }, lvl = () => { const q = D.set.q || 'auto'; return q === 'auto' ? (touch ? 'mid' : 'high') : q; };
 const [PR, R0, R1, TX, SH, RF, RX] = QL[lvl()]; const dpr = devicePixelRatio || 1; let pr = DEV ? 1 : Math.min(dpr, PR);

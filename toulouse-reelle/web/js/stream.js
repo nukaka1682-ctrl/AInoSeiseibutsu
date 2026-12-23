@@ -29,7 +29,7 @@ export class City {
   async load(t) {
     const b = `${this.base}/c${t.i >> 1}_${t.j >> 1}`, live = () => this.t.get(t.k) === t, pri = () => this.dist(t.i, t.j); t.st = 1;
     try {
-      const g = await this.pool.run('geo', { url: b + '.json', k: t.k, live }, pri); if (!live()) return; const S = await this.pool.run('sheets', { url: b + '.webp', L: g.l.slice(1).map((q, k) => [k, g.l[0], ...q]), fmt: this.fmt, live }, pri); if (!live()) return; t.g = g; t.S = S.map(m => this.tex(m[1])); this.build(t); t.st = 2; this.sh.dirty(); for (const f of this.onTile) f(t, true); if (this.dist(t.i, t.j) < this.R0) this.fine(t);
+      const g = await this.pool.run('geo', { url: b + '.json', k: t.k, live }, pri); if (!live()) return; const S = await this.pool.run('sheets', { url: b + (this.ix.one ? '.json' : '.webp'), L: g.l.slice(1).map((q, k) => [k, g.l[0], ...q]), fmt: this.fmt, live }, pri); if (!live()) return; t.g = g; t.S = S.map(m => this.tex(m[1])); this.build(t); t.st = 2; this.sh.dirty(); for (const f of this.onTile) f(t, true); if (this.dist(t.i, t.j) < this.R0) this.fine(t);
     } catch (e) { if (e.message !== 'stale') console.warn('tile', t.k, e.message); if (live()) { t.st = -1; setTimeout(() => { if (live()) this.t.delete(t.k); }, 5000); } }
   }
   build(t) {

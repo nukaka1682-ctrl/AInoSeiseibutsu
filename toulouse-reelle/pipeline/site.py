@@ -19,12 +19,14 @@ def build(src, out, R):
             if f.endswith('.txt'): continue
             p = os.path.join(r, f); q = os.path.join(out, os.path.relpath(p, WEB)); os.makedirs(os.path.dirname(q), exist_ok=True); shutil.copyfile(p, q)
     FM.index(src, R); ix = json.load(open(src + '/index.json')); T = ix['tiles']; d = out + '/city'; cells = {FM.cid(*map(int, k.split('_'))) for k in T}
-    for c in cells: link(f'{src}/{c}.webp', f'{d}/{c}.webp'); link(f'{src}/{c}.json', f'{d}/{c}.json')
+    for c in cells:                                                                        # 小さい絵は形の JSON に入れて、ファイルの数をへらす（index.json の one）
+        import base64; os.makedirs(d, exist_ok=True); t = open(f'{src}/{c}.json').read(); w = base64.b64encode(open(f'{src}/{c}.webp', 'rb').read()).decode(); open(f'{d}/{c}.json', 'w').write(t[:-1] + ',"w":"' + w + '"}')
     for k in T:
         for f in glob.glob(f'{src}/t{k}.webp') + glob.glob(f'{src}/t{k}[a-z].webp'): link(f, f'{d}/{os.path.basename(f)}')
     for k in ix['far']: link(f'{src}/f{k}.json', f'{d}/f{k}.json')
     for f in ['index.json', 'city.json', 'hz.json', 'hz.webp', 'cmp.json'] + [os.path.relpath(p, src) for p in glob.glob(src + '/map/*.webp') + glob.glob(src + '/cmp/*.webp')]:
         if os.path.exists(f'{src}/{f}'): link(f'{src}/{f}', f'{d}/{f}')
+    q = f'{d}/index.json'; ix['one'] = 1; os.remove(q); json.dump(ix, open(q, 'w'), separators=(',', ':'))
     n = [(os.path.getsize(os.path.join(r, f))) for r, _, F in os.walk(out) for f in F]; print('files', len(n), 'MB', round(sum(n) / 1e6, 1))
 
 def plan(out, sent=None, NF=256, NB=60 << 20):
