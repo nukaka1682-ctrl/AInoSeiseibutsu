@@ -41,22 +41,26 @@ def fill_nan(g):
 
 class Scene:
     """見通しの判定用: 建物 + 地面"""
-    def __init__(s, B, X, Y, m=80, T0=250):
-        T = [b['T'] for b in B if len(b['T'])]; x0, y0, x1, y1 = X - m, Y - m, X + T0 + m, Y + T0 + m
-        g = fill_nan(ras_window('gnd', x0, y0, x1, y1)[::2, ::2]); n, k = g.shape; s.g = g - H0; s.x0, s.y1 = x0 - E0, y1 - N0
-        xs = s.x0 + .25 + np.arange(k); ys = s.y1 - .25 - np.arange(n); XX, YY = np.meshgrid(xs, ys); s.g = civil.shape_ground(XX, YY, s.g.astype(np.float32), cut=1.2)[0]; V = np.stack([XX, YY, s.g], -1).astype(np.float32)
+    def __init__(s, B, X, Y, m=80, T0=250, st=2):
+        s.a = (B, X, Y); s._far = None; T = [b['T'] for b in B if len(b['T'])]; x0, y0, x1, y1 = X - m, Y - m, X + T0 + m, Y + T0 + m
+        g = fill_nan(ras_window('gnd', x0, y0, x1, y1)[::st, ::st]); n, k = g.shape; s.g = g - H0; s.x0, s.y1, s.k = x0 - E0, y1 - N0, st * .5
+        xs = s.x0 + .25 + np.arange(k) * s.k; ys = s.y1 - .25 - np.arange(n) * s.k; XX, YY = np.meshgrid(xs, ys); s.g = civil.shape_ground(XX, YY, s.g.astype(np.float32), cut=1.2)[0]; V = np.stack([XX, YY, s.g], -1).astype(np.float32)
         a, b, c, d = V[:-1, :-1], V[:-1, 1:], V[1:, :-1], V[1:, 1:]; T += [np.stack([a, c, b], -2).reshape(-1, 3, 3), np.stack([b, c, d], -2).reshape(-1, 3, 3)]
         s.tri = np.concatenate(T).astype(np.float32); s.sc = rtcs.EmbreeScene(); s.mesh = TriangleMesh(s.sc, s.tri)
     def ground(s, x, y):
-        u = np.clip(x - s.x0 - .25, 0, s.g.shape[1] - 1.01); v = np.clip(s.y1 - .25 - y, 0, s.g.shape[0] - 1.01); i, j = v.astype(int), u.astype(int); a, b = v - i, u - j; g = s.g
+        u = np.clip((x - s.x0 - .25) / s.k, 0, s.g.shape[1] - 1.01); v = np.clip((s.y1 - .25 - y) / s.k, 0, s.g.shape[0] - 1.01); i, j = v.astype(int), u.astype(int); a, b = v - i, u - j; g = s.g
         return (g[i, j] * (1 - a) + g[i + 1, j] * a) * (1 - b) + (g[i, j + 1] * (1 - a) + g[i + 1, j + 1] * a) * b
+    def far(s):
+        """対岸など遠くの写真のための、広い範囲"""
+        if s._far is None: s._far = Scene(*s.a, m=250, st=4)
+        return s._far
     def blocked(s, P, C, eps=.35):
         d = C - P; L = np.linalg.norm(d, axis=1); d = d / L[:, None]; o = P + d * eps
         r = s.sc.run(o.astype(np.float32), d.astype(np.float32), query='OCCLUDED', dists=(L - eps).astype(np.float32)); return r == 0
 
 class Images:
     """写真の使い回し。sd = 2048 px、hd = X は半分（6752 px）、ほかはそのまま"""
-    def __init__(s, nsd=160, nhd=10): s.P = PL.panos(); s.c = dict(sd=OrderedDict(), hd=OrderedDict()); s.n = dict(sd=nsd, hd=nhd); s.b = OrderedDict()
+    def __init__(s, nsd=160, nhd=10): s.P = PL.panos(); s.c = dict(sd=OrderedDict(), hd=OrderedDict(), full=OrderedDict()); s.n = dict(sd=nsd, hd=nhd, full=2); s.b = OrderedDict()
     def meta(s, pid): return s.P['M'][s.P['idx'][pid]]
     def bad(s, pid):
         if pid in s.b: return s.b[pid]
@@ -69,7 +73,7 @@ class Images:
     def get(s, pid, kind):
         D = s.c[kind]
         if pid in D: D.move_to_end(pid); return D[pid]
-        m = s.meta(pid); f = PL.get_pano(m, kind); im = cv2.imread(f, cv2.IMREAD_REDUCED_COLOR_2 if m['cam'] == 'X' and kind == 'hd' else cv2.IMREAD_COLOR) if f else None
+        m = s.meta(pid); f = PL.get_pano(m, 'hd' if kind == 'full' else kind); im = cv2.imread(f, cv2.IMREAD_REDUCED_COLOR_2 if m['cam'] == 'X' and kind == 'hd' else cv2.IMREAD_COLOR) if f else None
         if im is not None:
             L = [im]
             while L[-1].shape[1] > 1300: L.append(cv2.pyrDown(L[-1]))
@@ -106,6 +110,32 @@ def grid_pts(c, scene):
     """見通しを調べる格子点。z は地面の線から上端まで"""
     L = c['len']; zb, zt = c['z0'], c['z1']; ns = max(3, int(L / 1.6)); nz = max(3, int((zt - zb) / 2.0)); s = (np.arange(ns) + .5) / ns * L; z = zb + (np.arange(nz) + .5) / nz * (zt - zb); S, Z = np.meshgrid(s, z)
     Q, N = chart_points(c, S.ravel(), Z.ravel(), 0.); return Q, np.c_[N, np.zeros(len(N))], (nz, ns)
+
+def pick_far(c, scene, D, near, img, rmax=260.):
+    """近くの写真で足りない壁を、遠く（川の対岸など）の写真で補う。白とびした写真は使わない"""
+    if c['area'] < 25 or c['z1'] - c['z0'] < 3.5 or 'only' in (c.get('opt') or {}): return []
+    Q, N, shp = grid_pts(c, scene); up = Q[:, 2] > scene.ground(Q[:, 0] + N[:, 0] * .5, Q[:, 1] + N[:, 1] * .5) + .1; seen = np.zeros(len(Q), bool)
+    for _, _, v in near: seen |= v.ravel()
+    if not up.any() or seen[up].mean() > .5: return []
+    P = poses(); C = P['C']; mid = Q.mean(0); d = C - mid; r = np.hypot(d[:, 0], d[:, 1]); cs = (d[:, :2] @ N[len(N) // 2][:2]) / np.maximum(r, 1); ff = np.where(P['kind'] == 'X', 2149., P['f']); dn = np.where((r > 25) & (r < rmax) & (cs > .3) & P['use'], ff / np.maximum(r, 1) * cs, 0); k = np.argsort(-dn)[:90]; k = k[dn[k] > 4.]
+    if not len(k): return []
+    fs = scene.far(); out = []
+    for i in k:
+        d = C[i] - Q; r = np.linalg.norm(d, axis=1); dh = np.hypot(d[:, 0], d[:, 1]); cs = (d * N).sum(1) / np.maximum(dh, .1); j = np.nonzero(up & (cs > .2))[0]
+        if len(j) < 2: continue
+        vis = np.zeros(len(Q), bool); vis[j] = ~fs.blocked(Q[j] + N[j] * .3, np.broadcast_to(C[i], (len(j), 3)))
+        if vis[up].mean() < .4: continue
+        out.append((i, np.where(vis, np.clip(ff[i] / r * cs / D, 0, 1) ** .7 * np.clip(cs, 0, 1) ** .5 * P['w'][i], 0), vis))
+    sel = []; have = np.zeros(len(Q)); w, h = max(4, int(c['len'] * 2)), max(4, int((c['z1'] - c['z0']) * 2)); n = 0
+    while out and len(sel) < 5 and n < 12:
+        g = [np.maximum(o[1] - have, 0)[up].sum() for o in out]; b = int(np.argmax(g))
+        if sel and g[b] < .02 * up.sum(): break
+        o = out.pop(b); n += 1; pid = P['ids'][o[0]]; sd = img.get(pid, 'sd')
+        if sd is None: continue
+        a = rect(c, C[o[0]], P['R'][o[0]], sd, 2., w, h, c['z1'], 0, step=8); m = (rect(c, C[o[0]], P['R'][o[0]], [img.bad(pid)[0]], 2., w, h, c['z1'], 0, step=8) < 100) & (cv2.resize(o[2].reshape(shp).astype(np.float32)[::-1], (w, h)) > .5)
+        if m.sum() < 12 or np.median(a.min(-1)[m]) > 205 or (a.min(-1)[m] > 238).mean() > .25: continue            # 隠れている・白とび
+        sel.append(o); have = np.maximum(have, o[1] * 1.15)
+    return [(o[0], o[1].reshape(shp), o[2].reshape(shp)) for o in sel]
 
 def pick(c, scene, D, kmax=8, rmax=45.):
     """この壁をよく見ている写真を選ぶ。戻り値: (番号, 質 (nz,ns), 見通し (nz,ns)) のリスト"""
@@ -200,9 +230,10 @@ def seam_cut(U, F, need, lam0=.45, lam1=1.0):
 def plan(c, scene, img, D=48, dbg=None):
     """小さい写真だけで、どの写真のどこを使うかを決める。戻り値は render に渡す dict（使える写真がなければ None）"""
     P = poses(); L, z0, z1 = c['len'], c['z0'], c['z1']; w, h = max(6, int(round(L * DL))), max(6, int(round((z1 - z0) * DL))); V = []; rz = lambda a: cv2.resize(a.astype(np.float32)[::-1], (w, h), interpolation=cv2.INTER_LINEAR)
-    for i, q, vis in pick(c, scene, D):
-        pid = P['ids'][i]; sd = img.get(pid, 'sd')
-        if sd is not None: V.append(dict(i=i, id=pid, C=P['C'][i], R=P['R'][i], sd=sd, q=rz(q), vis=rz(vis), X=P['kind'][i] == 'X'))
+    near = pick(c, scene, D); far = pick_far(c, scene, D, near, img)
+    for l, (i, q, vis) in [(0, a) for a in near] + [(1, a) for a in far]:
+        pid = P['ids'][i]; sd = img.get(pid, 'hd' if l else 'sd')
+        if sd is not None: V.append(dict(i=i, id=pid, C=P['C'][i], R=P['R'][i], sd=sd, q=rz(q), vis=rz(vis), X=P['kind'][i] == 'X', far=bool(l)))
     if not V: return None
     # 地面より上だけが必要
     xs = (np.arange(w) + .5) / DL; Q, N = chart_points(c, xs, np.zeros(w)); zg = scene.ground(Q[:, 0] + N[:, 0] * .4, Q[:, 1] + N[:, 1] * .4); need = ((z1 - (np.arange(h)[:, None] + .5) / DL) > zg[None] - .1)
@@ -262,11 +293,11 @@ def plan(c, scene, img, D=48, dbg=None):
     cnt = np.bincount(lab[nd6].ravel() if nd6.any() else lab.ravel(), minlength=n); used = [int(k) for k in np.argsort(-cnt) if cnt[k] > 0]; k0 = used[0]; lab[~np.isin(lab, used)] = k0; UV = []
     for k in used:
         v = V[k]; ve = np.clip(v['lp'] - 38, 0, 90) * np.clip((v['lp'] / np.maximum(v['md'], 12) - .28) / .25, 0, 1) * .75; k1 = np.clip(v['md'] / np.maximum(v['md'] - ve, 8), 1, 1.6) if ve.max() > 3 else None
-        UV.append(dict(id=v['id'], C=v['C'], R=v['R'], T=v['T'], hd=bool(k == k0 or cnt[k] > .03 * cnt.sum() or cnt[k] > 36 * 8), lab=(lab == k), m=v['m'], va=(np.clip(1.3 - v['b1'] * 1.7, 0, 1) * np.clip(v['vis'] * 2.5 - .6, 0, 1)).astype(np.float16), sky=v['st'].astype(np.float16), gf=cv2.resize(Gf[k], (max(2, w // 4), max(2, h // 4)), interpolation=cv2.INTER_AREA).astype(np.float16),
+        UV.append(dict(id=v['id'], C=v['C'], R=v['R'], T=v['T'], far=v['far'], hd=v['far'] or bool(k == k0 or cnt[k] > .03 * cnt.sum() or cnt[k] > 36 * 8), lab=(lab == k), m=v['m'], va=(np.clip(1.3 - v['b1'] * 1.7, 0, 1) * np.clip(v['vis'] * 2.5 - .6, 0, 1)).astype(np.float16), sky=v['st'].astype(np.float16), gf=cv2.resize(Gf[k], (max(2, w // 4), max(2, h // 4)), interpolation=cv2.INTER_AREA).astype(np.float16),
                        k1=None if k1 is None else cv2.resize(k1, (max(2, w // 4), max(2, h // 4)), interpolation=cv2.INTER_AREA).astype(np.float16), ve=None if k1 is None else cv2.resize(v['md'] * (1 - 1 / k1), (max(2, w // 4), max(2, h // 4)), interpolation=cv2.INTER_AREA).astype(np.float16)))
     va = np.zeros((h, w), np.float32)
     for v in UV: t = cv2.resize(v['lab'].astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST) > 0; va[t] = v['va'][t]
-    r = dict(w=w, h=h, zg=zg.astype(np.float32), need=need, V=UV, n=n, nm=[v['nm'] for v in V], cc=[round(v['cc'], 2) for v in V], q=float(V[k0]['q'][V[k0]['m']].mean()) if V[k0]['m'].any() else 0., hz=float(np.median(V[k0]['hz'])), lum=lum[k0], miss=float(((va < .4) & need).sum() / max(need.sum(), 1)))
+    r = dict(far=float(sum(cnt[k] for k in used if V[k]['far']) / max(cnt.sum(), 1)), w=w, h=h, zg=zg.astype(np.float32), need=need, V=UV, n=n, nm=[v['nm'] for v in V], cc=[round(v['cc'], 2) for v in V], q=float(V[k0]['q'][V[k0]['m']].mean()) if V[k0]['m'].any() else 0., hz=float(np.median(V[k0]['hz'])), lum=lum[k0], miss=float(((va < .4) & need).sum() / max(need.sum(), 1)))
     if dbg is not None: r['views'] = [v['lo'] for v in V]; r['ms'] = [v['m'] for v in V]; r['labs'] = lab
     return r
 
@@ -276,7 +307,7 @@ def render(c, p, img, bands, pad=0.):
     # 細かい絵でもう一度、主役の写真に合わせる（24 px/m）
     d2 = 24.; w2, h2 = max(8, int(L * d2)), max(8, int((z1 - z0) * d2)); rs = lambda x, W, H: cv2.resize(x.astype(np.float32), (W, H), interpolation=cv2.INTER_LINEAR)
     for j, v in enumerate(V):
-        v['pyr'] = (img.get(v['id'], 'hd') if v['hd'] else None) or img.get(v['id'], 'sd')
+        v['pyr'] = (img.get(v['id'], 'full' if v['far'] else 'hd') if v['hd'] else None) or img.get(v['id'], 'sd')
         if len(V) > 1 and w2 > 30 and h2 > 30:
             g = hp(rect(c, v['C'], v['R'], v['pyr'], d2, w2, h2, z1, 0, (0, 0), 12, scale_h(v['T'], DL, d2)), 7)
             if j == 0: g0 = g; m0 = rs(v['m'], w2, h2) > .5

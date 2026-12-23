@@ -1,3 +1,4 @@
+// 起動と、毎フレームの流れ。?v=x,y,高さ,方位,上下 で、決まった場所からの眺めだけを出す（確認用）
 import * as T from 'three';
 import { U } from './mats.js';
 import { Sky, sunAt } from './sky.js';
@@ -9,17 +10,43 @@ import { Water } from './water.js';
 import { World } from './world.js';
 import { Input } from './input.js';
 import { Bike, Rig } from './bike.js';
+import { Far } from './far.js';
+import { Life } from './life.js';
+import { Eye } from './eye.js';
+import { Game } from './game.js';
+import { D, save } from './save.js';
 
-const Q = new URLSearchParams(location.search), N = (k, d) => Q.has(k) ? +Q.get(k) : d;
-const gl = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: Q.has('v') }); gl.setPixelRatio(Q.has('v') ? 1 : Math.min(devicePixelRatio, 2)); gl.setSize(innerWidth, innerHeight); gl.toneMapping = T.NoToneMapping; gl.outputColorSpace = T.LinearSRGBColorSpace; document.body.append(gl.domElement); gl.info.autoReset = false;
-const scene = new T.Scene(), cam = new T.PerspectiveCamera(N('fov', 65), innerWidth / innerHeight, .15, 9000), DATA = Q.get('data') || './city';
-const sky = new Sky(scene), sh = new Shadows(N('sh', 2048));
-const setTime = h => { const [az, el] = sunAt(N('day', 150), h); sky.set(az, el, N('cloud', .4), N('haze', 1)); }; setTime(N('h', 15));
-const ix = await fetch(DATA + '/index.json').then(r => r.json()); const city = new City(gl, scene, sh, DATA, ix, { R0: N('r0', 115), R1: N('r1', 340), size: N('tex', 2048) }), water = city.water = new Water(gl, scene, { reflect: N('refl', 1) > 0 }), veg = new Veg(city, scene, sh), props = new Props(city, scene, sh), world = new World(city, props), bike = new Bike(world, scene, sh), rig = new Rig(cam, world), input = new Input(gl.domElement);
+const Q = new URLSearchParams(location.search), N = (k, d) => Q.has(k) ? +Q.get(k) : d, DEV = Q.has('v'), touch = matchMedia('(pointer: coarse)').matches, DATA = Q.get('data') || './city';
+// 画質: [画素の細かさの上限, 細かい絵の範囲, 街の範囲, 絵の大きさ, 影の大きさ, 水の映り込み, 遠景の範囲]
+const QL = { low: [1, 55, 200, 1024, 1024, 0, 1100], mid: [1.5, 80, 260, 1024, 1536, 1, 1700], high: [2, 115, 340, 2048, 2048, 1, 2600] }, lvl = () => { const q = D.set.q || 'auto'; return q === 'auto' ? (touch ? 'mid' : 'high') : q; };
+const [PR, R0, R1, TX, SH, RF, RX] = QL[lvl()]; const dpr = devicePixelRatio || 1; let pr = DEV ? 1 : Math.min(dpr, PR);
+const gl = new T.WebGLRenderer({ antialias: !touch || dpr < 2, powerPreference: 'high-performance', preserveDrawingBuffer: DEV }); gl.setPixelRatio(pr); gl.setSize(innerWidth, innerHeight); gl.toneMapping = T.NoToneMapping; gl.outputColorSpace = T.LinearSRGBColorSpace; document.body.prepend(gl.domElement); gl.info.autoReset = false;
+const scene = new T.Scene(), cam = new T.PerspectiveCamera(N('fov', 65), innerWidth / innerHeight, .15, 12000), sky = new Sky(scene), sh = new Shadows(N('sh', SH));
+const setTime = (h, cloud = N('cloud', .4)) => { const [az, el] = sunAt(N('day', 150), h); sky.set(az, el, cloud, N('haze', 1)); }; setTime(N('h', D.set.h ?? 16), D.set.cloud ?? .4);
+const get = p => fetch(DATA + p).then(r => { if (!r.ok) throw new Error(p); return r.json(); }), [ix, data] = await Promise.all([get('/index.json'), DEV && !Q.has('life') ? get('/city.json').catch(() => null) : get('/city.json')]);
+const city = new City(gl, scene, sh, DATA, ix, { R0: N('r0', R0), R1: N('r1', R1), size: N('tex', TX) }), water = city.water = new Water(gl, scene, { reflect: N('refl', RF) > 0 }), veg = new Veg(city, scene, sh), props = new Props(city, scene, sh, { R: R1 * .68 }), world = new World(city, props), bike = new Bike(world, scene, sh), rig = new Rig(cam, world), input = new Input(gl.domElement), far = new Far(city, scene, sh, DATA, ix, { R: N('far', RX) });
+const eye = new Eye(gl, sky);
 addEventListener('resize', () => { gl.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); });
-const v = (Q.get('v') || '335,95,18.7,300,8').split(',').map(Number), look = () => { const h = v[3] * Math.PI / 180, p = v[4] * Math.PI / 180; cam.position.set(v[0], v[2], -v[1]); cam.lookAt(v[0] + Math.sin(h) * Math.cos(p), v[2] + Math.sin(p), -(v[1] + Math.cos(h) * Math.cos(p))); };
-const play = !Q.has('v') || Q.has('ride'); bike.place(v[0], -v[1], v[3] * Math.PI / 180); rig.fresh = true; input.on.KeyC = () => { rig.mode = (rig.mode + 1) % 3; }; if (!play) look(); const fwd = new T.Vector3(); let last = performance.now(), t0 = last, quiet = 0; window.G = { water, bike, rig, world, input, props, veg, T, gl, scene, cam, city, sky, sh, U, setTime, look(a) { a.forEach((x, i) => { v[i] = x; }); look(); quiet = 0; window.READY = 0; } };
+
+const fwd = new T.Vector3(), O = { T, gl, scene, cam, city, city3: city, sky, sh, U, water, veg, props, world, bike, rig, input, far, setTime }; let G = null, life = null, v = null, look = null, play = true;
+if (DEV) {
+  v = Q.get('v').split(',').map(Number); look = () => { const h = v[3] * Math.PI / 180, p = v[4] * Math.PI / 180; cam.position.set(v[0], v[2], -v[1]); cam.lookAt(v[0] + Math.sin(h) * Math.cos(p), v[2] + Math.sin(p), -(v[1] + Math.cos(h) * Math.cos(p))); }; play = Q.has('ride'); bike.place(v[0], -v[1], v[3] * Math.PI / 180); rig.fresh = true; if (!play) look(); if (Q.has('life') && data) life = O.life = new Life(data, null, world, scene, sh, N('life', 1)); window.G = { ...O, look(a) { a.forEach((x, i) => { v[i] = x; }); look(); O.quiet = 0; window.READY = 0; } };
+} else {
+  // タイトルの間は、ポン・ヌフのまわりをゆっくり飛ぶ
+  const titleCam = (t, c) => { const a = -2.25 + Math.sin(t * .035) * .55, x = -118 + Math.sin(a) * 172, y = 40 + Math.cos(a) * 172; c.position.set(x, 21 + Math.sin(t * .05) * 5, -y); c.lookAt(-112 + Math.sin(t * .02) * 30, 9, -52); c.fov = c.aspect < 1 ? 66 : 48; c.updateProjectionMatrix(); };
+  const quality = () => { const q = QL[lvl()]; pr = Math.min(dpr, q[0]); gl.setPixelRatio(pr); [, city.R0, city.R1, city.size] = q; water.on = q[5] > 0; props.R = q[2] * .68; far.R = q[6]; };
+  G = new Game({ ...O, city: data, base: DATA, start: [-262, 96, 1.95], titleCam, quality }); life = O.life = G.life = new Life(data, G.geo, world, scene, sh, D.set.life); G.setTime(D.set.h, D.set.cloud); rig.mode = D.set.cam || 0; cam.position.set(-250, 25, 80); window.G = G;
+}
+
+// 重い時は、画素の細かさを自動で下げる
+let ft = 16, slow = 0; const adapt = dt => { if (DEV || (D.set.q || 'auto') !== 'auto') return; ft += (dt * 1000 - ft) * .03; slow += dt; if (slow < 2.5 || city.busy > 3) return; slow = 0; const mx = Math.min(dpr, QL[lvl()][0]); if (ft > 27 && pr > .62) { pr = Math.max(.6, pr * .86); gl.setPixelRatio(pr); } else if (ft < 18.5 && pr < mx) { pr = Math.min(mx, pr * 1.08); gl.setPixelRatio(pr); } };
+let last = performance.now(), t0 = last, quiet = 0, p0 = 0; const at = new T.Vector3(), vel = new T.Vector3(); O.quiet = 0;
 gl.setAnimationLoop(t => {
-  const dt = Math.min(.1, (t - last) / 1000); last = t; U.uTime.value = (t - t0) / 1000; if (play) { const I = Q.has('ride') ? { go: 1, steer: 0, brake: 0, sprint: 0, lx: 0, ly: 0, zoom: 0 } : input.read(); if (bike.w.height(bike.p.x, bike.p.z) !== null) { if (bike.wait !== 0) { bike.wait = 0; bike.p.y = world.height(bike.p.x, bike.p.z); } if (!window.HOLD) bike.update(dt, I); } rig.update(dt, bike, I); } city.update(play ? bike.p : cam.position); city.tick(dt); veg.update(); props.update(play ? bike.p : cam.position); U.uCam.value.copy(cam.position); cam.getWorldDirection(fwd); fwd.y = 0; fwd.normalize(); gl.info.reset(); sh.update(gl, cam.position, fwd); water.update(cam); gl.render(scene, cam);
-  if (city.busy || !city.t.size || (city.fd && city.fd.size) || sh.C.some((c, i) => i && c.dirty)) quiet = 0; else if (++quiet === 4) { window.READY = 1; window.info = { calls: gl.info.render.calls, tris: gl.info.render.triangles, tex: gl.info.memory.textures, fmt: city.fmt, ms: Math.round(t - t0) }; }
+  const dt = Math.min(.1, (t - last) / 1000); last = t; U.uTime.value = (t - t0) / 1000; if (G?.state === 'map') return; let own = !play;
+  if (play) {
+    const go = !G || G.state === 'play', on = !G || G.on; if (on && world.height(bike.p.x, bike.p.z) !== null) { if (bike.wait !== 0) { bike.wait = 0; bike.p.y = world.height(bike.p.x, bike.p.z); rig.fresh = true; } if (go && !window.HOLD) { const I = Q.has('ride') ? { go: 1, steer: 0, brake: 0, sprint: 0, lx: 0, ly: 0, zoom: 0 } : input.read(); if (G?.tour && !G.tour.run) { I.go = I.sprint = 0; I.brake = 1; } bike.update(dt, I); if (!G?.free) rig.update(dt, bike, I); } else if (G && !G.free && G.on) rig.update(dt, bike, { lx: 0, ly: 0, zoom: 0 }); } else if (on) rig.update(dt, bike, { lx: 0, ly: 0, zoom: 0 }); if (G?.view(dt, cam)) own = true;
+  }
+  at.copy(own ? cam.position : bike.p); if (own && G) { cam.getWorldDirection(fwd); at.addScaledVector(fwd, G.on ? 20 : 130); } vel.set(Math.sin(bike.h) * bike.v, 0, -Math.cos(bike.h) * bike.v); city.update(at, own ? null : vel); city.tick(dt); veg.update(); props.update(at); life?.update(dt, at, bike, G); G?.update(dt); U.uCam.value.copy(cam.position); far.update(at, dt);
+  cam.getWorldDirection(fwd); fwd.y = 0; fwd.normalize(); gl.info.reset(); sh.update(gl, cam.position, fwd); water.update(cam); gl.render(scene, cam); if (N('eye', 1)) eye.update(dt, DEV); adapt(dt); if (G && !G.on && p0 < 1) { let a = 0, b = 0; for (const q of city.t.values()) { b++; if (q.st === 2) a++; } p0 = b > 5 && city.near(at, 90) ? 1 : Math.min(.96, a / Math.max(b, 8)); G.ready(p0); }
+  if (city.busy || far.busy || !city.t.size || (city.fd && city.fd.size) || sh.C.some((c, i) => i && c.dirty)) O.quiet = 0; else if (++O.quiet === (DEV && N('eye', 1) ? 34 : 4)) { window.READY = 1; window.info = { calls: gl.info.render.calls, tris: gl.info.render.triangles, tex: gl.info.memory.textures, fmt: city.fmt, ms: Math.round(t - t0) }; }
 });

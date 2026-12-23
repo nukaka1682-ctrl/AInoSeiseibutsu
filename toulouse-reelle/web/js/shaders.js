@@ -13,8 +13,8 @@ float shadowAt(vec3 w, vec3 n) {
 vec3 toLin(vec3 c) { return c * (c * (c * .305306011 + .682171111) + .012522878); }
 vec3 ambient(vec3 n, float ao) { float u = n.y * .5 + .5; vec3 h = mix(uSkyHor, uSkyUp, clamp(n.y, 0., 1.)); return (h * mix(.5, 1., u) + uBounce * (1. - u) * .9) * ao; }
 vec3 fog(vec3 c, vec3 w) { vec3 v = w - uCam; float d = length(v); v /= d; float f = 1. - exp(-pow(d * uFogK, 1.25)); float s = pow(max(dot(v, uSunDir), 0.), 6.); return mix(c, mix(uFogCol, uFogSun, s * .8), f * uHaze); }
-vec3 tone(vec3 c) {                                       // Khronos PBR Neutral に近い、色を変えにくい仕上げ
-  c *= uExpo; float x = min(c.r, min(c.g, c.b)), o = x < .08 ? x - 6.25 * x * x : .04; c -= o; float p = max(c.r, max(c.g, c.b)); const float s = .8 - .04; if (p < s) return c; float d = 1. - s, q = 1. - d * d / (p + d - s); c *= q / p; float g = 1. - 1. / (.15 * (p - q) + 1.); return mix(c, vec3(q), g); }
+vec3 tone(vec3 c) {                                       // 明るい所だけをなだらかに抑える。暗い所の色みは変えない
+  c *= uExpo; float p = max(c.r, max(c.g, c.b)); const float s = .72; if (p < s) return c; float d = 1. - s, q = 1. - d * d / (p + d - s); c *= q / p; float g = 1. - 1. / (.18 * (p - q) + 1.); return mix(c, vec3(q), g); }
 vec3 toSrgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, 0.), vec3(1. / 2.4)) - .055, step(.0031308, c)); }
 vec4 done(vec3 c, vec3 w) { return vec4(toSrgb(tone(fog(c, w))), 1.); }
 float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }

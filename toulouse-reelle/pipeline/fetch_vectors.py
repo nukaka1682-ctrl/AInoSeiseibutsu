@@ -1,5 +1,5 @@
 """IGN の BD TOPO・地籍、Toulouse Métropole の公開データ、OpenStreetMap を取る（5 km 圏 + 余白）。
-使い方: python3 fetch_vectors.py ign|city|osm"""
+使い方: python3 fetch_vectors.py ign|city|osm [poi ways areas]"""
 import sys, json, os, time, subprocess, concurrent.futures as cf
 from common import *
 V = RAW + '/vec'; os.makedirs(V, exist_ok=True)
@@ -46,7 +46,7 @@ def city(ds):
     b = get(f'https://data.toulouse-metropole.fr/api/explore/v2.1/catalog/datasets/{ds}/exports/geojson', timeout=400)
     open(out, 'wb').write(b); return ds, len(b)
 
-def osm(_=None):
+def osm(only=None):
     lon1, lat1 = to_lonlat(BB[0], BB[1]); lon2, lat2 = to_lonlat(BB[2], BB[3])
     b = f'{min(lat1, lat2) - .002:.5f},{lon1 - .002:.5f},{max(lat1, lat2) + .002:.5f},{lon2 + .002:.5f}'
     qs = {
@@ -58,20 +58,21 @@ def osm(_=None):
     r = []; N = 4
     la0, lo0, la1, lo1 = [float(v) for v in b.split(',')]
     EP = ('https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter')
-    for k, q in qs.items():
+    for k in (only or qs):
+        q = qs[k]
         out = f'{V}/osm_{k}.json'
         if os.path.exists(out): r.append((k, 'cached')); continue
-        E = {}; ng = 0
+        E = {}; ng = 0; os.makedirs(V + '/part', exist_ok=True)
         for i in range(N):
             for j in range(N):
-                bb = f'{la0 + (la1 - la0) * i / N:.5f},{lo0 + (lo1 - lo0) * j / N:.5f},{la0 + (la1 - la0) * (i + 1) / N:.5f},{lo0 + (lo1 - lo0) * (j + 1) / N:.5f}'
-                for t, ep in enumerate(EP * 3):
-                    try:
-                        d = get(ep, tries=1, timeout=120, data=f'[out:json][timeout:110];{q.replace(b, bb)}out body geom;'.encode())
-                        for e in json.loads(d)['elements']: E[(e['type'], e['id'])] = e
-                        break
-                    except Exception as e: print(k, i, j, ep, str(e)[-120:], flush=True); time.sleep(3 + 3 * t)
-                else: ng += 1
+                pt = f'{V}/part/{k}_{i}_{j}.json'          # 分けて取った分は残しておき、失敗した所だけ取り直す
+                if not os.path.exists(pt):
+                    bb = f'{la0 + (la1 - la0) * i / N:.5f},{lo0 + (lo1 - lo0) * j / N:.5f},{la0 + (la1 - la0) * (i + 1) / N:.5f},{lo0 + (lo1 - lo0) * (j + 1) / N:.5f}'
+                    for t, ep in enumerate(EP * 4):
+                        try: d = get(ep, tries=1, timeout=150, data=f'[out:json][timeout:140];{q.replace(b, bb)}out body geom;'.encode()); json.loads(d)['elements']; open(pt, 'wb').write(d); break
+                        except Exception as e: print(k, i, j, ep, str(e)[-120:], flush=True); time.sleep(3 + 3 * t)
+                    else: ng += 1; continue
+                for e in json.load(open(pt))['elements']: E[(e['type'], e['id'])] = e
         if E and ng == 0: json.dump(dict(elements=list(E.values())), open(out, 'w')); r.append((k, len(E)))
         else: r.append((k, 'NG', ng, len(E)))
         print(r[-1], flush=True)
@@ -79,7 +80,7 @@ def osm(_=None):
 
 if __name__ == '__main__':
     w = sys.argv[1]
-    if w == 'osm': print(osm()); sys.exit()
+    if w == 'osm': print(osm(sys.argv[2:])); sys.exit()
     fn, L = (wfs, IGN) if w == 'ign' else (city, CITY)
     with cf.ThreadPoolExecutor(3 if w == 'ign' else 4) as ex:
         fs = {ex.submit(fn, l): l for l in L}

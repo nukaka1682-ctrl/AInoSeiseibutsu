@@ -42,7 +42,7 @@ def work(ch):
     for i, c, p, fu, dt in P:
         try:
             for f in fu.values(): f.result()
-            t = time.time(); bs = bands_of(c, p['zg']); R = F.render(c, p, img, bs); r = dict(zg=p['zg'][::6], len=c['len'], ids=[v['id'] for v in p['V']], n=p['n'], nm=p['nm'], q=round(p['q'], 3), hz=round(p['hz'], 3), lum=round(p['lum'], 1), miss=round(p['miss'], 3), b=[])
+            t = time.time(); bs = bands_of(c, p['zg']) if p['far'] < .6 else [(c['z1'], max(c['z0'], float(np.min(p['zg'])) - .3), 20.)]; R = F.render(c, p, img, bs); r = dict(far=round(p['far'], 2), zg=p['zg'][::6], len=c['len'], ids=[v['id'] for v in p['V']], n=p['n'], nm=p['nm'], q=round(p['q'], 3), hz=round(p['hz'], 3), lum=round(p['lum'], 1), miss=round(p['miss'], 3), b=[])
             for (zt, zb, D), (im, cov) in zip(bs, R): r['b'].append(dict(zt=zt, zb=zb, D=D, sh=im.shape[:2], im=cv2.imencode('.webp', im, [cv2.IMWRITE_WEBP_QUALITY, 92])[1].tobytes(), cov=cv2.imencode('.png', cv2.resize(cov, (max(1, cov.shape[1] // 8), max(1, cov.shape[0] // 8)), interpolation=cv2.INTER_AREA))[1].tobytes()))
             r['dt'] = round(dt + time.time() - t, 2); out.append((i, r))
         except Exception as e: out.append((i, dict(err=repr(e)[:300])))

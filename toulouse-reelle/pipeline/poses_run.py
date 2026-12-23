@@ -12,6 +12,10 @@ HCAM = dict(X=2.80, Max=2.2, osm=2.2, imaj=2.5, oth=2.2)
 SIG = dict(X=(1.0, 1.0, .08, 1.0), Max=(1.5, 1.5, .4, 3), osm=(1.5, 1.5, .4, 3), imaj=(1, 1, .3, 1), oth=(2, 2, .4, 4))
 TILT = dict(X=(.7, .35), Max=(2.5, 2.5), osm=(1.8, 1.8), imaj=(3, 1.5), oth=(1., 1.))          # 記録された傾き（縦, 横）の誤差の幅（度）。写真の中の縦の線で測り直す
 
+def thin(r):
+    """中心から離れるほど、写真の間隔を広げる（900 m まで 1 倍、1900 m から先は 1.6 倍）"""
+    return 1 + .6 * float(np.clip((r - 900) / 1000, 0, 1))
+
 def select(cx, cy, R, dx=8.0, do=6.0, kinds=('X', 'Max', 'osm', 'imaj', 'oth'), near_x=0.0):
     """撮影の列ごとに、間隔をあけて選ぶ。near_x > 0 なら、X の写真から near_x 以内の X 以外は省く"""
     P = PL.panos(); M = P['M']; x, y, kd = P['x'], P['y'], P['kind']
@@ -24,11 +28,11 @@ def select(cx, cy, R, dx=8.0, do=6.0, kinds=('X', 'Max', 'osm', 'imaj', 'oth'), 
         ii.sort(key=lambda i: (M[i]['rk'] or 0)); last = None
         d = dx if kd[ii[0]] == 'X' else do
         for i in ii:
-            if last is None or np.hypot(x[i] - x[last], y[i] - y[last]) >= d: sel.append(i); last = i
+            if last is None or np.hypot(x[i] - x[last], y[i] - y[last]) >= d * thin(math.hypot(x[i] - PONT_NEUF[0], y[i] - PONT_NEUF[1])): sel.append(i); last = i
     if near_x > 0:
         from scipy.spatial import cKDTree
         X = [i for i in sel if kd[i] == 'X']; t = cKDTree(np.c_[x[X], y[X]]) if X else None
-        sel = [i for i in sel if kd[i] == 'X' or t is None or t.query([x[i], y[i]])[0] > near_x]
+        sel = [i for i in sel if kd[i] == 'X' or t is None or t.query([x[i], y[i]])[0] > near_x * thin(math.hypot(x[i] - PONT_NEUF[0], y[i] - PONT_NEUF[1]))]
     return sel
 
 _D = {}

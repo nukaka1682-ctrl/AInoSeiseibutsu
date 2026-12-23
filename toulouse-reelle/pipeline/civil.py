@@ -96,7 +96,7 @@ def fit_line(P, w, tol):
     for a, b in zip(k[:-1], k[1:]):
         a, b = min(a, b), max(a, b); q = P[a:b + 1]; e = P[b] - P[a]; e = e / max(np.hypot(*e), 1e-9)
         if len(q) < 4: S.append((q.mean(0), e)); continue
-        ww = (w[a:b] + w[a + 1:b + 1]) / 2; q = (q[1:] + q[:-1]) / 2; ww = ww if ww.sum() > max(4, .12 * len(q)) and np.ptp(q[ww > .3] @ e) > .35 * np.ptp(q @ e) else np.ones(len(q)); r = np.ones(len(q))
+        ww = (w[a:b] + w[a + 1:b + 1]) / 2; q = (q[1:] + q[:-1]) / 2; ww = ww if ww.sum() > max(4, .12 * len(q)) and (ww > .3).any() and np.ptp(q[ww > .3] @ e) > .35 * np.ptp(q @ e) else np.ones(len(q)); r = np.ones(len(q))
         for _ in range(5):
             u_ = ww * r; c = (q * u_[:, None]).sum(0) / u_.sum(); u = np.linalg.svd((q - c) * np.sqrt(u_)[:, None], full_matrices=False)[2][0]; u = u if u @ e > 0 else -u; d = np.abs((q - c) @ np.array([-u[1], u[0]])); r = 1 / (1 + (d / .35) ** 2)
         S.append((c, u if u @ e > .9 else e))
@@ -429,10 +429,14 @@ def sides(bx):
             for t in I: q = V[t]; R.append((np.c_[q, z[t]], None, None, 100))
     return R, GD
 
+def safe(a):
+    try: return cell(a)
+    except Exception as e: import traceback; traceback.print_exc(); return 'ERR', a, repr(e)[:200]
+
 if __name__ == '__main__' and ',' in sys.argv[2] and sys.argv[1].isdigit():
     from multiprocessing import Pool
     with Pool(int(sys.argv[1])) as p:
-        for r in p.imap_unordered(cell, [tuple(map(int, q.split(','))) for q in sys.argv[2:]]): print(*r, flush=True)
+        for r in p.imap_unordered(safe, [tuple(map(int, q.split(','))) for q in sys.argv[2:]]): print(*r, flush=True)
 
 if __name__ == '__main__' and sys.argv[1] == 'test':
     import buildings as BL
