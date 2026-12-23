@@ -54,15 +54,27 @@ def osm(_=None):
         'ways': f'way[~"^(highway|railway|barrier|waterway|man_made|bridge|cycleway|footway)$"~"."]({b});',
         'areas': f'(way[~"^(landuse|leisure|natural|amenity|area:highway|place|tourism|historic|water|building:part|public_transport|shop)$"~"."]({b});relation[~"^(landuse|leisure|natural|water|amenity|place|building|area:highway)$"~"."]({b}););',
         'bld': f'way[building]({b});'}
-    r = []
+    # 範囲が広いと断られるので、4×4 に分けて取り、id で重複を除く
+    r = []; N = 4
+    la0, lo0, la1, lo1 = [float(v) for v in b.split(',')]
+    EP = ('https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter')
     for k, q in qs.items():
         out = f'{V}/osm_{k}.json'
         if os.path.exists(out): r.append((k, 'cached')); continue
-        for ep in ('https://overpass-api.de/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass.kumi.systems/api/interpreter') * 3:
-            try:
-                d = get(ep, tries=1, timeout=300, data=f'[out:json][timeout:280][maxsize:1000000000];{q}out body geom;'.encode()); n = len(json.loads(d)['elements'])
-                if n: open(out, 'wb').write(d); r.append((k, n, ep)); break
-            except Exception as e: print(k, ep, str(e)[-150:], flush=True); time.sleep(5)
+        E = {}; ng = 0
+        for i in range(N):
+            for j in range(N):
+                bb = f'{la0 + (la1 - la0) * i / N:.5f},{lo0 + (lo1 - lo0) * j / N:.5f},{la0 + (la1 - la0) * (i + 1) / N:.5f},{lo0 + (lo1 - lo0) * (j + 1) / N:.5f}'
+                for t, ep in enumerate(EP * 3):
+                    try:
+                        d = get(ep, tries=1, timeout=120, data=f'[out:json][timeout:110];{q.replace(b, bb)}out body geom;'.encode())
+                        for e in json.loads(d)['elements']: E[(e['type'], e['id'])] = e
+                        break
+                    except Exception as e: print(k, i, j, ep, str(e)[-120:], flush=True); time.sleep(3 + 3 * t)
+                else: ng += 1
+        if E and ng == 0: json.dump(dict(elements=list(E.values())), open(out, 'w')); r.append((k, len(E)))
+        else: r.append((k, 'NG', ng, len(E)))
+        print(r[-1], flush=True)
     return r
 
 if __name__ == '__main__':

@@ -1,0 +1,87 @@
+"""写真の姿勢補正をまとめて行う（1 回目: 1 枚ずつ）。
+使い方: python3 poses_run.py <中心x> <中心y> <半径> <並列数> [X の間隔] [ほかの間隔]
+結果: $OUT/pose/raw.jsonl に 1 行ずつ追記（途中で止めても続きから）。領域分けは $OUT/seg に残る（SD の写真は消す）"""
+import sys, os, json, numpy as np, cv2, time
+from multiprocessing import Pool
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from common import *
+import panolib as PL, pose as PO
+
+PD = OUT + '/pose'; F1 = PD + '/raw.jsonl'
+HCAM = dict(X=2.80, Max=2.2, osm=2.2, imaj=2.5, oth=2.2)
+SIG = dict(X=(1.0, 1.0, .08, 1.0, .5, .5), Max=(1.5, 1.5, .4, 3, 3, 3), osm=(1.5, 1.5, .4, 3, 3, 3), imaj=(1, 1, .3, 1, 1, 1), oth=(2, 2, .4, 4, 4, 4))
+
+def select(cx, cy, R, dx=8.0, do=6.0, kinds=('X', 'Max', 'osm', 'imaj', 'oth'), near_x=0.0):
+    """撮影の列ごとに、間隔をあけて選ぶ。near_x > 0 なら、X の写真から near_x 以内の X 以外は省く"""
+    P = PL.panos(); M = P['M']; x, y, kd = P['x'], P['y'], P['kind']
+    k = np.where(np.hypot(x - cx, y - cy) < R)[0]
+    seq = {}
+    for i in k:
+        if kd[i] in kinds: seq.setdefault(M[i]['col'], []).append(i)
+    sel = []
+    for c, ii in seq.items():
+        ii.sort(key=lambda i: (M[i]['rk'] or 0)); last = None
+        d = dx if kd[ii[0]] == 'X' else do
+        for i in ii:
+            if last is None or np.hypot(x[i] - x[last], y[i] - y[last]) >= d: sel.append(i); last = i
+    if near_x > 0:
+        from scipy.spatial import cKDTree
+        X = [i for i in sel if kd[i] == 'X']; t = cKDTree(np.c_[x[X], y[X]]) if X else None
+        sel = [i for i in sel if kd[i] == 'X' or t is None or t.query([x[i], y[i]])[0] > near_x]
+    return sel
+
+_D = {}
+def dsm_for(x, y):
+    """250 m ごとの窓を使い回す"""
+    k = (int(x // 250), int(y // 250))
+    if k not in _D:
+        if len(_D) >= 2: _D.pop(next(iter(_D)))
+        _D[k] = PO.Dsm(k[0] * 250, k[1] * 250, k[0] * 250 + 250, k[1] * 250 + 250)
+    return _D[k]
+
+def prep(i, keep_sd=False):
+    P = PL.panos(); m = P['M'][i]
+    d = f"{PL.SEG}/{m['id'][:2]}"; lp = f"{d}/{m['id']}.png"; sg = cv2.imread(lp, cv2.IMREAD_UNCHANGED) if os.path.exists(lp) else None
+    if sg is None:
+        q = PL.get_pano(m, 'sd')
+        if not q: return None
+        img = cv2.imread(q)
+        if img is None: os.remove(q); return None
+        if img.shape[1] != PL.SEG_W: img = cv2.resize(img, (PL.SEG_W, PL.SEG_W // 2), interpolation=cv2.INTER_AREA)
+        raw = PL.seg_run(img[PL.SEG_Y0:PL.SEG_Y0 + PL.SEG_H, :, ::-1].copy()); a = PL.refine_sky(img, raw) > .5
+        sg = raw.copy(); sg[a] = 10; sg[(raw == 10) & ~a] = 2
+        os.makedirs(d, exist_ok=True); cv2.imwrite(lp, sg, [cv2.IMWRITE_PNG_COMPRESSION, 6])
+        if not keep_sd: os.remove(q)
+    return sg
+
+def one(i):
+    try:
+        P = PL.panos(); m = P['M'][i]; kind = P['kind'][i]; t = time.time()
+        sg = prep(i)
+        if sg is None: return dict(id=m['id'], err='no image')
+        x, y = P['x'][i], P['y'][i]; dsm = dsm_for(x, y); zg = dsm.ground(x, y)
+        if np.isnan(zg): return dict(id=m['id'], err='no ground')
+        h, p, r = PL.nominal(m); C0 = np.array([x, y, zg + HCAM[kind]]); R0 = rot_pano(h, p, r)
+        S, W, _ = PO.sky_sdf(PO.level_labels(sg, R0)); c = alt = None; p0 = None
+        if kind != 'X': p0, c, alt = PO.coarse(dsm, S, W, C0, p0=None)
+        q, inf = PO.refine(dsm, S, W, C0, SIG[kind], p0=p0)
+        return dict(id=m['id'], kind=kind, C0=C0.round(3).tolist(), hpr=[round(v, 4) for v in (h, p, r)], q=np.round(q, 4).tolist(), inf=inf, c=c, alt=alt, dt=round(time.time() - t, 1))
+    except Exception as e:
+        return dict(id=PL.panos()['M'][i]['id'], err=repr(e)[:200])
+
+if __name__ == '__main__':
+    os.makedirs(PD, exist_ok=True)
+    cx, cy, R, n = float(sys.argv[1]), float(sys.argv[2]), float(sys.argv[3]), int(sys.argv[4])
+    dx = float(sys.argv[5]) if len(sys.argv) > 5 else 8; do = float(sys.argv[6]) if len(sys.argv) > 6 else 6
+    nearx = float(sys.argv[7]) if len(sys.argv) > 7 else 0
+    P = PL.panos(); done = set()
+    if os.path.exists(F1): done = {json.loads(l)['id'] for l in open(F1)}
+    sel = [i for i in select(cx, cy, R, dx, do, near_x=nearx) if P['M'][i]['id'] not in done]
+    sel.sort(key=lambda i: (int(P['x'][i] // 250), int(P['y'][i] // 250)))
+    print('todo', len(sel), 'done', len(done), flush=True)
+    t0 = time.time()
+    with Pool(n) as pool, open(F1, 'a') as f:
+        for j, r in enumerate(pool.imap_unordered(one, sel, chunksize=4)):
+            f.write(json.dumps(r) + '\n')
+            if j % 50 == 0: f.flush(); print(j, len(sel), round(time.time() - t0), 's', r.get('err', ''), flush=True)
+    print('ALLDONE', flush=True)

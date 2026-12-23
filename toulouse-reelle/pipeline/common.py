@@ -78,3 +78,29 @@ def fetch(url, path, timeout=120, tries=5):
 def lidar_path(x, y):
     """点 (x, y) を含む 1 km の LiDAR HD のタイル（名前は北西の角の km）"""
     return f"{RAW}/lidar/LHD_FXX_{int(x // 1000):04d}_{int(y // 1000) + 1:04d}_PTS_LAMB93_IGN69.copc.laz"
+
+# ---- LiDAR から作った格子（lidar_raster.py の出力）を窓で読む ----
+RAS = OUT + '/ras'; ZB = 90.0
+_RES = dict(bld=.25, brg=.25, veg=.25, oth=.25, vlo=.5, gnd=.5, wat=1.0)
+from functools import lru_cache
+@lru_cache(maxsize=24)
+def _ras_tile(X, Y, k):
+    import cv2
+    p = f'{RAS}/{X}_{Y}_{k}.png'
+    return cv2.imread(p, cv2.IMREAD_UNCHANGED) if os.path.exists(p) else None
+
+def ras_window(k, x0, y0, x1, y1):
+    """格子の層 k の窓 [x0,x1)×[y0,y1) を標高 (m, float32, データなし = nan) で返す。行 0 = 北端。端は格子に揃っていること"""
+    r = _RES[k]; n = int(round(1000 / r))
+    W = int(round((x1 - x0) / r)); H = int(round((y1 - y0) / r))
+    A = np.zeros((H, W), np.uint16)
+    for X in range(int(x0 // 1000), int((x1 - 1e-6) // 1000) + 1):
+        for Y in range(int(y0 // 1000), int((y1 - 1e-6) // 1000) + 1):
+            T = _ras_tile(X, Y + 1, k)
+            if T is None: continue
+            # タイルの中の画素 → 窓の画素
+            ax = int(round((X * 1000 - x0) / r)); ay = int(round((y1 - (Y + 1) * 1000) / r))
+            sx0, sx1 = max(0, -ax), min(n, W - ax); sy0, sy1 = max(0, -ay), min(n, H - ay)
+            if sx0 < sx1 and sy0 < sy1: A[sy0 + ay:sy1 + ay, sx0 + ax:sx1 + ax] = T[sy0:sy1, sx0:sx1]
+    F = A.astype(np.float32) / 100 + ZB; F[A == 0] = np.nan
+    return F
