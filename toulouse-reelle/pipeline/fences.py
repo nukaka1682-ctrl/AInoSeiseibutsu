@@ -65,67 +65,65 @@ def trace(V, P, h, idx):
         for j in range(ns - 1, 0, -1): o[j - 1] = B[j, o[j]]
         for j in range(ns):
             q = np.abs(s - (j + .5) * u) < .8; ok = q & (np.abs(t - ((o[j] + .5) * DD - RW)) < .22); f = ok.sum(); w_ = np.abs(t - ((o[j] + .5) * DD - RW)); r = (q & (w_ > .3) & (w_ < .95)).sum()       # r: すぐ両わきの点（車や植え込みなら多い）
-            out.append((L[i] + (j + .5) * u, *(a + e * (j + .5) * u + nn * ((o[j] + .5) * DD - RW)), float(np.percentile(P[k[ok], 2], 92)) if f >= 3 else np.nan, f, r, float(np.percentile(h[k[ok]], 92)) if f >= 3 else 0, i))
-    return np.array(out).reshape(-1, 8)
+            out.append((L[i] + (j + .5) * u, *(a + e * (j + .5) * u + nn * ((o[j] + .5) * DD - RW)), float(np.percentile(P[k[ok], 2], 92)) if f >= 3 else np.nan, f, r, float(np.percentile(h[k[ok]], 92)) if f >= 3 else 0, i, (o[j] + .5) * DD - RW))
+    return np.array(out).reshape(-1, 9)
 
-def lines(X, Y, m=6):
-    import facades as F, buildings as BL, props as PR, civil as CV
-    P = points(X, Y, m); w = (X - m - 4, Y - m - 4, X + 254 + m, Y + 254 + m); g = F.fill_nan(ras_window('gnd', *w)).astype(np.float32); gz = lambda x, y: g[np.clip(((w[3] - np.asarray(y)) / .5).astype(int), 0, g.shape[0] - 1), np.clip(((np.asarray(x) - w[0]) / .5).astype(int), 0, g.shape[1] - 1)]
-    h = P[:, 2] - gz(P[:, 0], P[:, 1]); k = (h > .5) & (h < 4.2); P, h = P[k], h[k]; gs = 2.; ix = ((P[:, 0] - w[0]) / gs).astype(int); iy = ((P[:, 1] - w[1]) / gs).astype(int); nx = int((w[2] - w[0]) / gs) + 1; key = iy * nx + ix; od = np.argsort(key, kind='stable'); st = np.searchsorted(key[od], np.arange(nx * (nx + 1) + 1))
-    def idx(lo, hi):
-        a, b = np.maximum(((lo - w[:2]) / gs).astype(int), 0), np.minimum(((hi - w[:2]) / gs).astype(int), nx - 1); r = [od[st[y * nx + a[0]]:st[y * nx + b[0] + 1]] for y in range(a[1], b[1] + 1)]; return np.concatenate(r) if r else np.zeros(0, int)
-    bx = sg.box(X, Y, X + 250, Y + 250); FP = BL._fp(); ft = shapely.union_all([FP['p'][i] for i in FP['tree'].query(bx.buffer(12))]).buffer(.7); T, G, _ = parcels(); U = shapely.union_all([G[i].buffer(.08, join_style='mitre') for i in T.query(bx.buffer(20))]); C = []
+def cands(X, Y, ft):
+    """塀のありそうな線: OSM の塀・柵、つながった敷地の外の境目（建物の所を除く）。敷地は左、道は右"""
+    import props as PR
+    bx = sg.box(X, Y, X + 250, Y + 250); T, G, _ = parcels(); U = shapely.union_all([G[i].buffer(.08, join_style='mitre') for i in T.query(bx.buffer(20))]); C = []
     for p in (U.geoms if hasattr(U, 'geoms') else [U]):
         if p.is_empty: continue
         p = sg.polygon.orient(p); C += [('par', r) for r in [p.exterior] + list(p.interiors)]
     T, G, A = barriers(); RD = PR.roads(); RD = RD[(np.abs(RD[:, 0] - X - 125) < 220) & (np.abs(RD[:, 1] - Y - 125) < 220)]; from scipy.spatial import cKDTree; RT = cKDTree(RD[:, :2]) if len(RD) else None
-    C = [('osm', G[i], A[i][0]) for i in T.query(bx) if A[i][0] != 'gate'] + C; qw = [sg.LineString(v['P'] + O).buffer(1.6) for v in CV.near_walls(X - E0, Y - N0, X + 250 - E0, Y + 250 - N0)]; ft = shapely.union_all([ft] + qw); done = None; R = []
+    C = [('osm', G[i], A[i][0]) for i in T.query(bx) if A[i][0] != 'gate'] + C; done = []; R = []
     for c in C:
         l = c[1].intersection(bx).difference(ft)
-        if done is not None: l = l.difference(done)
-        l = shapely.ops.linemerge(l) if l.geom_type == 'MultiLineString' else l
+        if done: l = l.difference(shapely.union_all(done))
+        l = shapely.ops.linemerge(l) if l.geom_type == 'MultiLineString' else l; new = []
         for s in (l.geoms if hasattr(l, 'geoms') else [l]):
-            if s.geom_type != 'LineString' or s.length < 2.4: continue
-            V = np.array(s.simplify(.2).coords)[:, :2]
+            if s.geom_type != 'LineString' or s.length < 1.6: continue
+            V = np.array(s.simplify(.15).coords)[:, :2]
             if c[0] == 'osm' and RT is not None:                                             # 道が右に来る向きにそろえる
                 j = s.interpolate(.5, normalized=True); q = RD[RT.query((j.x, j.y))[1], :2]; k = min(range(len(V) - 1), key=lambda k: np.hypot(*(V[k] + V[k + 1]) / 2 - (j.x, j.y))); e = V[k + 1] - V[k]; d = q - V[k]
                 if e[0] * d[1] - e[1] * d[0] > 0: V = V[::-1]
-            Q = trace(V, P, h, idx)
-            if not len(Q): continue
-            bl = lambda a: np.convolve(np.pad(a, 3, 'edge'), np.ones(7) / 7, 'valid'); ok = (Q[:, 4] >= 3) & (bl(Q[:, 5]) < .8 * bl(Q[:, 4])) & (Q[:, 6] > .7) & (bl(Q[:, 4]) > 3.4); n = len(Q); mp = lambda a: np.split(np.nonzero(a)[0], np.nonzero(np.diff(np.nonzero(a)[0]) > 1)[0] + 1) if a.any() else []
-            for r in mp(~ok):                                                                # 小さいすき間と、門（両わきが同じくらいの高さで 5 m まで）はつなぐ
-                if r[0] == 0 or r[-1] == n - 1 or len(r) > (11 if c[0] == 'par' else 14): continue
-                a, b = Q[r[0] - 1], Q[r[-1] + 1]
-                if len(r) <= 3 or abs(a[3] - b[3]) < .7 and ok[max(0, r[0] - 5):r[0]].sum() >= 4 and ok[r[-1] + 1:r[-1] + 6].sum() >= 4: ok[r] = True; f = (np.arange(len(r)) + 1) / (len(r) + 1); Q[r, 1:4] = a[1:4] + (b[1:4] - a[1:4]) * f[:, None]
-            for r in mp(ok):
-                q = Q[r]; ln = np.hypot(*np.diff(q[:, 1:3], axis=0).T).sum()
-                if ln < 2.6: continue
-                a = q[:, 1:3].copy(); a[1:-1] = (a[:-2] + 2 * a[1:-1] + a[2:]) / 4; zt = q[:, 3]; zt = np.where(np.isnan(zt), np.nanmedian(zt), zt); zt = np.array([np.median(zt[max(0, i - 4):i + 5]) for i in range(len(zt))])
-                # 角（元の線の折れ目）を残して、まっすぐな所をまとめる
-                V2 = np.array(sg.LineString(a).simplify(.13).coords); s2 = sg.LineString(V2); t = np.array([s2.project(sg.Point(v)) for v in a]); e = np.diff(V2, axis=0); e /= np.maximum(np.hypot(*e.T), 1e-9)[:, None]; nr = np.array([e[min(len(e) - 1, max(0, np.searchsorted(np.r_[0, np.cumsum(np.hypot(*np.diff(V2, axis=0).T))], v, 'right') - 1))] for v in t]); rt = np.c_[nr[:, 1], -nr[:, 0]]
-                zl = np.min([gz(*(a + rt * d).T) for d in (.8, 1.3)], 0); zl = np.array([np.median(zl[max(0, i - 4):i + 5]) for i in range(len(zl))]); hh = np.median(zt - zl)
-                if not .65 < hh < (6.5 if c[0] == 'osm' else 3.4): continue
-                R.append(dict(P=V2 - O, t=t, zu=np.maximum(zt, zl + .6) - H0, zl=zl - H0, src=c[0], osm=c[2] if len(c) > 2 else None, s=s2.length)); b = s2.buffer(1.1); done = b if done is None else done.union(b)
+            R.append((c[0], c[2] if len(c) > 2 else None, V)); new.append(s.buffer(1.1)) if c[0] == 'osm' else None
+        done += new
     return R
 
-def look(X, Y, R):
-    """写真の領域で確かめる: 塀・柵・建物・木が写っていなければ捨てる。kind = 1 塀 2 柵 0 分からない"""
-    import votes, facades_run as FR, charts as CH
-    B = [dict(T=np.concatenate([CH.tri([np.asarray(k, float) for k in q]) for m in r['meshes'] for q in m] or [np.zeros((0, 3, 3))])) for r in CH.load_cells(X, Y, fen=False) if r['meshes']]; V = votes.Votes(X, Y, B); K = []
-    for w in R:
-        s = sg.LineString(w['P']); n = max(1, int(round(s.length / 7))); f = np.zeros(19); c = 0
-        for i in range(n):
-            t = (i + np.linspace(.08, .92, 8)) / n * s.length; p = np.array([s.interpolate(v).coords[0] for v in t]); zu, zl = np.interp(t, w['t'], w['zu']), np.interp(t, w['t'], w['zl']); a = V.ask(np.concatenate([np.c_[p, zl + (zu - zl) * k] for k in (.35, .6, .85)]), rmax=30., rmin=2., kmax=5)
-            for d, r, h in a: q = h.copy(); q[11:19] = 0; f += q; c += h[:11].sum()
-        w['f'] = np.round(f / max(c, 1e-6), 3).tolist() if c > 1 else None
-        if c > 1:
-            f = f / c; good = f[2] + f[3] + f[4] + .6 * f[8] + .5 * f[5]
-            if good < .34 or f[3] + f[4] < .04 and f[2] < .30 and w['src'] == 'par': continue
-            if f[8] > .72 and f[2] + f[3] + f[4] < .20: continue                             # 生け垣は、木の方で描く
-            w['kind'] = 2 if f[4] > f[3] + f[2] * .5 else 1
-        else: w['kind'] = 0
-        K.append(w)
-    return K
+HS = np.arange(20) * .15 + .15                                                                # 高さの候補 .15 〜 3.0 m
+def feat(V, S, A, B, z0, z1, q):
+    """線の一区間 A → B の手がかり。q = trace の行"""
+    L = float(np.hypot(*(B - A))); f = dict(L=L); ok = (q[:, 4] >= 3) & (q[:, 5] < .9 * q[:, 4]) & (q[:, 6] > .6) if len(q) else np.zeros(0, bool); f['lf'] = float(ok.mean()) if len(q) else 0.
+    if ok.any(): f['lh'] = float(np.nanpercentile(q[ok, 6], 70)); f['lo'] = float(np.median(q[ok, 8]))
+    f['st'] = S.piece(A, B, z0, z1) if S.on and L > .9 else None
+    n = max(3, int(round(L / .3))); t = (np.arange(n) + .5) / n; p = A + (B - A) * t[:, None]; zg = z0 + (z1 - z0) * t; P = np.concatenate([np.c_[p, zg + h] for h in HS]); lb = V.labels(P, rmax=20., rmin=2., kmax=8, side=(A, B)); f['n'] = len(lb)
+    if len(lb):
+        a = np.stack([v[2] for v in lb]).reshape(len(lb), len(HS), n); u = (a < 11); w = u.mean((1, 2)); k = lambda *c: np.where(u.sum((0, 2)) > 0, (np.isin(a, c) & u).sum((0, 2)) / np.maximum(u.sum((0, 2)), 1), np.nan); f['g'] = k(0, 1, 9); f['w'] = k(3); f['f'] = k(4); f['b'] = k(2); f['v'] = k(8); f['s'] = k(10); f['o'] = float(u.mean()); f['days'] = len({v[0] for v in lb})
+    return f
+
+def unary(f):
+    """高さの候補 HS ごとの点数。領域（塀・柵 → 空・木）、視差、横の線、点群"""
+    U = np.zeros(len(HS)); W = 0.
+    if f['n']:
+        a = np.nan_to_num(f['w'] + f['f'] + .35 * f['b'] - f['s'] - .8 * f['v'] - f['g'] * .3); c = np.cumsum(a - 0.02); w = min(1, f['n'] / 3) * min(1, f['o'] * 1.4); U += .30 * w * c; W += w
+    t = f['st']
+    if t:
+        a = np.interp(HS, (np.arange(NB) + .5) * BH, np.clip(t['p'] - np.maximum(t['q'], .22), -.3, .3)); U += .45 * np.cumsum(a); g = np.interp(np.arange(len(HS) * 4) * .0375 + .15, np.arange(len(t['g'])) / DP, t['g']); g = np.array([g[max(0, 4 * i - 2):4 * i + 3].max() for i in range(len(HS))]); U += .55 * np.minimum(g / max(.12, np.percentile(g, 97)), 1) * min(1, g.max() / .06)
+    if f['lf'] > .25: U += -np.minimum(np.abs(HS - f['lh']) * 2.2, 1.6) * min(1, f['lf'] * 1.5)
+    U -= .10 * np.abs(HS - 1.5); return U
+
+def judge(f):
+    """塀・柵・門があるか。戻り値 (点数, 種類)。点数 > 0 = ある"""
+    e = -1.; v = 0.; wf = 0.; b = 0.
+    if f['n']:
+        k = (HS > .3) & (HS < .95); e = 1 - np.nanmean(f['g'][k]); v = np.nanmean(f['v'][k]); wf = np.nanmean((f['w'] + f['f'])[k]); b = np.nanmean(f['b'][k])
+    t = f['st']; p = (np.nanmean(t['p'][1:4]) - max(np.nanmean(t['q'][1:4]), .15)) if t else 0.; f['e'], f['V'], f['wf'], f['Bl'], f['P'] = [round(float(x), 2) for x in (e, v, wf, b, p)]
+    if not f['n']: return (f['lf'] - .55 if f.get('lh', 9) < 3.4 else -1), 0
+    s = 1.6 * (e - .66) + 1.1 * (wf - .25) + 1.0 * p + .7 * (f['lf'] - .25) + .25 * b - .9 * max(0, v - .45) * (1 if f['lf'] < .4 else .3)
+    if not np.isfinite(s): return (0. if f['lf'] < .3 or f['lh'] > 3.3 else f['lf'] - .3), 0
+    if s < -.12 and e > .85 and v > .45 and p > -.12: s = -.12                                    # 緑におおわれた塀かもしれない: 両わきが塀なら、つなげる
+    return float(s), 2 if np.nansum(f['f'][1:10]) > np.nansum((f['w'] + .5 * f['b'])[1:10]) else 1
 
 OF = np.r_[np.arange(-.9, .91, .15), 1.4, 2.0, 2.8, 4.0, 6.0, 9.0]; NN = 13; BH = .25; NB = 12; DP = 16.          # 奥行きの候補（+ = 敷地の内側へ。後ろの 6 つは背景）、帯の高さ、帯の数、px/m
 class Stereo:
@@ -165,7 +163,7 @@ class Stereo:
                 T.append(b_)
         ln = []                                                                               # 横に通る線: 行ごとの明るさの段差を、横に平均して残る強さ
         for x, m_ in I:
-            G = x[2] * m_[2] if False else x[6]; m0 = m_[6]; d = cv2.GaussianBlur(G, (0, 0), 1.); d = d[2:] - d[:-2]; q = m0[1:-1]; g = np.add.reduceat(d * q, xs[:-1], axis=1) / (np.add.reduceat(q, xs[:-1], axis=1) + 4); ln.append(np.where(np.add.reduceat(q, xs[:-1], axis=1) > .5 * (xs[1] - xs[0]), g, np.nan))
+            G, m0 = x[6], m_[6]; d = cv2.GaussianBlur(G, (0, 0), 1.); d = d[2:] - d[:-2]; q = m0[1:-1]; g = np.add.reduceat(d * q, xs[:-1], axis=1) / (np.add.reduceat(q, xs[:-1], axis=1) + 4); ln.append(np.where(np.add.reduceat(q, xs[:-1], axis=1) > .5 * (xs[1] - xs[0]), g, np.nan))
         import warnings
         with warnings.catch_warnings(): warnings.simplefilter('ignore'); g = np.nan_to_num(np.abs(np.nanmedian(np.concatenate(ln, 1), 1)))
         g = np.r_[0, g, 0]; r0, r1 = int(.7 * DP), int(2.75 * DP); e_ = np.median(g[r0:r1]) + 1e-3; pk = [k for k in range(r0, r1) if g[k] >= g[max(0, k - 2):k + 3].max() and g[k] > max(3.2 * e_, .035)]; top = max(pk) / DP if pk else 0.
@@ -176,41 +174,98 @@ class Stereo:
         for k in range(NB):                                                                    # 面の上にある帯を下から数える（1 つまで抜けてもよい）
             if on[k]: t = k + 1
             elif k - t >= 2: break
-        return OF[b], t * BH, float(p[1:5].mean()), top, np.round(p, 2).tolist(), np.round(q, 2).tolist(), len(I)
+        return dict(o=float(OF[b]), h=t * BH, s=float(p[1:5].mean()), top=top, g=g[:int(3.1 * DP)], p=p, q=q, lo=lo, n=len(I))
 
-GR = [0, 1, 9]
-def exist(V, A, B, z0, z1):
-    """線の上（高さ 0.35〜0.85 m）に、地面でない物が写っている割合。何もなければ、後ろの地面が写る"""
-    t = np.linspace(.08, .92, 9); p = A + (B - A) * t[:, None]; zg = z0 + (z1 - z0) * t; e = []
-    for d, r, h in V.ask(np.concatenate([np.c_[p, zg + k] for k in (.35, .6, .85)]), rmax=17., rmin=2., kmax=8):
-        m = h[11:19].sum()
-        if m < .5: e.append(((1 - m - h[GR].sum()) / (1 - m), 1 - m))
-    return float(np.average([a for a, _ in e], weights=[b for _, b in e])) if e else -1.
+def lines(X, Y, m=6, dbg=False):
+    import facades as F, buildings as BL, civil as CV, votes, charts as CH
+    P = points(X, Y, m); w = (X - m - 4, Y - m - 4, X + 254 + m, Y + 254 + m); g = F.fill_nan(ras_window('gnd', *w)).astype(np.float32); gz = lambda x, y: g[np.clip(((w[3] - np.asarray(y)) / .5).astype(int), 0, g.shape[0] - 1), np.clip(((np.asarray(x) - w[0]) / .5).astype(int), 0, g.shape[1] - 1)]
+    h = P[:, 2] - gz(P[:, 0], P[:, 1]); k = (h > .5) & (h < 4.2); P, h = P[k], h[k]; gs = 2.; ix = ((P[:, 0] - w[0]) / gs).astype(int); iy = ((P[:, 1] - w[1]) / gs).astype(int); nx = int((w[2] - w[0]) / gs) + 1; key = iy * nx + ix; od = np.argsort(key, kind='stable'); st = np.searchsorted(key[od], np.arange(nx * (nx + 1) + 1))
+    def idx(lo, hi):
+        a, b = np.maximum(((lo - w[:2]) / gs).astype(int), 0), np.minimum(((hi - w[:2]) / gs).astype(int), nx - 1); r = [od[st[y * nx + a[0]]:st[y * nx + b[0] + 1]] for y in range(a[1], b[1] + 1)]; return np.concatenate(r) if r else np.zeros(0, int)
+    FP = BL._fp(); ft = [shapely.union_all([FP['p'][i] for i in FP['tree'].query(sg.box(X - 12, Y - 12, X + 262, Y + 262))]).buffer(.7)] + [sg.LineString(v['P'] + O).buffer(1.6) for v in CV.near_walls(X - E0, Y - N0, X + 250 - E0, Y + 250 - N0)]
+    B = [dict(T=np.concatenate([CH.tri([np.asarray(k, float) for k in q]) for m in r['meshes'] for q in m] or [np.zeros((0, 3, 3))])) for r in CH.load_cells(X, Y, fen=False) if r['meshes']]; V = votes.Votes(X, Y, B); S = Stereo(X, Y, V); R = []
+    for src, osm, v in cands(X, Y, shapely.union_all(ft)):
+        Q = trace(v, P, h, idx); pc = []; s0 = 0.
+        for i in range(len(v) - 1):
+            a, b = v[i], v[i + 1]; l = np.hypot(*(b - a)); n = max(1, int(round(l / 2.6))); e = (b - a) / max(l, 1e-9); nr = np.array([e[1], -e[0]])
+            for j in range(n):
+                A, Bb = a + (b - a) * j / n, a + (b - a) * (j + 1) / n; z = [float(np.min([gz(*(q + nr * d)) for d in (.8, 1.3)])) - H0 for q in (A, Bb)]; q = Q[(Q[:, 0] >= s0 + l * j / n) & (Q[:, 0] < s0 + l * (j + 1) / n)]
+                f = feat(V, S, A - O, Bb - O, z[0], z[1], q); f.update(A=A - O, B=Bb - O, z=z, seg=i); f['score'], f['kind'] = judge(f); f['U'] = unary(f); pc.append(f)
+            s0 += l
+        R.append(dict(src=src, osm=osm, v=v - O, pc=pc))
+    return (R, V, S) if dbg else R
+
+def solve(R):
+    """区間ごとの判定を、線に沿ってなめらかにつなぐ → 塀の一覧（折れ線と、区間ごとの高さ）"""
+    out = []
+    for r in R:
+        pc = r['pc']; n = len(pc); L = np.array([f['L'] for f in pc]); u = np.clip([f['score'] for f in pc], -1.1, 1.1) * np.minimum(L / 1.6, 1.4); b = .55
+        a, c = [np.zeros((n, 2)) for _ in 'ab']; a[0] = [0, u[0]]; c = c.astype(int)                # ある・ない（切り替わりに b の罰）
+        for i in range(1, n):
+            for k in (0, 1): v = a[i - 1] - b * (np.arange(2) != k); c[i, k] = v.argmax(); a[i, k] = v.max() + (u[i] if k else 0)
+        on = np.zeros(n, bool); k = int(a[-1].argmax())
+        for i in range(n - 1, -1, -1): on[i] = k; k = c[i, k]
+        for i in range(n):                                                                        # 長い不在（写真でも点でも確か）は残さない
+            if on[i] and u[i] < -.8: on[i] = False
+        k = np.nonzero(on)[0]
+        for g in (np.split(k, np.nonzero(np.diff(k) > 1)[0] + 1) if len(k) else []):
+            if L[g].sum() < 2.2 or max(pc[i]['score'] for i in g) < .25: continue
+            U = np.stack([pc[i]['U'] for i in g]); m = len(HS); D = np.minimum(np.abs(HS[:, None] - HS[None]) * .55, .5); a = U[0].copy(); bk = []                                        # 高さ
+            for i in range(1, len(g)): v = a[:, None] - D; bk.append(v.argmax(0)); a = v.max(0) + U[i]
+            h = [int(a.argmax())]
+            for v in bk[::-1]: h.append(int(v[h[-1]]))
+            H = HS[np.array(h[::-1])].copy()
+            for q, i in enumerate(g):
+                f = pc[i]
+                if f['lf'] > .5 and abs(f['lh'] - H[q]) < .35: H[q] = f['lh']
+            for q in range(1, len(H) - 1):
+                if abs(H[q - 1] - H[q + 1]) < .2 and abs(H[q] - H[q - 1]) < .35: H[q] = (H[q - 1] + H[q + 1]) / 2
+            if np.average(H, weights=L[g]) < .55 or H.max() < .7: continue
+            # ずれ: まっすぐな区間ごとに 1 つ。点群、つぎに視差、なければ 0
+            sg_ = np.array([pc[i]['seg'] for i in g]); of = {}; al = []
+            for t in np.unique(sg_):
+                v, w = [], []
+                for i in g[sg_ == t]:
+                    f = pc[i]
+                    if f['lf'] > .3: v.append(f['lo']); w.append(3 * f['lf'] * f['L'])
+                    if f['st'] and f['st']['s'] > .3: v.append(f['st']['o']); w.append(f['st']['s'] * f['L'])
+                    v.append(0.); w.append(.35 * f['L'])
+                o = np.argsort(v); v, w = np.array(v)[o], np.array(w)[o]; of[t] = float(v[np.searchsorted(np.cumsum(w), w.sum() / 2)])
+            P = []; T = []; ln = [(pc[i]['A'], pc[i]['B'], of[t]) for i, t in zip(g, sg_)]; nr = [np.array([-(B - A)[1], (B - A)[0]]) / max(np.hypot(*(B - A)), 1e-9) for A, B, _ in ln]
+            for q in range(len(ln) + 1):                                                          # 節: 隣りあう線をずらして交わる所
+                if q == 0: P.append(ln[0][0] + nr[0] * ln[0][2]); continue
+                if q == len(ln): P.append(ln[-1][1] + nr[-1] * ln[-1][2]); continue
+                a, b_ = ln[q - 1], ln[q]; na, nb = nr[q - 1], nr[q]; M = np.array([na, nb]); d = np.linalg.det(M); v = np.linalg.solve(M, [na @ a[1] + a[2], nb @ b_[0] + b_[2]]) if abs(d) > .12 else (a[1] + na * a[2] + b_[0] + nb * b_[2]) / 2
+                P.append(v if np.hypot(*(v - a[1])) < 1.6 else a[1] + (na * a[2] + nb * b_[2]) / 2)
+            f = pc[g[0]]; z = [[pc[i]['z'][0], pc[i]['z'][1]] for i in g]; out.append(dict(P=np.array(P), H=H, z=np.array(z), src=r['src'], osm=r['osm'], kind=int(np.bincount([pc[i]['kind'] for i in g], minlength=3)[1:].argmax()) + 1 if any(pc[i]['kind'] for i in g) else 0, s=float(L[g].sum()), sc=float(np.average([pc[i]['score'] for i in g], weights=L[g])), seen=int(sum(pc[i]['n'] > 0 for i in g))))
+    return out
 
 def record(w):
-    """塀 1 本 → 建物と同じ形の記録（道の面・敷地の面・天端）。40 m ごとに切る"""
-    P = w['P']; L = np.r_[0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]; N = []; T = []
-    for i in range(len(P) - 1):
-        k = max(1, int(math.ceil((L[i + 1] - L[i]) / 5.)))
-        for j in range(k): N.append(P[i] + (P[i + 1] - P[i]) * j / k); T.append(L[i] + (L[i + 1] - L[i]) * j / k)
-    N.append(P[-1]); T.append(L[-1]); N = np.array(N); T = np.array(T); e = np.diff(N, axis=0); e /= np.maximum(np.hypot(*e.T), 1e-9)[:, None]; nn = np.c_[-e[:, 1], e[:, 0]]; M = np.zeros_like(N)
-    for i in range(len(N)): a = nn[max(i - 1, 0)]; b = nn[min(i, len(nn) - 1)]; c = a + b; c = c / max(np.hypot(*c), 1e-6); M[i] = N[i] + c * min(TH / max(c @ a, .35), .5)
-    zl = np.interp(T, w['t'], w['zl']); top = np.interp(T, w['t'], w['zu']); bot = zl - .7; out = []; k0 = 0; v = lambda p, z: [p[0], p[1], z]
-    while k0 < len(N) - 1:
+    """塀 1 本 → 建物と同じ形の記録（道の面・敷地の面・天端・段の小口）。40 m ごとに切る"""
+    P = w['P']; n = len(P) - 1; e = np.diff(P, axis=0); l = np.hypot(*e.T); e = e / np.maximum(l, 1e-9)[:, None]; nn = np.c_[-e[:, 1], e[:, 0]]; M = np.zeros_like(P); z = w['z']; H = w['H']; out = []; v = lambda p, q: [p[0], p[1], q]
+    for i in range(n + 1): a = nn[max(i - 1, 0)]; b = nn[min(i, n - 1)]; c = a + b; c = c / max(np.hypot(*c), 1e-6); M[i] = P[i] + c * min(TH / max(c @ a, .35), .5)
+    zn = np.array([np.median([z[max(i - 1, 0), 1 if i else 0], z[min(i, n - 1), 0 if i < n else 1]]) for i in range(n + 1)]); top = np.stack([zn[:-1] + H, zn[1:] + H], 1)
+    for i in range(1, n):                                                                        # 高さがほぼ同じ隣どうしは、上の線をつなげる
+        if abs(H[i] - H[i - 1]) < .22: top[i - 1, 1] = top[i, 0] = (top[i - 1, 1] + top[i, 0]) / 2
+    k0 = 0
+    while k0 < n:
         k1 = k0 + 1
-        while k1 < len(N) - 1 and T[k1 + 1] - T[k0] <= 42: k1 += 1
-        F = []; pg = sg.Polygon(np.r_[N[k0:k1 + 1], M[k0:k1 + 1][::-1]]); pg = pg if pg.is_valid else pg.buffer(0)
-        if pg.area > .1 and pg.geom_type == 'Polygon':
-            for i in range(k0, k1): j = i + 1; F.append([np.array([v(N[i], bot[i]), v(N[j], bot[j]), v(N[j], top[j]), v(N[i], top[i])])]); F.append([np.array([v(M[j], bot[j]), v(M[i], bot[i]), v(M[i], top[i]), v(M[j], top[j])])]); F.append([np.array([v(N[i], top[i]), v(N[j], top[j]), v(M[j], top[j]), v(M[i], top[i])])])
-            F.append([np.array([v(M[k0], bot[k0]), v(N[k0], bot[k0]), v(N[k0], top[k0]), v(M[k0], top[k0])])]); F.append([np.array([v(N[k1], bot[k1]), v(M[k1], bot[k1]), v(M[k1], top[k1]), v(N[k1], top[k1])])])
-            out.append(dict(id=-4, attr=dict(src='fen', kind=w.get('kind', 0)), poly=shapely.wkb.dumps(shapely.affinity.translate(pg, E0, N0)), zg=float(np.median(zl[k0:k1 + 1])), zmin=float(zl[k0:k1 + 1].min()), cov=1., meshes=[F], h=float((top - zl)[k0:k1 + 1].max())))
+        while k1 < n and l[k0:k1 + 1].sum() <= 42: k1 += 1
+        F = []; pg = sg.Polygon(np.r_[P[k0:k1 + 1], M[k0:k1 + 1][::-1]]); pg = pg if pg.is_valid else pg.buffer(0)
+        if pg.area > .1 and pg.geom_type in ('Polygon', 'MultiPolygon'):
+            for i in range(k0, k1):
+                j = i + 1; a, b = zn[i] - .7, zn[j] - .7; F.append([np.array([v(P[i], a), v(P[j], b), v(P[j], top[i, 1]), v(P[i], top[i, 0])])]); F.append([np.array([v(M[j], b), v(M[i], a), v(M[i], top[i, 0]), v(M[j], top[i, 1])])]); F.append([np.array([v(P[i], top[i, 0]), v(P[j], top[i, 1]), v(M[j], top[i, 1]), v(M[i], top[i, 0])])])
+                if j < k1 and abs(top[i, 1] - top[j, 0]) > .01:
+                    lo, hi = sorted((top[i, 1], top[j, 0])); F.append([np.array([v(P[j], lo), v(M[j], lo), v(M[j], hi), v(P[j], hi)] if top[i, 1] > top[j, 0] else [v(M[j], lo), v(P[j], lo), v(P[j], hi), v(M[j], hi)])])
+            F.append([np.array([v(M[k0], zn[k0] - .7), v(P[k0], zn[k0] - .7), v(P[k0], top[k0, 0]), v(M[k0], top[k0, 0])])]); F.append([np.array([v(P[k1], zn[k1] - .7), v(M[k1], zn[k1] - .7), v(M[k1], top[k1 - 1, 1]), v(P[k1], top[k1 - 1, 1])])])
+            out.append(dict(id=-4, attr=dict(src='fen', kind=w.get('kind', 0)), poly=shapely.wkb.dumps(shapely.affinity.translate(pg, E0, N0)), zg=float(np.median(zn[k0:k1 + 1])), zmin=float(zn[k0:k1 + 1].min()), cov=1., meshes=[F], h=float(H[k0:k1].max())))
         k0 = k1
     return out
 
 def run(a):
     X, Y = a; f = f'{FD}/{X}_{Y}.pkl'
     if os.path.exists(f): return a, 'skip'
-    t = time.time(); R = lines(X, Y); n = len(R); t1 = time.time(); R = look(X, Y, R); D = dict(L=R, rec=[r for w in R for r in record(w)]); pickle.dump(D, open(f + '.tmp', 'wb')); os.replace(f + '.tmp', f); return a, n, '->', len(R), round(sum(w['s'] for w in R)), 'm', round(t1 - t, 1), round(time.time() - t1, 1), 's'
+    t = time.time(); L = solve(lines(X, Y)); D = dict(L=L, rec=[r for w in L for r in record(w)]); pickle.dump(D, open(f + '.tmp', 'wb')); os.replace(f + '.tmp', f); return a, len(L), 'walls', round(sum(w['s'] for w in L)), 'm', len(D['rec']), 'rec', round(time.time() - t, 1), 's'
 
 if __name__ == '__main__':
     from multiprocessing import Pool

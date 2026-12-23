@@ -1,6 +1,6 @@
 """360° 写真での確かめ: 点の集まり（車・低い木・塀など）が、近くの写真のどの領域に写っているかを数える。
 領域は Cityscapes の 19 種（0 車道 1 歩道 2 建物 3 塀 4 柵 5 柱 6 信号 7 標識 8 木 9 土・草 10 空 11 人 12 乗り手 13 車 14 トラック 15 バス 16 電車 17 バイク 18 自転車）"""
-import os, numpy as np
+import os, warnings, cv2, numpy as np; warnings.filterwarnings("ignore", "Mean of empty")
 from common import *
 import facades as F, panolib as PL
 from scipy.spatial import cKDTree
@@ -30,6 +30,72 @@ class Votes:
             u = (pts - s.C[j]) @ s.R[j]; l = np.linalg.norm(u, axis=1); lon = np.arctan2(u[:, 0], u[:, 1]); lat = np.arcsin(np.clip(u[:, 2] / l, -1, 1)); a = s.seg(j); h = a[np.clip(((.5 - lat / np.pi) * PL.SEG_W / 2).astype(int), 0, PL.SEG_W // 2 - 1), ((lon / (2 * np.pi) + .5) * PL.SEG_W).astype(int) % PL.SEG_W]; h = h[h < 19]
             if len(h) > .4 * len(pts): r.append((s.day[j], float(e), np.bincount(h, minlength=19) / len(h)))
         return r
+
+    def labels(s, pts, rmax=20., rmin=2., kmax=8, side=None):
+        """pts の領域をそのまま返す [(日付, 距離, (n,))]。side = (A, B): 線の右側（道の側）の写真だけ"""
+        if not s.on: return []
+        c = pts.mean(0); i = np.array(s.t.query_ball_point(c[:2], rmax), int)
+        if not len(i): return []
+        d = np.hypot(*(s.C[i, :2] - c[:2]).T); q = d > rmin
+        if side is not None: A, B = side; e = (B - A) / max(np.hypot(*(B - A)), 1e-6); w = (s.C[i, :2] - c[:2]) @ np.array([e[1], -e[0]]); q &= (w > 1.2) & (w > .28 * d)
+        i, d = i[q], d[q]; o = np.argsort(d)[:kmax * 3]; i, d = i[o], d[o]
+        if not len(i): return []
+        top = np.r_[c[:2], c[2] + .3]; v = ~s.scene.blocked(s.C[i], np.repeat(top[None], len(i), 0) * 1.0, eps=.6); i, d = i[v][:kmax], d[v][:kmax]; r = []
+        for j, e in zip(i, d):
+            u = (pts - s.C[j]) @ s.R[j]; l = np.linalg.norm(u, axis=1); lon = np.arctan2(u[:, 0], u[:, 1]); lat = np.arcsin(np.clip(u[:, 2] / l, -1, 1)); a = s.seg(j); r.append((s.day[j], float(e), a[np.clip(((.5 - lat / np.pi) * PL.SEG_W / 2).astype(int), 0, PL.SEG_W // 2 - 1), ((lon / (2 * np.pi) + .5) * PL.SEG_W).astype(int) % PL.SEG_W]))
+        return r
+
+    def width(s, x, y, z, kmax=5):
+        """柱の太さ (m): 近くの写真で「柱」の領域がどれだけ横に続くか（にじみ込み。細い柱 .15〜.35、木の幹 .45 以上）"""
+        i = np.array(s.t.query_ball_point((x, y), 13.), int)
+        if not len(i): return 0.
+        d = np.hypot(*(s.C[i, :2] - (x, y)).T); o = np.argsort(d); i, d = i[o], d[o]; k = d > 2.4; i, d = i[k][:kmax * 2], d[k][:kmax * 2]
+        if not len(i): return 0.
+        i = i[~s.scene.blocked(s.C[i], np.repeat(np.float64([[x, y, z + 2.4]]), len(i), 0), eps=.6)][:kmax]; w, hh = np.arange(-.8, .81, .05), np.arange(1.0, 2.7, .15); R = []
+        for j in i:
+            t = np.array([x, y]) - s.C[j, :2]; t /= max(np.hypot(*t), 1e-6); P = np.stack([x + t[1] * w[None] + 0 * hh[:, None], y - t[0] * w[None] + 0 * hh[:, None], z + hh[:, None] + 0 * w[None]], -1); u = (P - s.C[j]) @ s.R[j]; l = np.linalg.norm(u, axis=-1); a = s.seg(j); m = np.isin(a[np.clip(((.5 - np.arcsin(u[..., 2] / l) / np.pi) * PL.SEG_W / 2).astype(int), 0, PL.SEG_W // 2 - 1), ((np.arctan2(u[..., 0], u[..., 1]) / (2 * np.pi) + .5) * PL.SEG_W).astype(int) % PL.SEG_W], (5, 6, 7)); q = []
+            for r in m:
+                c = np.nonzero(r[11:22])[0]
+                if not len(c): continue
+                a_ = b_ = 11 + c[np.abs(c - 5).argmin()]
+                while a_ > 0 and r[a_ - 1]: a_ -= 1
+                while b_ < len(r) - 1 and r[b_ + 1]: b_ += 1
+                q.append((b_ - a_ + 1) * .05)
+            if len(q) > 4: R.append(np.median(q))
+        return float(np.median(R)) if R else 0.
+
+    def nview(s, x, y, z, rmax=13.):
+        """(x, y) の柱が見えるはずの写真の数（15° 以上はなれた向きがなければ 0）"""
+        if not s.on: return 0
+        i = np.array(s.t.query_ball_point((x, y), rmax), int)
+        if not len(i): return 0
+        d = np.hypot(*(s.C[i, :2] - (x, y)).T); i = i[(d > 1.8)]
+        if not len(i): return 0
+        i = i[~s.scene.blocked(s.C[i], np.repeat(np.float64([[x, y, z + 2.4]]), len(i), 0), eps=.6)]; a = np.arctan2(s.C[i, 0] - x, s.C[i, 1] - y)
+        return len(i) if len(i) > 1 and np.abs((a - a[0] + np.pi) % (2 * np.pi) - np.pi).max() > .26 else 0
+
+    def poles(s, x, y, z, r=3., rmax=22., kmax=10, h0=.9, h1=3.5, step=.1):
+        """(x, y) のまわり ±r m で、細い柱（街灯・標識・信号）の立つ所を、いくつもの写真の「柱」の領域の交わりから探す → [(点数, x, y, 写真の数)]"""
+        if not s.on: return None
+        i = np.array(s.t.query_ball_point((x, y), rmax), int)
+        if not len(i): return None
+        d = np.hypot(*(s.C[i, :2] - (x, y)).T); q = d > 1.5; i, d = i[q], d[q]; o = np.argsort(d)[:kmax * 4]; i, d = i[o], d[o]
+        if not len(i): return None
+        i = i[~s.scene.blocked(s.C[i], np.repeat(np.float64([[x, y, z + 2.8]]), len(i), 0), eps=.8)]; n = int(round(2 * r / step)) + 1; g = np.linspace(-r, r, n); gx, gy = [a.ravel() for a in np.meshgrid(x + g, y + g)]; hh = np.linspace(h0, h1, 13); F_ = np.zeros(n * n); W_ = np.zeros(n * n); az = []; used = 0
+        for j in i:                                                                            # 向きのちがう写真を選ぶ
+            c = s.C[j]; a = np.degrees(np.arctan2(x - c[0], y - c[1]))
+            if sum(abs((a - b + 180) % 360 - 180) < 9 for b in az) >= 2: continue
+            dx, dy = gx - c[0], gy - c[1]; D = np.hypot(dx, dy); P = np.stack([np.repeat(dx[:, None], 13, 1), np.repeat(dy[:, None], 13, 1), np.broadcast_to(z + hh - c[2], (n * n, 13))], -1) @ s.R[j]; l = np.linalg.norm(P, axis=-1); m = s.seg(j); u = ((np.arctan2(P[..., 0], P[..., 1]) / (2 * np.pi) + .5) * PL.SEG_W).astype(int) % PL.SEG_W; v = np.clip(((.5 - np.arcsin(P[..., 2] / l) / np.pi) * PL.SEG_W / 2).astype(int), 0, PL.SEG_W // 2 - 1); k = m[v, u]; ok = k < 11; w = ok.sum(1); f = np.isin(k, (5, 6, 7)).sum(1) / np.maximum(w, 1); g_ = w >= 6
+            if g_.mean() < .3: continue
+            az.append(a); q = g_ * np.clip(1.7 - D / 8.5, .06, 1); F_ += f * q; W_ += q; used += 1
+            if used >= kmax: break
+        if used < 2 or max(az, default=0) == min(az, default=0): return None
+        S = np.where(W_ > .7, F_ / np.maximum(W_, 1e-6), 0).reshape(n, n); S = cv2.GaussianBlur(S, (0, 0), .8); o = []; T_ = S.copy()
+        for _ in range(4):
+            b = int(T_.argmax()); yy, xx = divmod(b, n)
+            if T_[yy, xx] < .3: break
+            o.append((round(float(T_[yy, xx]), 2), round(float(x + g[xx]), 2), round(float(y + g[yy]), 2), used)); T_[max(0, yy - 7):yy + 8, max(0, xx - 7):xx + 8] = 0
+        return o
 
 VEG, CAR = [8], [13, 14, 15]
 def unvox(q, n=1 << 30):

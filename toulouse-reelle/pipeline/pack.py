@@ -82,20 +82,20 @@ def complete(ims, covs, bands, zg):
             if z[y] - gl[x] > 3.4: break
             y -= 1
         low[x] = t - (2 if t <= ys[-1] else 0)
-    k = max(1, int(round(w / 12.))); e = np.linspace(0, w, k + 1).astype(int)
+    k = max(1, int(round(w / 12.))); e = np.linspace(0, w, k + 1).astype(int); prv = None
     for a, b in zip(e[:-1], e[1:]):
         a_, b_ = max(0, a - 1), min(w, b + 1); t = int(low[a_:b_].min()); ht = z[min(max(t, 0), n - 1)] - gl[a:b].mean()
         if t >= n or not bad[max(t, 0):, a:b].any(): continue
         if ht > 2.7 or t < 6: continue
-        best = None
-        for hs in (4, 5, 6, 8):
-            for y1 in range(t, max(hs, t - 12), -1):
+        best = None; ref = L[max(t - 2, 0):max(t, 1), a:b].mean(0)
+        for hs in (2, 3, 4, 6, 8):                                                             # くり返しは折り返し（継ぎ目が出ない）。文字のように横に細かい模様のある帯は避ける
+            for y1 in range(t, max(hs, t - 14), -1):
                 q = L[y1 - hs:y1, a:b]
                 if hole[y1 - hs:y1, a:b].mean() > .12: continue
-                v = np.abs(np.diff(q, axis=0)).mean() * 1.5 + np.abs(q[0] - q[-1]).mean() + np.abs(q[0] - L[max(t - 1, 0), a:b]).mean() * .7 + (t - y1) * .004 - hs * .004
+                v = np.abs(np.diff(q, axis=0)).mean() * 1.6 + np.abs(np.diff(q, axis=1)).mean() * .5 + np.abs(q - ref[None]).mean() * .8 + (t - y1) * .004 - hs * .006 + (.03 if prv and prv != (t - y1, hs) else 0)
                 if best is None or v < best[0]: best = (v, y1, hs)
         if best is None: continue
-        _, y1, hs = best; r = np.arange(t, n); sy = y1 - hs + (r - t) % hs; down[t:n, a:b] = sy[:, None] * w + np.arange(a, b)[None]; sg_[t:n, a:b] = True
+        _, y1, hs = best; prv = (t - y1, hs); r = np.arange(t, n); k_ = (r - t) % (2 * hs); sy = y1 - 1 - np.where(k_ < hs, k_, 2 * hs - 1 - k_); down[t:n, a:b] = sy[:, None] * w + np.arange(a, b)[None]; sg_[t:n, a:b] = True
     hole |= sg_; src &= ~hole; g = np.broadcast_to(z[:, None, None], (n, w, 1)).astype(np.float32); g = np.concatenate([g, g * 0, g * 0], -1); rest = hole & ~sg_ & above
     if rest.any() and src.sum() > 200: nn, _ = GR.fill_holes(np.log(lo.astype(np.float32) + 6), g, hole, src, gw=.8, levels=min(4, max(2, int(math.log2(max(8, min(lo.shape[:2])) / 12)))), iters=4)
     else: nn = np.full((n, w), -1, np.int32)
@@ -109,6 +109,17 @@ def complete(ims, covs, bands, zg):
         al = cv2.GaussianBlur(np.where(inb, 1, 0).astype(np.float32), (0, 0), max(1, .06 * b['D'])); al = np.where(inb, np.clip(al * 2 - .6, 0, 1), 0)[..., None]; o.append((im * (1 - al) + t * al).astype(np.uint8)); y0 += h
     return o, fr
 
+def tarp(r):
+    """工事の足場にかかった青い覆いを「写っていない所」にする（同じ壁の見えている所や、よその壁から写す）。残りが少なければ None"""
+    if not r or 'b' not in r or r.get('fin') or r['q'] is None: return r
+    if 0 < r['lum'] < 12: return None                                                              # 真っ暗で使えない写真
+    M = []; T_ = U = 0.
+    for b in r['b']:
+        c = cv2.imdecode(np.frombuffer(b['cov'], np.uint8), 0); a = cv2.resize(cv2.imdecode(np.frombuffer(b['im'], np.uint8), cv2.IMREAD_REDUCED_COLOR_4), (c.shape[1], c.shape[0]), interpolation=cv2.INTER_AREA).astype(np.float32); m = ((a[..., 0] > 1.55 * a[..., 2] + 14) & (a[..., 0] > 1.12 * a[..., 1]) & (a[..., 0] > 46)).astype(np.float32); d = 8 / b['D']; k = cv2.blur(m, (max(3, int(1.1 / d) | 1),) * 2); s = (b['zt'] - b['zb']) / c.shape[0]; M.append((c, k > .42)); T_ += ((k > .42) & (c > 127)).sum() * s; U += (c > 127).sum() * s
+    if T_ < .07 * max(U, 1e-6): return r
+    if T_ > .72 * U: return None
+    r = dict(r); r['b'] = [dict(b, cov=cv2.imencode('.png', np.where(cv2.dilate(k.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0, 0, c).astype(np.uint8))[1].tobytes()) for b, (c, k) in zip(r['b'], M)]; r['miss'] = min(1., r['miss'] + (1 - r['miss']) * T_ / max(U, 1e-6)); r['tarp'] = round(float(T_ / U), 2); return r
+
 def to_local(wl):
     """壁の (u, z) → チャートの s へのずれ"""
     return wl['so'] - float(wl['a'] @ wl['d'])
@@ -117,8 +128,11 @@ def cell_walls(X, Y, dens=(48., 28.)):
     """250 m の升目の壁 → タイルごとの (紙のリスト, 形)"""
     B, W, C = FR.charts_of(X, Y); f = f'{FR.FD}/{X}_{Y}.pkl'; R = pickle.load(open(f, 'rb')) if os.path.exists(f) else {}; tiles = {}
     i0, j0 = int((X - E0) // TS), int((Y - N0) // TS); own_t = lambda q: (min(i0 + 1, max(i0, int(q[0] // TS))), min(j0 + 1, max(j0, int(q[1] // TS))))   # 升目をはみ出す建物の壁も、持ち主の升目のタイルに入れる
+    LQ = {i for i, c in enumerate(C) if lowq(B[c['b']], [W[k] for k in c['walls']]) or (B[c['b']]['rec'].get('attr') or {}).get('quay') and R.get(i) and R[i].get('zg') is not None and c['z1'] - float(np.median(R[i]['zg'])) < 1.7}
+    for i in LQ:
+        for k in C[i]['walls']: W[k]['lq'] = True
     for i, c in enumerate(C):
-        m, _ = F.chart_points(c, np.array([c['len'] / 2]), np.array([0.])); t = own_t(m[0]); r = R.get(i) if not lowq(B[c['b']], [W[k] for k in c['walls']]) else None; r = r if r and 'b' in r and r['miss'] < .55 and r['q'] > .12 else None; tiles.setdefault(t, []).append((i, c, r))
+        m, _ = F.chart_points(c, np.array([c['len'] / 2]), np.array([0.])); t = own_t(m[0]); r = tarp(R.get(i)) if i not in LQ else None; r = r if r and 'b' in r and r['miss'] < .55 and r['q'] > .12 else None; tiles.setdefault(t, []).append((i, c, r))
     nr = {}
     for i, w in enumerate(W):                                               # どのチャートにも入らない小さな壁
         if w['own'] and not w['vis'].is_empty and w['vis'].area > .02 and w.get('ring', -1) == -1: q = w['q'][0][:, :2].mean(0); nr.setdefault(own_t(q), []).append(w)
@@ -128,7 +142,7 @@ def cell_walls(X, Y, dens=(48., 28.)):
     for t, L in tiles.items():
         for i, c, r in L:
             ht = c['z1'] - c['z0']
-            if r is not None or not c['base'] or ht <= 3.2 or c['len'] <= 1.2 or lowq(B[c['b']], [W[k] for k in c['walls']]): continue
+            if r is not None or not c['base'] or ht <= 3.2 or c['len'] <= 1.2 or i in LQ: continue
             best = None
             for d in don:
                 e = abs(math.log(max(d[2], 1) / ht)); same = d[3]['b'] == c['b']; far = d[0] != t
@@ -137,8 +151,8 @@ def cell_walls(X, Y, dens=(48., 28.)):
                 if best is None or v < best[0]: best = (v, d)
             if best: bor[i] = best[1]; (ext.setdefault(t, set()).add(best[1][1]) if best[1][0] != t else None)
     byi = {i: (c, r) for L in tiles.values() for i, c, r in L}
-    import far as FL; out = {}; fr_ = []
-    for t in set(tiles) | set(nr):
+    import far as FL, signs as SI; out = {}; fr_ = []; SGN = SI.load(X, Y)
+    for t in set(tiles) | set(nr) | {own_t((q['x'], q['y'])) for q in SGN}:
         O = np.array([t[0] * TS, t[1] * TS]); P = []; gen = Geo(); own = {}
         for i, c, r, mine in [(*q, True) for q in tiles.get(t, [])] + [(i, *byi[i], False) for i in sorted(ext.get(t, ()))]:
             if r is None: continue
@@ -149,6 +163,8 @@ def cell_walls(X, Y, dens=(48., 28.)):
                 f = im.shape[1] / c['len']; vf = im.shape[0] / (b['zt'] - b['zb'])
                 for s0, s1 in zip(e[:-1], e[1:]):
                     x0, x1 = int(round(s0 * f)), int(round(s1 * f)); x1 = max(x1, x0 + 2); p = dict(im=im[:min(im.shape[0], mx), x0:x1], s=(s0 if s0 > 0 else -9, s1 if s1 < c['len'] - 1e-6 else 1e4), z=(b['zb'] if b is not r['b'][-1] else -1e4, b['zt'] if b is not r['b'][0] else 1e4), o=(x0 / f, b['zt']), f=(f, vf)); P.append(p); q['P'].append(p)
+        sgn = [q for q in SGN if own_t((q['x'], q['y'])) == t]
+        for q in sgn: q['P'] = [dict(im=q['im'], s=(-9, 1e4), z=(-1e4, 1e4), o=(q['s0'], q['z'] + q['z1']), f=(q['ppm'], q['ppm']))]; P += q['P']      # 本物の標識の板（signs.py）
         pos, n = M.pack_rects([(p['im'].shape[1], p['im'].shape[0]) for p in P], SH, PAD) if P else ([], 0); sheets = [np.full((SH, SH, 3), 128, np.uint8) for _ in range(n)]; geo = [Geo() for _ in range(n)]
         for p, (sh, px, py) in zip(P, pos): im = p['im']; h, w = im.shape[:2]; p['pos'] = (sh, px, py); sheets[sh][py - PAD:py + h + PAD, px - PAD:px + w + PAD] = cv2.copyMakeBorder(im, PAD, PAD, PAD, PAD, cv2.BORDER_REPLICATE)
         def put(q, g, back):
@@ -161,6 +177,11 @@ def cell_walls(X, Y, dens=(48., 28.)):
         for i, q in own.items():
             if not q['mine']: continue
             for wi in q['c']['walls']: wl = W[wi]; put(q, shapely.affinity.translate(wl['vis'], to_local(wl), 0), lambda V, wl=wl: np.c_[wl['a'] + wl['d'] * (V[:, :1] - wl['so']), V[:, 1:]])
+        for q in sgn:
+            nn = np.array([math.sin(math.radians(q['az'])), math.cos(math.radians(q['az']))]); rr = np.array([-nn[1], nn[0]]); c0 = np.array([q['x'], q['y']]) + nn * .05
+            for p in q['poly']:
+                g = sg.Polygon([(a, q['z'] + b) for a, b in p]); g = g if g.is_valid else g.buffer(0); put(q, g, lambda V: np.c_[c0 + V[:, :1] * rr, V[:, 1:]])
+                for a in polys(g): V, I = earcut(a); gen.add(np.c_[C100(c0 - nn * .012 + V[:, :1] * rr - O), C100(V[:, 1:]), C100(V[:, :1]), C100(V[:, 1:] - q['z']), np.full(len(V), 111)], I[:, ::-1])
         # 写真のない壁: 高さの似た本物の壁を借りる
         for i, c, r in tiles.get(t, []):
             if r is not None: continue
@@ -185,16 +206,18 @@ def lowq(b, ws):
     """川べりの低い胸壁（歩道側の面も）。手前の人・車・ベンチが写り込みやすいので、写真でなく、れんがと石の模様にする"""
     r = b['rec']; a = r.get('attr') or {}
     if a.get('src') != 'civ' or not a.get('quay') or 'water' not in a: return False
-    v = [w['vis'].bounds[3] - w['vis'].bounds[1] for w in ws if not w['vis'].is_empty]; return (r.get('h') or 9) < 3.6 or bool(v) and max(v) < 1.9
+    v = [(w['vis'].area, w['vis'].bounds[2] - w['vis'].bounds[0]) for w in ws if not w['vis'].is_empty]; return (r.get('h') or 9) < 3.6 or bool(v) and sum(a for a, _ in v) < 1.65 * sum(l for _, l in v)          # 坂に沿う壁は、見える高さの平均で決める
 
 BR = sg.LineString([(-272, 10), (60, 87)])                                  # ポン・ヌフの中心の線（両はしの坂まで）
 bkey = lambda B, i: int(abs(hash((round(float(B[i]['poly'].centroid.x)), round(float(B[i]['poly'].centroid.y)))))) % 97
 def generic(gen, w, O, B, base):
     """写真のない壁: 位置 + (横 m, 高さ m) + 種類"""
-    b = B[w['b']]; zg = b['rec']['zg']; k = bkey(B, w['b'])
-    if lowq(b, [w]): k = 105 if BR.distance(sg.Point(w['q'][0][:, :2].mean(0))) < 14 else 101; zg = w['vis'].bounds[3] - .95 if not w['vis'].is_empty else zg        # ポン・ヌフのたもとの胸壁は石
+    b = B[w['b']]; zg = b['rec']['zg']; k = bkey(B, w['b']); at = b['rec'].get('attr') or {}; rail = at.get('src') == 'fen' and at.get('kind') == 2      # rail: 柵（低い土台と、たての棒）
+    if w.get('lq') or lowq(b, [w]): k = 105 if BR.distance(sg.Point(w['q'][0][:, :2].mean(0))) < 14 else 101; zg = w['vis'].bounds[3] - .95 if not w['vis'].is_empty else zg        # ポン・ヌフのたもとの胸壁は石
     for q in polys(w['vis']):
         if q.area < .02: continue
+        if rail:                                                                               # 上の線からの深さを渡す
+            e = np.array(q.exterior.coords); a, c = e[:, 0].min(), e[:, 0].max(); f = lambda s_: e[np.abs(e[:, 0] - s_) < .02 + .02 * (c - a), 1].max(); za, zc = f(a), f(c); V, I = earcut(q.simplify(.01)); xy = np.outer(V[:, 0], w['d']) + w['n'] * float(w['q'][0][:, :2].mean(0) @ w['n']) - O; gen.add(np.c_[C100(xy), C100(V[:, 1:]), C100(V[:, :1] - w['sz'].bounds[0]), C100((za + (zc - za) * (V[:, 0] - a) / max(c - a, .01) - V[:, 1])[:, None]), np.full(len(V), 110)], I); continue
         V, I = earcut(q.simplify(.01)); xy = np.outer(V[:, 0], w['d']) + w['n'] * float(w['q'][0][:, :2].mean(0) @ w['n']) - O; gen.add(np.c_[C100(xy), C100(V[:, 1:]), C100(V[:, :1] - w['sz'].bounds[0]), C100(V[:, 1:] - zg), np.full(len(V), k)], I)
 
 # ---------------------------------------------------------------- 屋根・軒
@@ -384,7 +407,7 @@ def props(t):
     X = int((t[0] * TS + E0) // 250 * 250); Y = int((t[1] * TS + N0) // 250 * 250); p = f'{OUT}/prop/{X}_{Y}.json'; x0, y0 = t[0] * TS + E0, t[1] * TS + N0
     if not os.path.exists(p): return None
     J = json.load(open(p)); J['item'] = curb(X, Y, J['item']); inn = lambda x, y: x0 <= x < x0 + TS and y0 <= y < y0 + TS; c = lambda x, y, z: [round((x - x0) * 100), round((y - y0) * 100), round((z - H0) * 100)]; r = lambda v, k=100: round(v * k)
-    return dict(c=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5]), r(q[6]), *q[7]] for q in J['car'] if inn(*q[:2]) and not q[8]], l=[c(*q[:3]) + [r(q[3]), r(q[4]), r(q[5]), q[6], round(q[7])] for q in J['lamp'] if inn(*q[:2])], b=[c(*q[:3]) + [r(q[3])] for q in J['post'] if inn(*q[:2])], p=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5]), r(q[6]), *q[7]] for q in J['para'] if inn(*q[:2])], i=[[q[0]] + c(*q[1:4]) + [q[4]] for q in J['item'] if inn(*q[1:3])])
+    return dict(c=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5]), r(q[6]), *q[7]] for q in J['car'] if inn(*q[:2]) and not q[8]], l=[c(*q[:3]) + [r(q[3]), r(q[4]), r(q[5]), q[6], round(q[7])] + ([q[8]] if len(q) > 8 else []) for q in J['lamp'] if inn(*q[:2])], m=[c(*q[:3]) + [r(q[3]), q[4]] for q in J.get('mast', []) if inn(*q[:2])], b=[c(*q[:3]) + [r(q[3])] for q in J['post'] if inn(*q[:2])], p=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5]), r(q[6]), *q[7]] for q in J['para'] if inn(*q[:2])], i=[[q[0]] + c(*q[1:4]) + [q[4]] for q in J['item'] if inn(*q[1:3])])
 
 def civil(t, gen):
     """橋・護岸の床（d）、水面（wa）。橋の側面は写真のない壁（gen）に足す"""
@@ -401,7 +424,7 @@ def write_cell(a):
     X, Y, out, q = a; t0 = time.time(); os.makedirs(out, exist_ok=True); tl, B, W, C = cell_walls(X, Y); st = []; I0, J0 = int((X - E0) // TS), int((Y - N0) // TS); TT = {}; low = []; enc = lambda im, ext, *o: cv2.imencode(ext, im, list(o))[1].tobytes()
     for i in (I0, I0 + 1):
         for j in (J0, J0 + 1):
-            t = (i, j); d = tl.get(t) or dict(sheets=[], w=[], g=Geo()); x0, y0 = i * TS + E0, j * TS + N0; ft = foot_mask(x0 - 8, y0 - 8, x0 + TS + 8, y0 + TS + 8, .5, B); ter, z, un, we = terrain(t, ft); un = cv2.erode(un.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0; dk, wa, gd = civil(t, d['g']); J = dict(d=dk, wa=wa, gd=gd, v=2, o=[i * TS, j * TS], sh=len(d['sheets']), w=d['w'], g=d['g'].out(dict(p=3, u=2, k=1)), r=roofs(t, B, W), e=eaves(t, B, W), t=ter, tr=trees(t), pr=props(t), c=[FM.enc(c) for c in outlines(t, B)]); sv, rh = aux_map(x0, y0, x0 + TS, y0 + TS); J['h'] = dict(n=126, d=M.delta(C100(z).reshape(-1, 1)))
+            t = (i, j); d = tl.get(t) or dict(sheets=[], w=[], g=Geo()); x0, y0 = i * TS + E0, j * TS + N0; ft = foot_mask(x0 - 8, y0 - 8, x0 + TS + 8, y0 + TS + 8, .5, [b for b in B if b['rec']['key'][2] != 'f']); ter, z, un, we = terrain(t, ft); un = cv2.erode(un.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0; dk, wa, gd = civil(t, d['g']); J = dict(d=dk, wa=wa, gd=gd, v=2, o=[i * TS, j * TS], sh=len(d['sheets']), w=d['w'], g=d['g'].out(dict(p=3, u=2, k=1)), r=roofs(t, B, W), e=eaves(t, B, W), t=ter, tr=trees(t), pr=props(t), c=[FM.enc(c) for c in outlines(t, B)]); sv, rh = aux_map(x0, y0, x0 + TS, y0 + TS); J['h'] = dict(n=126, d=M.delta(C100(z).reshape(-1, 1)))
             J = FM.shorten(J); J['A'] = base64.b64encode(enc(np.dstack([np.clip(rh * 5, 0, 255), ((un * 128 + we * 64)[:125, :125][::-1]).astype(np.float32) + surf(t) * 8., np.clip(sv * 255, 0, 255)]).astype(np.uint8), '.png', cv2.IMWRITE_PNG_COMPRESSION, 9)).decode()
             S = d['sheets'] + [top_tex(t, B)]; J['f'] = []; row = 512 * (len(low)); sz = 0; low.append(np.hstack([cv2.resize(s, (512, 512), interpolation=cv2.INTER_AREA) for s in S])); J['l'] = [512, *[[512 * k, row] for k in range(len(S))]]
             for b in range(0, len(S), 4): n = f't{i}_{j}' + 'abcd'[b // 4].replace('a', ''); f = f'{out}/{n}.webp'; cv2.imwrite(f, np.vstack(S[b:b + 4]), [cv2.IMWRITE_WEBP_QUALITY, q]); sz += os.path.getsize(f); J['f'].append([n, [[b + k, S[b + k].shape[0], 0, sum(v.shape[0] for v in S[b:b + k])] for k in range(len(S[b:b + 4]))]])

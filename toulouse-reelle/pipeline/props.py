@@ -99,12 +99,14 @@ def rect(q):
     if w < h: w, h, a = h, w, a + np.pi / 2
     return cx, cy, w, h, a % np.pi
 
-def cell(X, Y):
+def cell(X, Y, V=None):
     m = 8; P = TR.points(X, Y, m); w_ = (X - m - 2, Y - m - 2, X + 252 + m, Y + 252 + m); g = F.fill_nan(ras_window('gnd', *w_)).astype(np.float32); bg = np.nan_to_num(ras_window('brg', *w_), nan=0.).astype(np.float32)
     if bg.max() > 0:                                                                         # 橋の上では、床の高さを地面とする（欄干に惑わされないように、まわりの低い所を取る）
         q = np.where(bg > 0, bg, 1e4); q = np.minimum(np.minimum(q[::2, ::2], q[1::2, ::2]), np.minimum(q[::2, 1::2], q[1::2, 1::2])); q = cv2.erode(q.astype(np.float32), np.ones((5, 5), np.uint8)); on = (bg > 0).reshape(g.shape[0], 2, g.shape[1], 2).any((1, 3)); g = np.where(on & (q < 1e3) & (q > g + 1.2), q, g)
     gz = lambda x, y: map_coordinates(g, [np.atleast_1d((Y + 252 + m - np.asarray(y, float)) / .5 - .5), np.atleast_1d((np.asarray(x, float) - X + m + 2) / .5 - .5)], order=1, mode='nearest'); gz1 = lambda x, y: float(gz(x, y)[0])
-    P = P[P[:, 3] == 1]; h = P[:, 2] - gz(P[:, 0], P[:, 1]); r = .125; n = int((250 + 2 * m) / r); O = np.array([X - m, Y - m], float); B = [dict(poly=shapely.affinity.translate(shapely.from_wkb(q['poly']), -E0, -N0), civ=q['key'][2] == 'c', h=q['h'] or 0, top=H0 + float(q['zg']) + q['h'] if q['zg'] is not None and q['h'] else -1e9) for q in CH.load_cells(X, Y)]
+    P = P[P[:, 3] == 1]; h = P[:, 2] - gz(P[:, 0], P[:, 1]); r = .125; n = int((250 + 2 * m) / r); O = np.array([X - m, Y - m], float); B = [dict(poly=shapely.affinity.translate(shapely.from_wkb(q['poly']), -E0, -N0), civ=q['key'][2] in ('c', 'f'), fen=q['key'][2] == 'f', h=q['h'] or 0, top=H0 + float(q['zg']) + q['h'] if q['zg'] is not None and q['h'] else -1e9) for q in CH.load_cells(X, Y)]
+    for b in B:
+        if b['fen']: b['poly'] = b['poly'].buffer(.3, join_style=2)                              # 塀の点が小物にならないように、少し太らせる
     fm = PK.foot_mask(X - m, Y - m, X + 250 + m, Y + 250 + m, .25, B) > 0; ins = fm[np.clip(((Y + 250 + m - P[:, 1]) / .25).astype(int), 0, fm.shape[0] - 1), np.clip(((P[:, 0] - X + m) / .25).astype(int), 0, fm.shape[1] - 1)]; dw = distance_transform_edt(~fm) * .25; wall = lambda x, y: float(dw[int(np.clip((Y + 250 + m - y) / .25, 0, fm.shape[0] - 1)), int(np.clip((x - X + m) / .25, 0, fm.shape[1] - 1))])
     # 街灯の壁: 本物の建物か、足元より 4 m 以上高い護岸だけ（低い胸壁には付けない）
     fr = PK.foot_mask(X - m, Y - m, X + 250 + m, Y + 250 + m, .25, [b for b in B if not b['civ']]) > 0; dr = distance_transform_edt(~fr) * .25; tall = [b for b in B if b['civ'] and b['h'] > 4.5]; TC = shapely.STRtree([b['poly'] for b in tall]) if tall else None
@@ -176,8 +178,14 @@ def cell(X, Y):
         if not inn(x, y) or CT.query((x, y))[0] < 1.5: continue
         br = q.sum(1); c = np.median(q[br >= np.percentile(br, 40)], 0); out['para'].append([round(x, 2), round(y, 2), round(gz1(x, y), 2), round(float(np.degrees(a)), 1), round(l, 2), round(w, 2), round(float(hm), 2), [int(v) for v in c]])
     # ---- 街灯: 市の位置 + LiDAR の柱と先端
-    K = lamps(); K = K[(K[:, 0] >= X) & (K[:, 0] < X + 250) & (K[:, 1] >= Y) & (K[:, 1] < Y + 250)]; done = []
-    for x, y in K:
+    # まず 360° 写真で見つけた柱（poles.py）と対応づける。写真に写るはずの所に柱がなければ、置かない（地面の灯・壁の灯・古いデータ）
+    import poles as PO
+    K = lamps(); K = K[(abs(K[:, 0] - X - 125) < 131) & (abs(K[:, 1] - Y - 125) < 131)]; Q_ = PO.load(X, Y); MT = PO.match(K - [E0, N0], Q_); done = []; KT = cKDTree(K) if len(K) else None; PM = {}
+    for (x, y), k in zip(K, MT):
+        if k >= 0: PM.setdefault(int(k), []).append((x, y))
+    for (x, y), k in zip(K, MT):
+        if k >= 0 or not inn(x, y): continue
+        nv = V.nview(x - E0, y - N0, gz1(x, y) - H0) if V is not None else 0; spot = len(KT.query_ball_point((x, y), 7.)) >= 3
         if done and min(np.hypot(q[0] - x, q[1] - y) for q in done) < .8: continue
         done.append((x, y)); z = gz1(x, y); w = 50. if onb(x, y) else lwall(x, y, z); j = np.array(T.query_ball_point((x, y), 2.6), int) if T else np.array([], int); j = j[(h[j] > 2.6) & (h[j] < 14)]
         # 柱があるか: 足元から 4 m までの細い点の列。なければ壁付け（腕の長さ = 壁からの距離）
@@ -188,10 +196,11 @@ def cell(X, Y):
                 if nz >= 3 and (pole is None or sc > pole[0]): pole = (sc, *np.median(P[q, :2], 0))
             if pole and pole[0] < .8: pole = None
         if len(j) >= 3 and (pole or w > 4.5):
+            if nv >= 2: continue
             top = np.percentile(h[j], 96); hd = j[h[j] > top - .7]; c = np.median(P[hd, :2], 0); b = np.float64(pole[1:]) if pole else np.float64((x, y)); d = c - b; d = d if .35 < np.hypot(*d) < 3.2 else d * 0; out['lamp'].append([round(float(b[0]), 2), round(float(b[1]), 2), round(gz1(*b), 2), round(float(top), 2), round(float(d[0]), 2), round(float(d[1]), 2), 0, 0])
         elif w < 4.5:
             r0, c0 = int((Y + 250 + m - y) / .25), int((x - X + m) / .25); iy, ix = np.gradient(cv2.GaussianBlur((dr if dr[int(np.clip(r0, 0, dr.shape[0] - 1)), int(np.clip(c0, 0, dr.shape[1] - 1))] < 4.6 else dw).astype(np.float32), (0, 0), 1.5)[max(0, r0 - 3):r0 + 4, max(0, c0 - 3):c0 + 4]); a = np.arctan2(-iy.mean(), ix.mean()); hh = float(np.clip(np.median(h[j]), 3.6, 8.)) if len(j) >= 3 else 5.2; ar = float(np.clip(w, .5, 2.2)); bx, by = x - np.cos(a) * w, y - np.sin(a) * w; out['lamp'].append([round(float(bx), 2), round(float(by), 2), round(z, 2), round(hh, 2), round(ar, 2), 0, 1, round(float(np.degrees(a)), 1)])
-        else: out['lamp'].append([round(x, 2), round(y, 2), round(z, 2), 5.0 if min(w, wall(x, y)) < 6 else 7.0, 0, 0, 0, 0])
+        elif nv < 2 and not spot: out['lamp'].append([round(x, 2), round(y, 2), round(z, 2), 5.0 if min(w, wall(x, y)) < 6 else 7.0, 0, 0, 0, 0])
     L0 = [q for q in out['lamp'] if q[6] == 0]; L1 = [q for q in out['lamp'] if q[6] == 1]; seen = set(); G = []
     for i, q in enumerate(L0):                                                               # 1 本の柱に灯がいくつも付いた物は、1 本にまとめる
         if i in seen: continue
@@ -205,7 +214,17 @@ def cell(X, Y):
             q[6] = (3 if q[3] > 6.4 else 4) if o_ else 0
             if q[6] == 3 and onb(*q[:2]) and np.hypot(q[0] - PONT_NEUF[0], q[1] - PONT_NEUF[1]) < 190: q[7] = 1; q[3] = max(q[3], 8.6) if q[3] < 11 else 9.
         elif q[6] == 1 and not oldw.contains(shapely.Point(q[0], q[1])): q[6] = 5
-    out['lamp'] = G + L1
+    out['lamp'] = G + L1; out['mast'] = []; out['item2'] = []
+    for k, q in enumerate(Q_):                                                               # 写真で見つけた柱: 街灯・信号・標識
+        x, y = q['x'] + E0, q['y'] + N0; z = gz1(x, y); H = q['H']; tn = PO.tone(q); ro = PO.role(q); nl = len(PM.get(k, []))
+        if RT is not None: d, i = RT.query((x, y)); v = RD[i, :2] - (x, y); v = v / max(d, .1); t = RD[i, 2]; f = 1 if (v[0] * np.sin(t) - v[1] * np.cos(t)) < 0 else -1; az = (90 - np.degrees(t if f < 0 else t + np.pi)) % 360      # 右側通行: 道の右に立つ物は、来る車の方を向く
+        else: v = np.array([1., 0]); az = 0
+        if nl and (ro == 'pole' or H >= 5.6):
+            if H >= 5.7: H = max(H, 8.) if H < 7.2 else min(H, 11.)                              # 葉にかくれて低く測られた高い柱
+            ty = PO.style(q['x'], q['y'], H, tn, V.width(q['x'], q['y'], z - H0) if V is not None and H < 5.7 else 0); H = min(H, 5.) if ty == 4 else H; out['lamp'].append([round(x, 2), round(y, 2), round(z, 2), round(H, 2), round(float(v[0]), 2), round(float(v[1]), 2), ty, nl, tn])
+        elif ro == 'light': out['item2'].append(['traffic_signals', round(x, 2), round(y, 2), round(z, 2), round(float(az))])
+        else: out['mast'].append([round(x, 2), round(y, 2), round(z, 2), round(min(H, 9.), 2), tn])
+    if V is not None: out['lamp'] = [q for q in out['lamp'] if len(q) > 8 or not any(np.hypot(q[0] - p[0], q[1] - p[1]) < 3. for p in out['lamp'] if len(p) > 8) or q[6] in (1, 5)]
     # ---- 車止め: ごく小さく低い塊が、列になっているもの
     C = []
     for c in label((h > .22) & (h < 1.6) & ~used, 0):
@@ -237,15 +256,18 @@ def cell(X, Y):
     for x, y, k, d in K:
         k = KIND[int(k)]
         if k in ('cafe', 'crossing'): continue
+        if k == 'traffic_signals' and (any(np.hypot(q[1] - x, q[2] - y) < 14 for q in out['item2']) or V is not None and V.nview(x - E0, y - N0, gz1(x, y) - H0) >= 2): continue      # 写真で見つけた信号を使う
         w = wall(x, y); a = d
         if a < 0 and RT is not None: q, i = RT.query((x, y)); t = np.arctan2(RD[i, 1] - y, RD[i, 0] - x); a = (90 - np.degrees(RD[i, 2] + (np.pi / 2 if np.sin(t - RD[i, 2]) > 0 else -np.pi / 2))) % 360
+        if k == 'traffic_signals': a = (a + 90) % 360
         out['item'].append([k, round(x, 2), round(y, 2), round(gz1(x, y), 2), round(float(a))])
+    out['item'] += out.pop('item2')
     return out
 
 def run(a):
     X, Y = a; p = f'{OUT}/prop/{X}_{Y}.json'
     if os.path.exists(p): return a, 0
-    import votes; f = f'{OUT}/gnd/{X}_{Y}_c.png'; t = time.time(); o = cell(X, Y); o = votes.check(X, Y, o, cv2.imread(f, -1) if os.path.exists(f) else None); json.dump(o, open(p + '.tmp', 'w'), separators=(',', ':')); os.replace(p + '.tmp', p); return a, {k: len(v) for k, v in o.items()}, round(time.time() - t, 1)
+    import votes, facades_run as FR; f = f'{OUT}/gnd/{X}_{Y}_c.png'; t = time.time(); V = votes.Votes(X, Y, FR.charts_of(X, Y)[0]); V = V if V.on else None; o = cell(X, Y, V); o = votes.check(X, Y, o, cv2.imread(f, -1) if os.path.exists(f) else None); json.dump(o, open(p + '.tmp', 'w'), separators=(',', ':')); os.replace(p + '.tmp', p); return a, {k: len(v) for k, v in o.items()}, round(time.time() - t, 1)
 
 if __name__ == '__main__':
     from multiprocessing import Pool

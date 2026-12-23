@@ -9,5 +9,5 @@ export class Eye {
     this.ev = snap ? this.to : this.ev + (this.to - this.ev) * (1 - Math.exp(-dt * (this.to < this.ev ? 1.8 : .9))); this.sky.ev = this.ev; U.uExpo.value = this.sky.expo * this.ev;
   }
   // 空を除いた明るさの平均（青く明るい所は弱く数える）。行ごとの値を、露出 1 の時の明るさに直して覚えておく
-  eval() { const d = this.d; let s = 0, n = 0; for (let i = 0; i < d.length; i += 20) { const r = d[i], g = d[i + 1], b = d[i + 2], l = (r * .3 + g * .55 + b * .15), w = b > r * 1.25 && l > 90 ? .06 : 1; s += Math.log(l + 9) * w; n += w; } this.L[this.i] = [s - Math.log(this.ev) / 2.2 * n, n]; let S = 0, W = 0; for (const q of this.L) if (q) { S += q[0]; W += q[1]; } const L = Math.exp(S / Math.max(W, 1)) - 9; this.to = Math.max(this.min, Math.min(this.max, Math.pow(this.aim / Math.max(12, L), 1.7))); }
+  eval() { const d = this.d; let s = 0, n = 0; for (let i = 0; i < d.length; i += 20) { const r = d[i], g = d[i + 1], b = d[i + 2], l = (r * .3 + g * .55 + b * .15), w = b > r * 1.25 && l > 90 ? .06 : 1; s += Math.log(l + 9) * w; n += w; } this.L[this.i] = [s - Math.log(this.ev) / 2.2 * n, n]; let S = 0, W = 0; for (const q of this.L) if (q) { S += q[0]; W += q[1]; } const L = Math.exp(S / Math.max(W, 1)) - 9; this.to = Math.max(this.min, Math.min(this.max, Math.pow(this.aim * (this.sky.dim ?? 1) / Math.max(12, L), 1.7))); }
 }

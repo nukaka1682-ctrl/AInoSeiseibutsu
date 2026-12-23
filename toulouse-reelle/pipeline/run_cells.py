@@ -50,8 +50,14 @@ def one(X, Y, out):
         if tag == 'ground' and not os.path.exists(f): break
     return T
 
+def first(n, L):
+    """となりの升目からも読まれるので、先に全部作っておく段: 塀と柵、写真で見つける柱、標識"""
+    for tag, d, ext in (('fences', 'fen', 'pkl'), ('poles', 'pole', 'json'), ('signs', 'sign', 'pkl')):
+        q = [f'{x},{y}' for x, y in L if not os.path.exists(f'{OUT}/{d}/{x}_{y}.{ext}')]
+        if q: print(tag, len(q), sh(tag, 0, 0, tag + '.py', n, *q), flush=True)
+
 def main(n, cx, cy, R, out):
-    os.makedirs(out, exist_ok=True); L = FO.cells(cx, cy, R); L.sort(key=lambda c: (int(math.hypot(c[0] + 125 - cx, c[1] + 125 - cy) // 500), math.atan2(c[1] + 125 - cy, c[0] + 125 - cx))); lk = threading.Lock(); t0 = time.time(); k = [0, 0]
+    os.makedirs(out, exist_ok=True); L = FO.cells(cx, cy, R); L.sort(key=lambda c: (int(math.hypot(c[0] + 125 - cx, c[1] + 125 - cy) // 500), math.atan2(c[1] + 125 - cy, c[0] + 125 - cx))); lk = threading.Lock(); t0 = time.time(); k = [0, 0]; first(n, L)
     def loop():
         while True:
             with lock_():
