@@ -1,0 +1,86 @@
+// 街のタイルを読む裏方: JSON → 頂点の列、WebP → GPU 用の圧縮テクスチャ（BC1 / ETC1）
+const undelta = (a, k) => { const o = new Int32Array(a.length); for (let i = 0; i < a.length; i++) o[i] = a[i] + (i >= k ? o[i - k] : 0); return o; };
+const unhwm = a => { const o = new Uint32Array(a.length); let h = 0; for (let i = 0; i < a.length; i++) { const v = h - a[i]; o[i] = v; if (v >= h) h = v + 1; } return o; };
+
+// ---------------------------------------------------------------- 形
+function geoWalls(g, H) {                                   // 壁: 位置 cm、紙の上の位置（1/4 px）、地面からの高さ
+  const p = undelta(g.p, 3), u = undelta(g.u, 2), n = p.length / 3, P = new Int16Array(n * 4), U = new Uint16Array(n * 2);
+  for (let i = 0; i < n; i++) { P[i * 4] = p[i * 3]; P[i * 4 + 1] = p[i * 3 + 2]; P[i * 4 + 2] = -p[i * 3 + 1]; P[i * 4 + 3] = Math.max(-300, Math.min(32000, p[i * 3 + 2] - H(p[i * 3], p[i * 3 + 1]))); U[i * 2] = u[i * 2] * 8; U[i * 2 + 1] = u[i * 2 + 1] * 8; }
+  return { p: P, u: U, i: idx(unhwm(g.i), n) };
+}
+const idx = (i, n) => n < 65536 ? new Uint16Array(i) : i;
+function geoGeneric(g, H) {
+  const p = undelta(g.p, 3), u = undelta(g.u, 2), k = undelta(g.k, 1), n = p.length / 3, P = new Int16Array(n * 4), U = new Int16Array(n * 4);
+  for (let i = 0; i < n; i++) { P[i * 4] = p[i * 3]; P[i * 4 + 1] = p[i * 3 + 2]; P[i * 4 + 2] = -p[i * 3 + 1]; P[i * 4 + 3] = Math.max(-300, Math.min(32000, p[i * 3 + 2] - H(p[i * 3], p[i * 3 + 1]))); U[i * 4] = Math.min(32000, u[i * 2]); U[i * 4 + 1] = u[i * 2 + 1]; U[i * 4 + 2] = k[i]; }
+  return { p: P, u: U, i: idx(unhwm(g.i), n) };
+}
+function geoTop(J, h, n) {                                  // 地面 + 屋根 + 軒 を 1 つにまとめる。w = 種類。地面は滑らかな法線つき
+  const parts = [['t', 0], ['r', 1], ['e', 2]].filter(q => J[q[0]]).map(([k, t]) => { const g = J[k]; return { t, p: undelta(g.p, 3), u: g.u ? undelta(g.u, 2) : null, k: g.k ? undelta(g.k, 1) : null, i: unhwm(g.i) }; });
+  let N = 0, m = 0; for (const q of parts) { N += q.p.length / 3; m += q.i.length; }
+  const P = new Int16Array(N * 4), U = new Int16Array(N * 2), G = new Int8Array(N * 4), I = N < 65536 ? new Uint16Array(m) : new Uint32Array(m); let a = 0, b = 0; const at = { t: 0 }, z = (x, y) => h[Math.max(0, Math.min(n - 1, y)) * n + Math.max(0, Math.min(n - 1, x))];
+  for (const q of parts) {
+    const c = q.p.length / 3;
+    for (let i = 0; i < c; i++) { const j = a + i; P[j * 4] = q.p[i * 3]; P[j * 4 + 1] = q.p[i * 3 + 2]; P[j * 4 + 2] = -q.p[i * 3 + 1]; P[j * 4 + 3] = q.t + (q.k ? q.k[i] : 0); U[j * 2] = q.u ? q.u[i * 2] : q.p[i * 3]; U[j * 2 + 1] = q.u ? q.u[i * 2 + 1] : q.p[i * 3 + 1]; if (q.t === 0) { const x = Math.round(q.p[i * 3] / 100), y = Math.round(q.p[i * 3 + 1] / 100), s = (Math.min(n - 1, x + 1) - Math.max(0, x - 1)) * 100, t = (Math.min(n - 1, y + 1) - Math.max(0, y - 1)) * 100, gx = -(z(x + 1, y) - z(x - 1, y)) / s, gz = (z(x, y + 1) - z(x, y - 1)) / t, l = 127 / Math.hypot(gx, 1, gz); G[j * 4] = gx * l; G[j * 4 + 1] = l; G[j * 4 + 2] = gz * l; } }
+    for (let i = 0; i < q.i.length; i++) I[b + i] = q.i[i] + a;
+    if (q.t === 0) at.t = q.i.length; a += c; b += q.i.length;
+  }
+  return { p: P, u: U, n: G, i: I, nt: at.t };
+}
+
+// ---------------------------------------------------------------- 絵の圧縮
+// BC1: 4×4 の升目ごとに両端の 2 色と 2 bit の番号
+function bc1(s, w, h) {
+  const bw = Math.max(1, w + 3 >> 2), bh = Math.max(1, h + 3 >> 2), out = new Uint8Array(bw * bh * 8), o16 = new Uint16Array(out.buffer), o32 = new Uint32Array(out.buffer); let q = 0;
+  for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++, q++) {
+    let r0 = 255, g0 = 255, b0 = 255, r1 = 0, g1 = 0, b1 = 0, sr = 0, sg = 0, sb = 0; const x0 = bx * 4, y0 = by * 4;
+    for (let y = 0; y < 4; y++) { const yy = y0 + y < h ? y0 + y : h - 1; for (let x = 0; x < 4; x++) { const k = (yy * w + (x0 + x < w ? x0 + x : w - 1)) * 4, r = s[k], g = s[k + 1], b = s[k + 2]; if (r < r0) r0 = r; if (r > r1) r1 = r; if (g < g0) g0 = g; if (g > g1) g1 = g; if (b < b0) b0 = b; if (b > b1) b1 = b; sr += r; sg += g; sb += b; } }
+    // 緑と赤・青の向きの関係で対角線を選ぶ
+    let crg = 0, cbg = 0; const mr = sr / 16, mg = sg / 16, mb = sb / 16;
+    if (r1 - r0 + b1 - b0 > 12) for (let y = 0; y < 4; y++) { const yy = y0 + y < h ? y0 + y : h - 1; for (let x = 0; x < 4; x++) { const k = (yy * w + (x0 + x < w ? x0 + x : w - 1)) * 4, dg = s[k + 1] - mg; crg += (s[k] - mr) * dg; cbg += (s[k + 2] - mb) * dg; } }
+    const ir = r1 - r0 >> 4, ig = g1 - g0 >> 4, ib = b1 - b0 >> 4; r0 += ir; g0 += ig; b0 += ib; r1 -= ir; g1 -= ig; b1 -= ib; if (crg < 0) { const t = r0; r0 = r1; r1 = t; } if (cbg < 0) { const t = b0; b0 = b1; b1 = t; }
+    let c1 = (r1 * 31 + 127) / 255 << 11 | (g1 * 63 + 127) / 255 << 5 | (b1 * 31 + 127) / 255, c0 = (r0 * 31 + 127) / 255 << 11 | (g0 * 63 + 127) / 255 << 5 | (b0 * 31 + 127) / 255, a = c1, b = c0, fl = false;
+    if (a < b) { a = c0; b = c1; fl = true; }
+    if (a === b) { o16[q * 4] = a; o16[q * 4 + 1] = b; o32[q * 2 + 1] = 0; continue; }
+    const ar = (a >> 11) * 255 / 31, ag = (a >> 5 & 63) * 255 / 63, ab = (a & 31) * 255 / 31, er = (b >> 11) * 255 / 31, eg = (b >> 5 & 63) * 255 / 63, eb = (b & 31) * 255 / 31, dr = ar - er, dg = ag - eg, db = ab - eb, inv = 3 / (dr * dr + dg * dg + db * db + 1e-6), base = er * dr + eg * dg + eb * db; let bits = 0;
+    for (let y = 3; y >= 0; y--) { const yy = y0 + y < h ? y0 + y : h - 1; for (let x = 3; x >= 0; x--) { const k = (yy * w + (x0 + x < w ? x0 + x : w - 1)) * 4; let t = ((s[k] * dr + s[k + 1] * dg + s[k + 2] * db - base) * inv + .5) | 0; t = t < 0 ? 0 : t > 3 ? 3 : t; bits = bits << 2 | (t === 3 ? 0 : t === 0 ? 1 : t === 2 ? 2 : 3); } }
+    o16[q * 4] = a; o16[q * 4 + 1] = b; o32[q * 2 + 1] = bits >>> 0;
+  }
+  return out;
+}
+// ETC1: 携帯向け。升目を 2 つに分け、平均の色と明るさの表
+const ETAB = [[2, 8], [5, 17], [9, 29], [13, 42], [18, 60], [24, 80], [33, 106], [47, 183]];
+function etc1(s, w, h) {
+  const bw = Math.max(1, w + 3 >> 2), bh = Math.max(1, h + 3 >> 2), out = new Uint8Array(bw * bh * 8), L = new Float32Array(16), px = new Uint8Array(48); let q = 0;
+  for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++, q += 8) {
+    for (let x = 0; x < 4; x++) for (let y = 0; y < 4; y++) { const yy = Math.min(h - 1, by * 4 + y), xx = Math.min(w - 1, bx * 4 + x), k = (yy * w + xx) * 4, i = x * 4 + y; px[i * 3] = s[k]; px[i * 3 + 1] = s[k + 1]; px[i * 3 + 2] = s[k + 2]; L[i] = s[k] * .3 + s[k + 1] * .59 + s[k + 2] * .11; }
+    // 縦割り / 横割りの、ばらつきの小さい方
+    const vr = (f) => { let e = 0; for (let g = 0; g < 2; g++) { let m = 0, v = 0; for (let i = 0; i < 16; i++) if (f(i) === g) { m += L[i]; v += L[i] * L[i]; } e += v - m * m / 8; } return e; }, fa = i => i >> 3, fb = i => i >> 1 & 1, flip = vr(fb) < vr(fa), sub = flip ? fb : fa; const C = [0, 1].map(g => { let r = 0, gg = 0, b = 0; for (let i = 0; i < 16; i++) if (sub(i) === g) { r += px[i * 3]; gg += px[i * 3 + 1]; b += px[i * 3 + 2]; } return [r / 8, gg / 8, b / 8]; });
+    const q5 = C.map(c => c.map(v => Math.min(31, Math.round(v * 31 / 255)))), d = [0, 1, 2].map(j => q5[1][j] - q5[0][j]), diff = d.every(v => v >= -4 && v <= 3), base = diff ? q5.map(c => c.map(v => v << 3 | v >> 2)) : C.map(c => c.map(v => Math.min(15, Math.round(v * 15 / 255)) * 17)), T = [0, 0]; let msb = 0, lsb = 0;
+    for (let g = 0; g < 2; g++) { const bl = base[g][0] * .3 + base[g][1] * .59 + base[g][2] * .11; let mx = 0; for (let i = 0; i < 16; i++) if (sub(i) === g) mx = Math.max(mx, Math.abs(L[i] - bl)); let t = 0; while (t < 7 && ETAB[t][1] < mx * .92) t++; T[g] = t; const mid = (ETAB[t][0] + ETAB[t][1]) / 2; for (let i = 0; i < 16; i++) if (sub(i) === g) { const e = L[i] - bl; if (Math.abs(e) > mid) lsb |= 1 << i; if (e < 0) msb |= 1 << i; } }
+    for (let j = 0; j < 3; j++) out[q + j] = diff ? q5[0][j] << 3 | (d[j] & 7) : (base[0][j] / 17) << 4 | (base[1][j] / 17); out[q + 3] = T[0] << 5 | T[1] << 2 | (diff ? 2 : 0) | (flip ? 1 : 0); out[q + 4] = msb >> 8 & 255; out[q + 5] = msb & 255; out[q + 6] = lsb >> 8 & 255; out[q + 7] = lsb & 255;
+  }
+  return out;
+}
+let cv = null, cx = null;
+function pixels(bm, w, h, sx = 0, sy = 0, sw = bm.width, sh = bm.height) { if (!cv || cv.width < w || cv.height < h) { cv = new OffscreenCanvas(Math.max(w, cv ? cv.width : 0), Math.max(h, cv ? cv.height : 0)); cx = cv.getContext('2d', { willReadFrequently: true, alpha: false }); cx.imageSmoothingQuality = 'medium'; } cx.drawImage(bm, sx, sy, sw, sh, 0, 0, w, h); return cx.getImageData(0, 0, w, h).data; }
+function half(s, w, h) { const W = w >> 1, H = h >> 1, o = new Uint8ClampedArray(W * H * 4); for (let y = 0, k = 0; y < H; y++) { let a = y * 2 * w * 4, b = a + w * 4; for (let x = 0; x < W; x++, k += 4, a += 8, b += 8) { o[k] = s[a] + s[a + 4] + s[b] + s[b + 4] + 2 >> 2; o[k + 1] = s[a + 1] + s[a + 5] + s[b + 1] + s[b + 5] + 2 >> 2; o[k + 2] = s[a + 2] + s[a + 6] + s[b + 2] + s[b + 6] + 2 >> 2; o[k + 3] = 255; } } return o; }
+function pack(d, w, h, fmt) {                               // 縮小版（ミップ）も作る
+  const f = fmt === 'bc1' ? bc1 : fmt === 'etc1' ? etc1 : (s => new Uint8Array(s.buffer, s.byteOffset, s.byteLength)), M = []; for (;;) { M.push({ data: f(d, w, h), width: w, height: h }); if (w === 1 && h === 1) break; if (w >= 2 && h >= 2) { d = half(d, w, h); w >>= 1; h >>= 1; } else break; }
+  return M;
+}
+const bitmap = async u => { const r = await fetch(u); if (!r.ok) throw new Error(u + ' ' + r.status); return createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); };
+
+const JOB = {
+  // 形（と、まわりの高さ・環境光の表）
+  async geo({ base }) {
+    const [J, bm] = await Promise.all([fetch(base + '.json').then(r => { if (!r.ok) throw new Error(base + ' ' + r.status); return r.json(); }), bitmap(base + '_a.png')]); const n = J.h.n, h = undelta(J.h.d, 1), H = (x, y) => { x = Math.max(0, Math.min(n - 1.001, x / 100)); y = Math.max(0, Math.min(n - 1.001, y / 100)); const i = x | 0, j = y | 0, a = x - i, b = y - j; return (h[j * n + i] * (1 - a) + h[j * n + i + 1] * a) * (1 - b) + (h[j * n + n + i] * (1 - a) + h[j * n + n + i + 1] * a) * b; };
+    const hf = new Float32Array(h.length); for (let i = 0; i < h.length; i++) hf[i] = h[i] / 100; const aux = new Uint8Array(pixels(bm, bm.width, bm.height));
+    const r = { o: J.o, sh: J.sh, walls: J.w.map(g => g && geoWalls(g, H)), gen: J.g && geoGeneric(J.g, H), top: geoTop(J, h, n), c: (J.c || []).map(a => { const q = undelta(a, 2), f = new Float32Array(q.length); for (let i = 0; i < q.length; i += 2) { f[i] = q[i] / 100 + J.o[0]; f[i + 1] = -(q[i + 1] / 100 + J.o[1]); } return f; }), h: { n, d: hf }, aux: { w: bm.width, h: bm.height, d: aux }, x: J.x || null };
+    const tr = [hf.buffer, aux.buffer, ...r.c.map(f => f.buffer)]; for (const g of [...r.walls, r.gen, r.top]) if (g) { tr.push(g.p.buffer, g.u.buffer, g.i.buffer); if (g.n) tr.push(g.n.buffer); } return [r, tr];
+  },
+  // 1 枚の大きな絵
+  async tex({ url, size, fmt }) { const bm = await bitmap(url), s = Math.min(size, bm.width), M = pack(pixels(bm, s, s), s, s, fmt); bm.close(); return [M, M.map(m => m.data.buffer)]; },
+  // 横に並んだ小さな絵を切り分ける
+  async strip({ url, fmt }) { const bm = await bitmap(url), s = bm.height, n = bm.width / s | 0, R = []; for (let k = 0; k < n; k++) R.push(pack(pixels(bm, s, s, k * s, 0, s, s), s, s, fmt)); bm.close(); return [R, R.flat().map(m => m.data.buffer)]; }
+};
+onmessage = async e => { const { id, job, a } = e.data; try { const [r, t] = await JOB[job](a); postMessage({ id, r }, t); } catch (x) { postMessage({ id, err: String(x) }); } };

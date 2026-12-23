@@ -77,7 +77,8 @@ if __name__ == '__main__':
     P = PL.panos(); done = set()
     if os.path.exists(F1): done = {json.loads(l)['id'] for l in open(F1)}
     sel = [i for i in select(cx, cy, R, dx, do, near_x=nearx) if P['M'][i]['id'] not in done]
-    sel.sort(key=lambda i: (int(P['x'][i] // 250), int(P['y'][i] // 250)))
+    # 中心に近い升目から順に
+    sel.sort(key=lambda i: (int(math.hypot(P['x'][i] // 250 * 250 + 125 - PONT_NEUF[0], P['y'][i] // 250 * 250 + 125 - PONT_NEUF[1]) // 250), int(P['x'][i] // 250), int(P['y'][i] // 250)))
     print('todo', len(sel), 'done', len(done), flush=True)
     t0 = time.time()
     # SD の写真は別のスレッドで先読みし、計算の並列は待たせない

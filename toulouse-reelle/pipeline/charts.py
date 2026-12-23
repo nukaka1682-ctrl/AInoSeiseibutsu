@@ -120,6 +120,20 @@ def build(X, Y):
                     if so > s - .02 or not seg: seg.append((so, so + w['len'], w['a'], w['d'], w['n']))
                     w['so'] = so; ch.append(i); s = max(s, so + w['len']); prev = s0
                 flush()
+    # 輪に乗らない壁（1 階だけ前に出た店の上の壁、段差など）も、同じ平面のものをまとめてチャートにする
+    for bi, ii in byb.items():
+        I = [i for i in ii if walls[i]['ring'] < 0 and walls[i]['vis'].area > .8]; I.sort(key=lambda i: -walls[i]['ar']); used = set(); zg = B[bi]['rec']['zg']
+        for i in I:
+            if i in used: continue
+            w = walls[i]; n, d = w['n'], w['d']; G = [(k, *(lambda s: (s.min(), s.max()))(walls[k]['q'][0][:, :2] @ d)) for k in I if k not in used and walls[k]['n'] @ n > .985 and abs(walls[k]['c'] * (walls[k]['n'] @ n) - w['c']) < .3 and abs(float((walls[k]['q'][0][:, :2].mean(0) - w['q'][0][:, :2].mean(0)) @ n)) < .2]; s0 = next(g[1:] for g in G if g[0] == i); lo, hi = s0; run = [i]; grow = True
+            while grow:
+                grow = False
+                for k, a, b in G:
+                    if k not in run and a < hi + .35 and b > lo - .35 and max(hi, b) - min(lo, a) < 40: run.append(k); lo, hi = min(lo, a), max(hi, b); grow = True
+            used |= set(run); run.sort(key=lambda k: (walls[k]['q'][0][:, :2] @ d).min()); a0 = n * w['c'] + d * lo
+            if hi - lo < .6: continue
+            for k in run: v = walls[k]; q = v['q'][0][:, :2]; v['a'] = q[np.argmin(q @ v['d'])]; v['len'] = float((q @ v['d']).max() - (q @ v['d']).min()); v['so'] = float(v['a'] @ d - lo); v['ring'] = -2; v['base'] = False
+            zb = min(walls[k]['vis'].bounds[1] for k in run); C.append(dict(b=bi, ring=-2, walls=run, seg=[(0.0, hi - lo, a0, d, n)], len=hi - lo, base=bool(zb < zg + 2.5)))
     for c in C:
         z = np.concatenate([np.array(walls[i]['vis'].bounds)[[1, 3]] for i in c['walls']]); c['z0'] = float(z.min()); c['z1'] = float(z.max())
         c['area'] = float(sum(walls[i]['vis'].area for i in c['walls']))

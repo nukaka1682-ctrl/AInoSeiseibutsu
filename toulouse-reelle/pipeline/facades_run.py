@@ -57,12 +57,13 @@ def clean(limit=9e9):
 
 def cell(X, Y, n):
     p = f'{FD}/{X}_{Y}.pkl'; os.makedirs(FD, exist_ok=True)
-    if os.path.exists(p): print('skip', X, Y, flush=True); return
-    t0 = time.time(); B, W, C = charts_of(X, Y); k = []
+    t0 = time.time(); B, W, C = charts_of(X, Y); k = []; res = pickle.load(open(p, 'rb')) if os.path.exists(p) else {}
     for i, c in enumerate(C):
-        if c['area'] < 1.5 or c['len'] < .5: continue
+        if c['area'] < 1.5 or c['len'] < .5 or i in res or (c['ring'] == -2 and (c['area'] < 5 or c['z1'] - c['z0'] < 1.8)): continue
         m, _ = F.chart_points(c, np.array([c['len'] / 2]), np.array([0.])); k.append((morton((m[0, 0] + E0 - X) / 8, (m[0, 1] + N0 - Y) / 8), i))
-    k = [i for _, i in sorted(k)]; ch = [k[j:j + 10] for j in range(0, len(k), 10)]; res = {}; print(X, Y, 'charts', len(k), 'prep', round(time.time() - t0), 's', flush=True)
+    k = [i for _, i in sorted(k)]; ch = [k[j:j + 10] for j in range(0, len(k), 10)]
+    if not k: print('skip', X, Y, flush=True); return
+    print(X, Y, 'charts', len(k), 'prep', round(time.time() - t0), 's', flush=True)
     with Pool(n, init, (X, Y)) as pool:
         for j, o in enumerate(pool.imap_unordered(work, ch)):
             res.update(o)

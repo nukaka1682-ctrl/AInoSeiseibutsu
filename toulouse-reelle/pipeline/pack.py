@@ -62,39 +62,74 @@ def eave_width(w, bld, bx, by, res=.25):
     """軒の出: 壁の外側に、屋根と同じ高さの点があるかを点群の格子で測る"""
     return 0.
 
+def complete(ims, covs, bands, zg):
+    """写真が欠けた所（車・木・人のうしろ）を、同じ壁の同じ高さの別の場所から写して埋める"""
+    import ground as GR
+    d = 12.; H = [max(4, int(round((b['zt'] - b['zb']) * d))) for b in bands]; w = max(8, int(round(ims[0].shape[1] / bands[0]['D'] * d))); lo = np.vstack([cv2.resize(i, (w, h), interpolation=cv2.INTER_AREA) for i, h in zip(ims, H)]); cv = np.vstack([cv2.resize(c, (w, h), interpolation=cv2.INTER_LINEAR) for c, h in zip(covs, H)]).astype(np.float32) / 255
+    z = np.concatenate([b['zt'] - (np.arange(h) + .5) / h * (b['zt'] - b['zb']) for b, h in zip(bands, H)]); gl = np.interp(np.arange(w), np.linspace(0, w, len(zg)), zg); above = z[:, None] > gl[None] - .05; hole = (cv < .5) & above; src = cv2.erode(((cv > .7) & above).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0; fr = hole.sum() / max(above.sum(), 1)
+    if fr < .004 or src.sum() < 400: return ims, fr
+    hole = cv2.dilate(hole.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0; hole |= ~above; src &= ~hole; g = np.repeat((z[:, None] - np.minimum(gl, z.max())[None] * .0)[..., None].astype(np.float32), w, 1) if False else np.broadcast_to(z[:, None, None], (len(z), w, 1)).astype(np.float32); g = np.concatenate([g, g * 0, g * 0], -1); nn, _ = GR.fill_holes(np.log(lo.astype(np.float32) + 6), g, hole, src, gw=.8, levels=min(4, max(2, int(math.log2(max(8, min(lo.shape[:2])) / 12)))), iters=4); y0 = 0; o = []
+    for im, b, h in zip(ims, bands, H):
+        hh, ww = im.shape[:2]; f = hh / h; fx = ww / w; ys, xs = np.mgrid[0:hh, 0:ww]; ly = np.minimum((ys / f).astype(int), h - 1); lx = np.minimum((xs / fx).astype(int), w - 1); q = nn[ly + y0, lx]; m = q >= 0; sy = (q // w - y0) + (ys / f - ly); sx = q % w + (xs / fx - lx); r = im.copy(); inb = m & (sy >= 0) & (sy < h)
+        t = cv2.remap(im, (sx * fx).astype(np.float32), (sy * f).astype(np.float32), cv2.INTER_NEAREST, borderMode=cv2.BORDER_REPLICATE); al = cv2.GaussianBlur(np.where(inb, 1, 0).astype(np.float32), (0, 0), max(1, .06 * b['D'])); al = np.where(inb, np.clip(al * 2 - .6, 0, 1), 0)[..., None]; o.append((im * (1 - al) + t * al).astype(np.uint8)); y0 += h
+    return o, fr
+
+def to_local(wl):
+    """壁の (u, z) → チャートの s へのずれ"""
+    return wl['so'] - float(wl['a'] @ wl['d'])
+
 def cell_walls(X, Y, dens=(48., 28.)):
     """250 m の升目の壁 → タイルごとの (紙のリスト, 形)"""
-    B, W, C = FR.charts_of(X, Y); R = pickle.load(open(f'{FR.FD}/{X}_{Y}.pkl', 'rb')); tiles = {}
+    B, W, C = FR.charts_of(X, Y); f = f'{FR.FD}/{X}_{Y}.pkl'; R = pickle.load(open(f, 'rb')) if os.path.exists(f) else {}; tiles = {}
     for i, c in enumerate(C):
-        m, _ = F.chart_points(c, np.array([c['len'] / 2]), np.array([0.])); t = (int(m[0, 0] // TS), int(m[0, 1] // TS)); r = R.get(i); r = r if r and 'b' in r and r['miss'] < .5 and r['q'] > .12 else None; tiles.setdefault(t, []).append((i, c, r))
+        m, _ = F.chart_points(c, np.array([c['len'] / 2]), np.array([0.])); t = (int(m[0, 0] // TS), int(m[0, 1] // TS)); r = R.get(i); r = r if r and 'b' in r and r['miss'] < .55 and r['q'] > .12 else None; tiles.setdefault(t, []).append((i, c, r))
     nr = {}
-    for i, w in enumerate(W):                                               # 外周の輪に乗らない壁（段差など）
-        if w['own'] and not w['vis'].is_empty and w['vis'].area > .02 and w.get('ring', -1) < 0: q = w['q'][0][:, :2].mean(0); nr.setdefault((int(q[0] // TS), int(q[1] // TS)), []).append(w)
+    for i, w in enumerate(W):                                               # どのチャートにも入らない小さな壁
+        if w['own'] and not w['vis'].is_empty and w['vis'].area > .02 and w.get('ring', -1) == -1: q = w['q'][0][:, :2].mean(0); nr.setdefault((int(q[0] // TS), int(q[1] // TS)), []).append(w)
     out = {}
     for t in set(tiles) | set(nr):
-        O = np.array([t[0] * TS, t[1] * TS]); P = []; gen = Geo()
+        O = np.array([t[0] * TS, t[1] * TS]); P = []; gen = Geo(); own = {}
         for i, c, r in tiles.get(t, []):
-            if r is None:
-                for wi in c['walls']: generic(gen, W[wi], O, B, c['base'])
-                continue
-            ims = toned(r)
+            if r is None: continue
+            covs = [cv2.imdecode(np.frombuffer(b['cov'], np.uint8), 0) for b in r['b']]; ims = toned(r); ims, fr = complete(ims, covs, r['b'], r['zg']); own[i] = q = dict(c=c, r=r, P=[], fr=fr, zg=float(np.median(r['zg'])))
             for b, im in zip(r['b'], ims):
                 D = min(b['D'], dens[0] if b['D'] > 40 else dens[1]); wpx, hpx = int(round(c['len'] * D)), max(4, int(round((b['zt'] - b['zb']) * D))); mx = SH - 2 * PAD; k = max(1, math.ceil(wpx / mx)); e = np.linspace(0, c['len'], k + 1)
                 if D < b['D']: im = cv2.resize(im, (max(4, wpx), hpx), interpolation=cv2.INTER_AREA)
                 f = im.shape[1] / c['len']; vf = im.shape[0] / (b['zt'] - b['zb'])
                 for s0, s1 in zip(e[:-1], e[1:]):
-                    x0, x1 = int(round(s0 * f)), int(round(s1 * f)); x1 = max(x1, x0 + 2); P.append(dict(c=c, im=im[:min(im.shape[0], mx), x0:x1], s=(s0 if s0 > 0 else -9, s1 if s1 < c['len'] - 1e-6 else 1e4), z=(b['zb'] if b is not r['b'][-1] else -1e4, b['zt'] if b is not r['b'][0] else 1e4), o=(x0 / f, b['zt']), f=(f, vf)))
+                    x0, x1 = int(round(s0 * f)), int(round(s1 * f)); x1 = max(x1, x0 + 2); p = dict(im=im[:min(im.shape[0], mx), x0:x1], s=(s0 if s0 > 0 else -9, s1 if s1 < c['len'] - 1e-6 else 1e4), z=(b['zb'] if b is not r['b'][-1] else -1e4, b['zt'] if b is not r['b'][0] else 1e4), o=(x0 / f, b['zt']), f=(f, vf)); P.append(p); q['P'].append(p)
         pos, n = M.pack_rects([(p['im'].shape[1], p['im'].shape[0]) for p in P], SH, PAD) if P else ([], 0); sheets = [np.full((SH, SH, 3), 128, np.uint8) for _ in range(n)]; geo = [Geo() for _ in range(n)]
-        for p, (sh, px, py) in zip(P, pos):
-            im = p['im']; h, w = im.shape[:2]; sheets[sh][py - PAD:py + h + PAD, px - PAD:px + w + PAD] = cv2.copyMakeBorder(im, PAD, PAD, PAD, PAD, cv2.BORDER_REPLICATE); bx = sg.box(p['s'][0], p['z'][0], p['s'][1], p['z'][1])
-            for wi in p['c']['walls']:
-                wl = W[wi]; g = shapely.affinity.translate(wl['vis'], wl['so'] - float(wl['a'] @ wl['d']), 0).intersection(bx)
-                for q in polys(g):
-                    if q.area < .01: continue
-                    V, I = earcut(q.simplify(.01)); xy = wl['a'] + wl['d'] * (V[:, :1] - wl['so']) - O; u = np.clip((V[:, 0] - p['o'][0]) * p['f'][0], 0, w); v = np.clip((p['o'][1] - V[:, 1]) * p['f'][1], 0, h)
-                    geo[sh].add(np.c_[C100(xy), C100(V[:, 1:]), np.round((px + u) * UVQ).astype(int), np.round((py + v) * UVQ).astype(int)], I)
+        for p, (sh, px, py) in zip(P, pos): im = p['im']; h, w = im.shape[:2]; p['pos'] = (sh, px, py); sheets[sh][py - PAD:py + h + PAD, px - PAD:px + w + PAD] = cv2.copyMakeBorder(im, PAD, PAD, PAD, PAD, cv2.BORDER_REPLICATE)
+        def put(q, g, back):
+            """チャート q の絵を、q の座標 (s, z) の多角形 g に貼る。back: (s, z) → 世界"""
+            for p in q['P']:
+                sh, px, py = p['pos']; h, w = p['im'].shape[:2]
+                for a in polys(g.intersection(sg.box(p['s'][0], p['z'][0], p['s'][1], p['z'][1]))):
+                    if a.area < .01: continue
+                    V, I = earcut(a.simplify(.01)); u = np.clip((V[:, 0] - p['o'][0]) * p['f'][0], 0, w); v = np.clip((p['o'][1] - V[:, 1]) * p['f'][1], 0, h); xyz = back(V); fl = getattr(back, 'flip', False); geo[sh].add(np.c_[C100(xyz[:, :2] - O), C100(xyz[:, 2:]), np.round((px + u) * UVQ).astype(int), np.round((py + v) * UVQ).astype(int)], I[:, ::-1] if fl else I)
+        for i, q in own.items():
+            for wi in q['c']['walls']: wl = W[wi]; put(q, shapely.affinity.translate(wl['vis'], to_local(wl), 0), lambda V, wl=wl: np.c_[wl['a'] + wl['d'] * (V[:, :1] - wl['so']), V[:, 1:]])
+        # 写真のない壁: 近くの、高さの似た本物の壁を借りる
+        don = [(q, q['c']['z1'] - q['zg'], *F.chart_points(q['c'], np.array([q['c']['len'] / 2]), np.array([0.]))[0][0, :2]) for q in own.values() if q['c']['base'] and q['fr'] < .35 and q['c']['len'] > 5 and q['r']['q'] > .25]
+        for i, c, r in tiles.get(t, []):
+            if r is not None: continue
+            zg = B[c['b']]['rec']['zg'] - H0 if False else c['z0']; ht = c['z1'] - zg; m = F.chart_points(c, np.array([c['len'] / 2]), np.array([0.]))[0][0, :2]; best = None
+            if c['base'] and ht > 3.2 and c['len'] > 1.2 and don:
+                sc = [(abs(math.log(max(d[1], 1) / ht)) * 3 + math.hypot(d[2] - m[0], d[3] - m[1]) / 60 + .4 * max(0, c['len'] / d[0]['c']['len'] - 1) + (.35 if d[0]['c']['b'] == c['b'] else 0) * -1, j) for j, d in enumerate(don)]; e, j = min(sc); best = don[j] if abs(math.log(max(don[j][1], 1) / ht)) < .5 else None
+            if best is None:
+                for wi in c['walls']: generic(gen, W[wi], O, B, c['base'])
+                continue
+            q, hd, _, _ = best; Ld = q['c']['len'] - .1; kz = hd / ht; rnd = np.random.default_rng(int(abs(m[0] * 7 + m[1] * 13)) % 9999); o0 = rnd.uniform(0, max(0, Ld - c['len'])) if c['len'] < Ld else 0.; nk = int(math.ceil((c['len'] + o0) / Ld))
+            for wi in c['walls']:
+                wl = W[wi]; g = shapely.affinity.translate(wl['vis'], to_local(wl), 0)
+                for k in range(nk):
+                    fl = k % 2 == 1; a = g.intersection(sg.box(k * Ld - o0, -1e4, (k + 1) * Ld - o0, 1e4))
+                    if a.is_empty: continue
+                    f = (lambda s, k=k: (k + 1) * Ld - o0 - s + .05) if fl else (lambda s, k=k: s - k * Ld + o0 + .05); inv = (lambda s, k=k: (k + 1) * Ld - o0 - (s - .05)) if fl else (lambda s, k=k: s - .05 + k * Ld - o0); a = shapely.transform(a, lambda V: np.c_[f(V[:, 0]), q['zg'] + (V[:, 1] - zg) * kz])
+                    def back(V, wl=wl, inv=inv): s = inv(V[:, :1]); return np.c_[wl['a'] + wl['d'] * (s - wl['so']), zg + (V[:, 1:] - q['zg']) / kz]
+                    back.flip = fl; put(q, a if a.is_valid else a.buffer(0), back)
         for w in nr.get(t, []): generic(gen, w, O, B, False)
-        out[t] = dict(sheets=sheets, w=[g.out(dict(p=3, u=2)) for g in geo], g=gen.out(dict(p=3, u=2, k=1)))
+        out[t] = dict(sheets=sheets, w=[g.out(dict(p=3, u=2)) for g in geo], g=gen.out(dict(p=3, u=2, k=1)), n=(len(own), len(tiles.get(t, []))))
     return out, B, W, C
 
 def generic(gen, w, O, B, base):
@@ -119,15 +154,76 @@ def roofs(t, B, W):
     return g.out(dict(p=3))
 
 # ---------------------------------------------------------------- 地形
-def terrain(t, foot):
-    x0, y0 = t[0] * TS + E0, t[1] * TS + N0; m = 8; g = ras_window('gnd', x0 - m, y0 - m, x0 + TS + m, y0 + TS + m); bad = np.isnan(g); g = F.fill_nan(g).astype(np.float32); g = cv2.medianBlur(g, 5); fb = cv2.resize(foot.astype(np.float32), (g.shape[1], g.shape[0]), interpolation=cv2.INTER_AREA) if foot is not None else np.zeros_like(g)
-    s = cv2.GaussianBlur(g, (0, 0), 1.2); e = np.abs(cv2.GaussianBlur(g, (0, 0), 2) - g) > .35; s = np.where(e, g, s); in_b = (fb > .95); wt = (~in_b).astype(np.float32); lo = cv2.GaussianBlur(s * wt, (0, 0), 6) / np.maximum(cv2.GaussianBlur(wt, (0, 0), 6), 1e-3); s = np.where(cv2.erode(in_b.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0, lo - .25, s)
+def smooth_ground(g, in_b):
+    """点群の地面のざらつき（数 cm）を消す。段差（階段・擁壁）は残す"""
+    g = cv2.medianBlur(g.astype(np.float32), 5); wt = (~in_b).astype(np.float32); f = g - H0
+    for sr in (.35, .10): f = cv2.bilateralFilter(f, 11, sr, 2.2)
+    s = cv2.GaussianBlur(f, (0, 0), 1.0); e = np.abs(cv2.GaussianBlur(f, (0, 0), 2.) - f) > .10; return np.where(cv2.dilate(e.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0, f, s) + H0
+
+def terrain(t, foot, inside=None):
+    x0, y0 = t[0] * TS + E0, t[1] * TS + N0; m = 8; g = F.fill_nan(ras_window('gnd', x0 - m, y0 - m, x0 + TS + m, y0 + TS + m)).astype(np.float32); fb = cv2.resize(foot.astype(np.float32), (g.shape[1], g.shape[0]), interpolation=cv2.INTER_AREA) if foot is not None else np.zeros_like(g); in_b = fb > .95; s = smooth_ground(g, in_b); wt = (~in_b).astype(np.float32); lo = cv2.GaussianBlur(s * wt, (0, 0), 6) / np.maximum(cv2.GaussianBlur(wt, (0, 0), 6), 1e-3); s = np.where(cv2.erode(in_b.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0, np.where(wt.sum() > 0, lo, s) - .1, s)
     n = 257; k = np.arange(n) / (n - 1) * TS; X, Y = np.meshgrid(k, k); z = cv2.remap(s.astype(np.float32), ((X + m) / .5 - .5).astype(np.float32), ((TS + m - Y) / .5 - .5).astype(np.float32), cv2.INTER_LINEAR) - H0
-    P, I = M.rtin(z, .035); V = np.c_[P * TS / (n - 1), z[P[:, 1], P[:, 0]]]; G = Geo(); G.add(C100(V), I)
+    P, I = M.rtin(z, .05); V = np.c_[P * TS / (n - 1), z[P[:, 1], P[:, 0]]]; G = Geo()
+    # 建物の中にすっぽり入る三角形は見えないので捨てる
+    er = cv2.erode(in_b.astype(np.uint8), np.ones((3, 3), np.uint8)); q = lambda p: er[np.clip(((TS + m - p[:, 1]) / .5).astype(int), 0, er.shape[0] - 1), np.clip(((p[:, 0] + m) / .5).astype(int), 0, er.shape[1] - 1)] > 0; T3 = V[I][:, :, :2]; ins = np.ones(len(I), bool)
+    for w in ((1, 0, 0), (0, 1, 0), (0, 0, 1), (.5, .5, 0), (0, .5, .5), (.5, 0, .5), (.33, .33, .34), (.6, .2, .2), (.2, .6, .2), (.2, .2, .6)): ins &= q(np.einsum('nij,i->nj', T3, np.float64(w)))
+    e1, e2 = T3[:, 1] - T3[:, 0], T3[:, 2] - T3[:, 0]; big = np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]) / 2 > 300; G.add(C100(V), I[~(ins & ~big)])
     # 縁のスカート（隣とのすき間を隠す）
     for ax, v in ((0, 0), (0, n - 1), (1, 0), (1, n - 1)):
-        e = np.nonzero(P[:, ax] == v)[0]; e = e[np.argsort(P[e, 1 - ax])]; a = V[e]; lo = a - [0, 0, .6]; k = len(e); I2 = np.array([[j, j + 1, k + j] for j in range(k - 1)] + [[j + 1, k + j + 1, k + j] for j in range(k - 1)]); G.add(C100(np.r_[a, lo]), I2 if (ax == 1) == (v == 0) else I2[:, ::-1])
+        e = np.nonzero(P[:, ax] == v)[0]; e = e[np.argsort(P[e, 1 - ax])]; a = V[e]; lo = a - [0, 0, .5]; k = len(e); I2 = np.array([[j, j + 1, k + j] for j in range(k - 1)] + [[j + 1, k + j + 1, k + j] for j in range(k - 1)]); G.add(C100(np.r_[a, lo]), I2 if (ax == 1) == (v == 0) else I2[:, ::-1])
     return G.out(dict(p=3)), z
+
+def eaves(t, B, W):
+    """軒: 傾いた屋根が、見えている壁の上で外へ張り出す部分（上面・鼻先・軒裏）"""
+    O = np.array([t[0] * TS, t[1] * TS]); g = Geo(); RP = {}
+    for w in W:
+        if not w['own'] or w['vis'].is_empty or w['vis'].area < .5: continue
+        q = w['q'][0]; m = q[:, :2].mean(0)
+        if not (O[0] <= m[0] < O[0] + TS and O[1] <= m[1] < O[1] + TS): continue
+        b = B[w['b']]; n, d = w['n'], w['d']; u = q[:, :2] @ d; k = len(q); sgn = 1 if (np.roll(u, -1) * q[:, 2] - u * np.roll(q[:, 2], -1)).sum() > 0 else -1; zc = q[:, 2].mean()
+        for i in range(k):
+            a, c = q[i], q[(i + 1) % k]; du = u[(i + 1) % k] - u[i]
+            if abs(du) < .25 or (du > 0) != (sgn > 0): continue                                # 上の辺だけ（反時計回りなら右から左へ進む辺）
+            if du < 0: a, c = c, a
+            mid = (a + c) / 2; pl = None
+            for r in b['roofs']:
+                rn = r[1]
+                if rn[2] > .985 or rn[2] < .3: continue
+                if abs((mid - r[0][0][0]) @ rn) < .06 and abs((a - r[0][0][0]) @ rn) < .08 and abs((c - r[0][0][0]) @ rn) < .08:
+                    if w['b'] not in RP: RP[w['b']] = {}
+                    key = id(r[0]); pg = RP[w['b']].setdefault(key, sg.Polygon(r[0][0][:, :2]).buffer(.05))
+                    if pg.contains(sg.Point(mid[:2] - n * .1)): pl = rn; break
+            if pl is None: continue
+            # 見えている壁の上の辺だけ
+            if not w['vis'].buffer(.08).contains(sg.Point((u[i] + u[(i + 1) % k]) / 2, mid[2] - .1)): continue
+            sl = -(pl[0] * n[0] + pl[1] * n[1]) / pl[2]; e = .42 if sl < -.05 else (.30 if abs(sl) <= .05 else 0.)
+            if e == 0: continue
+            th = .14; o = np.r_[n * e, sl * e]; a = a + [0, 0, .02]; c = c + [0, 0, .02]; dn = np.array([0, 0, -th]); ext = np.r_[d * .0, 0]; A, Cc = a - ext, c + ext; pt = np.array([A, Cc, Cc + o, A + o]); uv = np.array([p[:2] - n * .25 for p in (A, Cc, Cc, A)]); uv[2:] += n * .15
+            V = np.r_[pt, pt[2:], pt[2:] + dn, pt[2:] + dn, [A + dn * 1.6, Cc + dn * 1.6]]; UV = np.r_[uv, uv[2:], uv[2:], uv[2:], uv[:2]]; K = np.r_[[0] * 4, [1] * 4, [2] * 4]; I = np.array([[0, 2, 3], [0, 1, 2], [4, 5, 7], [4, 7, 6], [8, 9, 11], [8, 11, 10]])
+            g.add(np.c_[C100(V[:, :2] - O), C100(V[:, 2:]), C100(UV - O), K], I)
+    return g.out(dict(p=3, u=2, k=1))
+
+def aux_map(x0, y0, x1, y1):
+    """1 m の格子: 空の見える割合（地面）、まわりの建物の高さ。環境光の計算用"""
+    m = 60; a = (x0 - m, y0 - m, x1 + m, y1 + m); g = F.fill_nan(ras_window('gnd', *a)).astype(np.float32); sz = (g.shape[1], g.shape[0]); f = lambda k: np.nan_to_num(cv2.resize(ras_window(k, *a), sz, interpolation=cv2.INTER_NEAREST).astype(np.float32), nan=-1e3); b = np.maximum(f('bld'), g); v = f('veg'); hf = lambda x: cv2.resize(x, (sz[0] // 2, sz[1] // 2), interpolation=cv2.INTER_AREA); g, b = hf(g), hf(b); z = np.where(b - g > 2, g, np.maximum(g, b)) + 1.; n = 16; sv = np.zeros_like(g); H, Wd = g.shape
+    for k in range(n):
+        az = 2 * math.pi * k / n; dx, dy = math.sin(az), -math.cos(az); h = np.zeros_like(g)
+        for r in (1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 19, 24, 30, 38, 48, 58):
+            i, j = int(round(dy * r)), int(round(dx * r)); q = cv2.warpAffine(b, np.float32([[1, 0, -j], [0, 1, -i]]), (Wd, H), borderMode=cv2.BORDER_REPLICATE); h = np.maximum(h, (q - z) / r)
+        sv += 1 / (1 + h * h)
+    sv /= n; bh = np.maximum(b - g, 0); mk = (bh > 2.5).astype(np.float32); rh = cv2.GaussianBlur(bh * mk, (0, 0), 12) / np.maximum(cv2.GaussianBlur(mk, (0, 0), 12), .02); out = mk > 0
+    from scipy.ndimage import distance_transform_edt
+    if (~out).any(): sv = sv[tuple(distance_transform_edt(out, return_distances=False, return_indices=True))]
+    sv = cv2.GaussianBlur(sv, (0, 0), .8); c = np.s_[m:-m, m:-m]; return sv[c], rh[c]
+
+def outlines(t, B):
+    """当たり判定用の建物の外形"""
+    O = np.array([t[0] * TS, t[1] * TS]); bx = sg.box(O[0] - .5, O[1] - .5, O[0] + TS + .5, O[1] + TS + .5); R = []
+    U = shapely.union_all([b['poly'].buffer(.05, join_style='mitre') for b in B if b['poly'].intersects(bx)]) if B else None
+    if U is None or U.is_empty: return R
+    for p in polys(U.buffer(-.05, join_style='mitre').simplify(.12).intersection(bx)):
+        for r in [p.exterior] + list(p.interiors): c = np.array(r.coords)[:-1]; R.append(M.delta(C100(c - O)))
+    return R
 
 # ---------------------------------------------------------------- 地面と屋根の絵
 def foot_mask(x0, y0, x1, y1, res, B, grow=0.):
@@ -152,10 +248,23 @@ def ortho_tile(x0, y0, x1, y1, n, kind='pcrs'):
             if sx0 < sx1 and sy0 < sy1: A[sy0 + ay:sy1 + ay, sx0 + ax:sx1 + ax] = a[sy0:sy1, sx0:sx1]
     return cv2.resize(A, (n, n), interpolation=cv2.INTER_AREA) if n else A
 
+def gnd_tile(t):
+    """ground.py が作った 250 m の絵から、このタイルの分を切り出す"""
+    X, Y = int((t[0] * TS + E0) // 250) * 250, int((t[1] * TS + N0) // 250) * 250; f = f'{OUT}/gnd/{X}_{Y}.webp'
+    if not os.path.exists(f): return None
+    a = cv2.imread(f); j = int(round((t[0] * TS + E0 - X) / TS)); i = 1 - int(round((t[1] * TS + N0 - Y) / TS)); return a[i * TOP:(i + 1) * TOP, j * TOP:(j + 1) * TOP]
+
 def top_tex(t, B):
     x0, y0 = t[0] * TS + E0, t[1] * TS + N0; m = 16; k = int(TOP * (TS + 2 * m) / TS); a = ortho_tile(x0 - m, y0 - m, x0 + TS + m, y0 + TS + m, k); f = foot_mask(x0 - m, y0 - m, x0 + TS + m, y0 + TS + m, (TS + 2 * m) / k, B)
     if a.max() == 0: return np.full((TOP, TOP, 3), 120, np.uint8)
-    a = flat_top(a, f); c = int(round(m * TOP / TS)); return a[c:c + TOP, c:c + TOP]
+    a = flat_top(a, f); c = int(round(m * TOP / TS)); r = a[c:c + TOP, c:c + TOP]; g = gnd_tile(t)
+    if g is None: return r
+    # 屋根は建物の外形の中だけ。その外は、影と車を消した地面
+    k2 = cv2.dilate(f, np.ones((3, 3), np.uint8))[c:c + TOP, c:c + TOP].astype(np.float32); k2 = cv2.GaussianBlur(k2, (0, 0), .7)[..., None]; g = grade(g); return (r * k2 + g * (1 - k2)).astype(np.uint8)
+
+def grade(g):
+    """地面の絵の調子を整える（航空写真のうすいもやを取り、日なたの明るさにする）"""
+    x = np.log(g.astype(np.float32) + 6) - np.float32([-.062, .006, .056]); m = x.mean(-1, keepdims=True); x = m + (x - m) * 1.45; x = 4.60 + (x - 4.66) * 1.25; return np.clip(np.exp(x) - 6, 0, 255)
 
 def flat_top(a, f):
     """航空写真の影と日なたの差を縮める（屋根と地面を別々に）"""
@@ -170,7 +279,7 @@ def write_cell(a):
     X, Y, out, q = a; t0 = time.time(); os.makedirs(out, exist_ok=True); tl, B, W, C = cell_walls(X, Y); st = []
     for i in range(int((X - E0) // TS), int((X - E0) // TS) + 2):
         for j in range(int((Y - N0) // TS), int((Y - N0) // TS) + 2):
-            t = (i, j); d = tl.get(t, dict(sheets=[], w=[], g=None)); x0, y0 = i * TS + E0, j * TS + N0; ft = foot_mask(x0 - 8, y0 - 8, x0 + TS + 8, y0 + TS + 8, .5, B); ter, z = terrain(t, ft); J = dict(v=1, o=[i * TS, j * TS], sh=len(d['sheets']), w=d['w'], g=d['g'], r=roofs(t, B, W), t=ter); n = f'{out}/{i}_{j}'; sz = 0
+            t = (i, j); d = tl.get(t, dict(sheets=[], w=[], g=None)); x0, y0 = i * TS + E0, j * TS + N0; ft = foot_mask(x0 - 8, y0 - 8, x0 + TS + 8, y0 + TS + 8, .5, B); ter, z = terrain(t, ft); J = dict(v=1, o=[i * TS, j * TS], sh=len(d['sheets']), w=d['w'], g=d['g'], r=roofs(t, B, W), e=eaves(t, B, W), t=ter, c=outlines(t, B)); sv, rh = aux_map(x0, y0, x0 + TS, y0 + TS); J['h'] = dict(n=126, d=M.delta(C100(z[::1, ::1][np.ix_(np.round(np.arange(126) * 256 / 125).astype(int), np.round(np.arange(126) * 256 / 125).astype(int))]).reshape(-1, 1))); n = f'{out}/{i}_{j}'; sz = 0; cv2.imwrite(n + '_a.png', np.dstack([np.clip(rh * 5, 0, 255), np.zeros_like(sv), np.clip(sv * 255, 0, 255)]).astype(np.uint8))
             for k, s in enumerate(d['sheets']):
                 cv2.imwrite(f'{n}_w{k}.webp', s, [cv2.IMWRITE_WEBP_QUALITY, q]); sz += os.path.getsize(f'{n}_w{k}.webp')
             tp = top_tex(t, B); cv2.imwrite(f'{n}_t.webp', tp, [cv2.IMWRITE_WEBP_QUALITY, q]); s2 = os.path.getsize(f'{n}_t.webp')
