@@ -1098,7 +1098,8 @@ export function buildGroundBase(parsed, rect, mats, terrain = FLAT_TERRAIN, layo
   }
   if (!T.flat) {
     setupDecks(T, parsed.roads, parsed.proj || T.proj, waterDepthAt, parsed.rails); // 橋の縦断面・橋面のつぎ目
-    wallsUnderDecks(T); // 橋面の下に隠れる岸壁の手すり壁を外す
+    wallsUnderDecks(T); // 橋面の下に隠れる岸壁・擁壁の手すり壁を外す
+    if (T.rail) finishRail(T.rail, T.rail.walls); // 擁壁の上の柵も、橋の口を横切らないように決め直す
   }
   if (!T.flat && T.quayWalls.length) group.add(buildQuayWalls(T.quayWalls, mats, parsed.proj));
   if (!T.flat && T.passages?.length) {

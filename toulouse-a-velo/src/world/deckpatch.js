@@ -943,7 +943,8 @@ function inPoint(poly) {
 // 岸壁（terrain.quayWalls）のうち、橋面（延ばした所も）の下に隠れる所: 手すり壁をなくし、上端を橋面の下に（橋の上の歩道・車道を
 // 横切る手すり壁になっていた）。橋の下に入る所と出る所で壁を切り分ける
 export function wallsUnderDecks(T, step = 1.5) {
-  if (!T.decks.length || !T.quayWalls.length) return 0;
+  const trench = T.rail?.walls || []; // 掘割り・切り通しの擁壁（railbridges.js。上の縁の柵もこの線から決める）
+  if (!T.decks.length || !(T.quayWalls.length || trench.length)) return 0;
   // なぞった橋の岸の側の辺（道がそのまま続く所）の前後: 橋面の縁と岸壁の線の数十 cm のずれで、手すり壁が車道を横切らないように
   const mouths = (T.deckPatches?.zones || []).flatMap((q) => (q.edges || []).map((e) => ({ e, y: q.H })));
   const cover = (x, z, top) => {
@@ -962,29 +963,36 @@ export function wallsUnderDecks(T, step = 1.5) {
     }
     return y;
   };
-  const out = [];
   let n = 0;
-  for (const q of T.quayWalls) {
-    const L = Math.hypot(q.bx - q.ax, q.bz - q.az), m = Math.max(1, Math.ceil(L / step)), mix = (a, b, f) => a + (b - a) * f;
-    const under = q.gap != null || q.deck ? [] : Array.from({ length: m }, (_, k) => cover(mix(q.ax, q.bx, (k + 0.5) / m), mix(q.az, q.bz, (k + 0.5) / m), mix(q.at, q.bt, (k + 0.5) / m)));
-    if (!under.some((y) => y != null)) {
-      out.push(q);
-      continue;
-    }
-    for (let i = 0; i < m;) {
-      let j = i;
-      while (j < m && (under[j] != null) === (under[i] != null)) j++;
-      const p = { ...q }, a = i / m, b = j / m;
-      for (const [k, f] of [['a', a], ['b', b]]) for (const c of ['x', 'z', 't', 'b']) p[k + c] = mix(q[`a${c}`], q[`b${c}`], f);
-      if (under[i] != null) {
-        const lim = Math.min(...under.slice(i, j));
-        n++;
-        Object.assign(p, { noParapet: true, deck: true, railing: undefined, coping: undefined, at: Math.min(p.at, lim), bt: Math.min(p.bt, lim) });
+  // 壁の線分を、橋面の下に入る区間と入らない区間に分ける。hide(p): 入る区間の書き方
+  const split = (walls, hide) => {
+    const out = [];
+    for (const q of walls) {
+      const L = Math.hypot(q.bx - q.ax, q.bz - q.az), m = Math.max(1, Math.ceil(L / step)), mix = (a, b, f) => a + (b - a) * f;
+      const under = q.gap != null || q.deck ? [] : Array.from({ length: m }, (_, k) => cover(mix(q.ax, q.bx, (k + 0.5) / m), mix(q.az, q.bz, (k + 0.5) / m), mix(q.at, q.bt, (k + 0.5) / m)));
+      if (!under.some((y) => y != null)) {
+        out.push(q);
+        continue;
       }
-      out.push(p);
-      i = j;
+      for (let i = 0; i < m;) {
+        let j = i;
+        while (j < m && (under[j] != null) === (under[i] != null)) j++;
+        const p = { ...q }, a = i / m, b = j / m;
+        for (const [k, f] of [['a', a], ['b', b]]) for (const c of ['x', 'z', 't', 'b']) p[k + c] = mix(q[`a${c}`], q[`b${c}`], f);
+        if (q.rail) p.rail = { ...q.rail, s: q.rail.s + L * a, first: q.rail.first && !i, last: q.rail.last && j === m };
+        if (under[i] != null) {
+          const lim = Math.min(...under.slice(i, j));
+          n++;
+          Object.assign(p, { at: Math.min(p.at, lim), bt: Math.min(p.bt, lim) });
+          hide(p);
+        }
+        out.push(p);
+        i = j;
+      }
     }
-  }
-  T.setQuayWalls(out);
+    return out;
+  };
+  if (T.quayWalls.length) T.setQuayWalls(split(T.quayWalls, (p) => Object.assign(p, { noParapet: true, deck: true, railing: undefined, coping: undefined })));
+  if (trench.length) T.rail.walls = split(trench, (p) => Object.assign(p, { under: true }));
   return n;
 }

@@ -804,10 +804,10 @@ function writeWall(W, q) {
   const brick = wall === 'brick', w = brick ? plain : conc;
   const t = hash01(Math.floor(s / 5) + q.rail.chain * 31, 3), tone = WALL_COL[wall].map((v) => v * (0.94 + t * 0.1));
   const lo = (y) => y - 0.4, cap = !on && kind !== 'abut' ? 0.16 : 0.2;
-  // 壁の上端は地面より少し上まで（笠石）
-  const ya = at + (on ? 0 : cap), yb = bt + (on ? 0 : cap);
+  // 壁の上端は地面より少し上まで（笠石）。under: 通りの橋の橋面の下（deckpatch.js の wallsUnderDecks）は笠石なしで、路面より 0.3 m 下まで
+  const lift = q.under ? -0.3 : on ? 0 : cap, ya = at + lift, yb = bt + lift;
   w.quad([ax, lo(ab), az], [bx, lo(bb), bz], [bx, yb, bz], [ax, ya, az], [nx, 0, nz], [s0 / 4, lo(ab) / 4], [(s0 + L) / 4, lo(bb) / 4], [(s0 + L) / 4, yb / 4], [s0 / 4, ya / 4], tone);
-  if (!on) {
+  if (!on && !q.under) {
     // 笠石（壁の面から 5 cm 出て、厚さ 0.35 m）
     const o = 0.05, T = 0.35, c = brick ? COPING : tone.map((v) => v * 1.04);
     const A = [ax + nx * o, az + nz * o], B = [bx + nx * o, bz + nz * o], A2 = [ax - nx * T, az - nz * T], B2 = [bx - nx * T, bz - nz * T];
@@ -850,7 +850,7 @@ export function railFences(rail, { near = 9, minDrop = 1.2, short = 6 } = {}) {
   };
   for (const q of rail.walls) {
     const { kind, chain } = q.rail;
-    if (kind !== 'cut' && kind !== 'road' && !(kind === 'abut' && !q.rail.on)) {
+    if (q.under || (kind !== 'cut' && kind !== 'road' && !(kind === 'abut' && !q.rail.on))) {
       flush();
       continue;
     }

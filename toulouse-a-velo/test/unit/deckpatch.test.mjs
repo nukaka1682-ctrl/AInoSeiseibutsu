@@ -81,6 +81,15 @@ test('橋面の下に隠れる岸壁: 手すり壁をなくし、上端を橋面
   assert.ok(Math.abs(T.quayWalls.reduce((s, q) => s + len(q), 0) - 60) < 1e-6, '長さは変わらない');
   assert.ok(Math.abs(hid.reduce((s, q) => s + len(q), 0) - 2 * half) < 3.1, `隠れる長さ ${hid.reduce((s, q) => s + len(q), 0)}`);
   assert.ok(hid.every((q) => q.at <= T.deck(13, 0) + 1e-6 && Math.max(Math.abs(q.az), Math.abs(q.bz)) < half + 1.6));
+  // 掘割り・切り通しの擁壁（上の縁の柵はこの線から決める）も同じように切り分ける。鎖の中の位置 s と、端の印は切り分けたあとの物
+  const wall = (z0, z1, s, first, last) => ({ ax: 13, az: z0, bx: 13, bz: z1, nx: -1, nz: 0, at: 0.02, bt: 0.02, ab: -6, bb: -6, rail: { kind: 'road', chain: 0, s, first, last } });
+  T.rail = { walls: [wall(-30, 0, 0, true, false), wall(0, 30, 30, false, true)] };
+  wallsUnderDecks(T);
+  const W = T.rail.walls, below = W.filter((q) => q.under);
+  assert.ok(Math.abs(W.reduce((s, q) => s + len(q), 0) - 60) < 1e-6 && Math.abs(below.reduce((s, q) => s + len(q), 0) - 2 * half) < 3.1);
+  assert.ok(below.every((q) => q.at <= T.deck(13, 0) + 1e-6 && Math.max(Math.abs(q.az), Math.abs(q.bz)) < half + 1.6) && W.filter((q) => !q.under).every((q) => q.at === 0.02));
+  assert.ok(W.every((q) => Math.abs(q.rail.s - (q.az + 30)) < 1e-6), JSON.stringify(W.map((q) => [q.az, q.rail.s])));
+  assert.deepEqual([W.map((q) => !!q.rail.first).indexOf(true), W.map((q) => !!q.rail.last).indexOf(true), W.filter((q) => q.rail.first || q.rail.last).length], [0, W.length - 1, 2]);
 });
 
 // 運河の橋: 地図は幅 12 m の長方形。実物は両端で丸く広がる

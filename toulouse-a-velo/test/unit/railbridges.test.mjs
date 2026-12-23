@@ -211,6 +211,11 @@ test('切り通しの上の柵: 線路の切り通しはコンクリートの柵
   assert.deepEqual(kinds(rawWall('road', [[60, 0], [0, 0]]), [street], [{ x: 0, z: 0, r: 30, kind: 'dark' }]), [['light', 30], ['dark', 30]]);
   assert.deepEqual(kinds(rawWall('cut', [[60, 0], [0, 0]]), []), []);
   assert.deepEqual(kinds(rawWall('cut', [[5, 0], [0, 0]]), [street]), []);
+  // 通りの橋の橋面の下に入る区間（under。deckpatch.js の wallsUnderDecks）には立てない（橋の車道を横切っていた）
+  const rail = prepareRail(rawWall('road', [[60, 0], [0, 0]]), P, [street], []);
+  rail.walls.forEach((q) => Math.min(q.ax, q.bx) >= 20 && Math.max(q.ax, q.bx) <= 40 && (q.under = true));
+  const parts = railFences(rail).map((f) => f.line.map((p) => p[0]));
+  assert.ok(parts.length === 2 && parts.every((xs) => Math.max(...xs) <= 24 || Math.min(...xs) >= 36), JSON.stringify(parts));
   assert.equal(trenchFenceAt([{ x: 0, z: 0, r: 9, kind: 'dark' }, { x: 0, z: 0, r: 20, kind: 'slats' }], 5, 0, ['slats']), 'slats');
   assert.equal(trenchFenceAt([], 0, 0), null);
 });
