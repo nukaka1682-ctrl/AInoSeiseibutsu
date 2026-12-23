@@ -1,4 +1,5 @@
 // 街のタイルを読む裏方: JSON → 頂点の列、WebP → GPU 用の圧縮テクスチャ（BC1 / ETC1）
+import { trees } from './trees.js';
 const undelta = (a, k) => { const o = new Int32Array(a.length); for (let i = 0; i < a.length; i++) o[i] = a[i] + (i >= k ? o[i - k] : 0); return o; };
 const unhwm = a => { const o = new Uint32Array(a.length); let h = 0; for (let i = 0; i < a.length; i++) { const v = h - a[i]; o[i] = v; if (v >= h) h = v + 1; } return o; };
 
@@ -74,9 +75,9 @@ const JOB = {
   // 形（と、まわりの高さ・環境光の表）
   async geo({ base }) {
     const [J, bm] = await Promise.all([fetch(base + '.json').then(r => { if (!r.ok) throw new Error(base + ' ' + r.status); return r.json(); }), bitmap(base + '_a.png')]); const n = J.h.n, h = undelta(J.h.d, 1), H = (x, y) => { x = Math.max(0, Math.min(n - 1.001, x / 100)); y = Math.max(0, Math.min(n - 1.001, y / 100)); const i = x | 0, j = y | 0, a = x - i, b = y - j; return (h[j * n + i] * (1 - a) + h[j * n + i + 1] * a) * (1 - b) + (h[j * n + n + i] * (1 - a) + h[j * n + n + i + 1] * a) * b; };
-    const hf = new Float32Array(h.length); for (let i = 0; i < h.length; i++) hf[i] = h[i] / 100; const aux = new Uint8Array(pixels(bm, bm.width, bm.height));
-    const r = { o: J.o, sh: J.sh, walls: J.w.map(g => g && geoWalls(g, H)), gen: J.g && geoGeneric(J.g, H), top: geoTop(J, h, n), c: (J.c || []).map(a => { const q = undelta(a, 2), f = new Float32Array(q.length); for (let i = 0; i < q.length; i += 2) { f[i] = q[i] / 100 + J.o[0]; f[i + 1] = -(q[i + 1] / 100 + J.o[1]); } return f; }), h: { n, d: hf }, aux: { w: bm.width, h: bm.height, d: aux }, x: J.x || null };
-    const tr = [hf.buffer, aux.buffer, ...r.c.map(f => f.buffer)]; for (const g of [...r.walls, r.gen, r.top]) if (g) { tr.push(g.p.buffer, g.u.buffer, g.i.buffer); if (g.n) tr.push(g.n.buffer); } return [r, tr];
+    const hf = new Float32Array(h.length); for (let i = 0; i < h.length; i++) hf[i] = h[i] / 100; const aux = new Uint8Array(pixels(bm, bm.width, bm.height)); if (J.pr) { const W = bm.width, Q = W / 125, F = new Float32Array(W * W); for (const l of J.pr.l) { const x = (l[0] + l[4] * (l[6] === 0)) / 100 * Q, y = (12500 - l[1] - l[5] * (l[6] === 0)) / 100 * Q, hh = Math.max(3, l[3] / 100), R = Math.ceil(hh * 4 * Q); for (let b = Math.max(0, y - R | 0); b < Math.min(W, y + R); b++) for (let a = Math.max(0, x - R | 0); a < Math.min(W, x + R); a++) { const d2 = ((a + .5 - x) ** 2 + (b + .5 - y) ** 2) / (Q * Q); F[b * W + a] += Math.min(1.3, 26 / (hh * hh + 4)) * Math.pow(1 + d2 / (hh * hh), -1.6); } } for (let i = 0; i < W * W; i++) aux[i * 4 + 1] = Math.min(255, F[i] * 170); }
+    const r = { o: J.o, sh: J.sh, walls: J.w.map(g => g && geoWalls(g, H)), gen: J.g && geoGeneric(J.g, H), top: geoTop(J, h, n), c: (J.c || []).map(a => { const q = undelta(a, 2), f = new Float32Array(q.length); for (let i = 0; i < q.length; i += 2) { f[i] = q[i] / 100 + J.o[0]; f[i + 1] = -(q[i + 1] / 100 + J.o[1]); } return f; }), h: { n, d: hf }, aux: { w: bm.width, h: bm.height, d: aux }, x: J.x || null, pr: J.pr || null, T: J.tr && J.tr.length ? trees(J.tr, J.o) : null };
+    const tr = [hf.buffer, aux.buffer, ...r.c.map(f => f.buffer)]; for (const g of [...r.walls, r.gen, r.top]) if (g) { tr.push(g.p.buffer, g.u.buffer, g.i.buffer); if (g.n) tr.push(g.n.buffer); } if (r.T) tr.push(r.T.leaf.p.buffer, r.T.leaf.g.buffer, r.T.leaf.c.buffer, r.T.bark.p.buffer, r.T.bark.n.buffer, r.T.bark.u.buffer, r.T.bark.i.buffer); return [r, tr];
   },
   // 1 枚の大きな絵
   async tex({ url, size, fmt }) { const bm = await bitmap(url), s = Math.min(size, bm.width), M = pack(pixels(bm, s, s), s, s, fmt); bm.close(); return [M, M.map(m => m.data.buffer)]; },

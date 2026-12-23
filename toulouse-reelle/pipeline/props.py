@@ -1,0 +1,222 @@
+"""街の小物を本当の位置に置く: 駐車中の車・街灯・車止め・日よけ・ベンチなど。
+LiDAR の「未分類」の点（車、柱、屋台など）を塊に分けて形を測り、市と OSM のデータで種類を決める。
+使い方: python3 props.py <並列> <X,Y> [X,Y ...]   出力 $OUT/prop/X_Y.json
+  car   [x, y, z, 向き(度、東から反時計), 長さ, 幅, 高さ, [r,g,b], 走行中らしい 0/1]
+  lamp  [x, y, z, 高さ, 腕の先 dx, dy, 種類 0 柱 1 壁付け, 向き]
+  post  [x, y, z, 高さ]           車止め
+  para  [x, y, z, 向き, 長さ, 幅, 高さ, [r,g,b]]   日よけ（テラスのパラソル）
+  item  [種類名, x, y, z, 向き]   ベンチなど"""
+import sys, os
+for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '1')
+import json, time, numpy as np, cv2, pickle
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from common import *
+import facades as F, trees as TR, pack as PK, charts as CH, shapely, shapely.affinity
+from scipy.spatial import cKDTree
+from scipy.ndimage import map_coordinates, distance_transform_edt
+cv2.setNumThreads(1)
+_C = {}; COV = .47
+def pts(name, fn):
+    if name not in _C:
+        p = f'{OUT}/pt_{name}.npy'
+        if not os.path.exists(p): A = np.float64(fn()); A[:, 0], A[:, 1] = to_l93(A[:, 0], A[:, 1]); np.save(p + '.tmp.npy', A); os.replace(p + '.tmp.npy', p)
+        _C[name] = np.load(p)
+    return _C[name]
+def feats(f): J = json.load(open(f'{RAW}/vec/{f}.json')); return J['features'] if isinstance(J, dict) else J
+def lamps(): return pts('lamp', lambda: [c[:2] for f in feats('city_points-lumineux') if f['geometry'] for c in (f['geometry']['coordinates'] if f['geometry']['type'] == 'MultiPoint' else [f['geometry']['coordinates']])])
+KIND = ['bench', 'waste_basket', 'bus_stop', 'bicycle_parking', 'bicycle_rental', 'post_box', 'fire_hydrant', 'recycling', 'traffic_signals', 'subway_entrance', 'poster_box', 'fountain', 'drinking_water', 'vending_machine', 'telephone', 'picnic_table', 'street_cabinet', 'cafe', 'crossing', 'toilets']
+def osm():
+    def rd():
+        J = json.load(open(RAW + '/vec/osm_poi.json')); J = J['elements'] if 'elements' in J else J['features']; R = []
+        for e in J:
+            t = e.get('tags') or e.get('properties') or {}; v = [t.get(k) for k in ('amenity', 'highway', 'emergency', 'railway', 'advertising', 'man_made', 'leisure')]; k = next((q for q in v if q in KIND), 'cafe' if t.get('amenity') in ('restaurant', 'bar', 'pub', 'fast_food', 'ice_cream') else None)
+            if k is None or not ('lon' in e or e.get('geometry')): continue
+            lon, lat = (e['lon'], e['lat']) if 'lon' in e else e['geometry']['coordinates'][:2]; d = t.get('direction', ''); R.append((lon, lat, KIND.index(k), float(d) if str(d).replace('.', '').isdigit() else -1))
+        return R
+    return pts('osm', rd)
+def roads():
+    """道の中心線を 2 m おきの点に: x, y, 向き, 車道の幅"""
+    def rd():
+        R = []
+        for f in feats('BDTOPO_V3_troncon_de_route'):
+            q = f['properties']; w = q.get('largeur_de_chaussee') or 0; g = f['geometry']
+            if q.get('fictif') or 'Sentier' in (q.get('nature') or '') or 'Escalier' in (q.get('nature') or ''): continue
+            for c in ([g['coordinates']] if g['type'] == 'LineString' else g['coordinates']):
+                a = np.float64(c)[:, :2]; xy = np.c_[to_l93(a[:, 0], a[:, 1])] if abs(a[0, 0]) < 90 else a; d = np.r_[0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]
+                if d[-1] < 1: continue
+                s = np.arange(0, d[-1], 2.0); x, y = np.interp(s, d, xy[:, 0]), np.interp(s, d, xy[:, 1]); i = np.clip(np.searchsorted(d, s, 'right') - 1, 0, len(xy) - 2); t = np.arctan2(xy[i + 1, 1] - xy[i, 1], xy[i + 1, 0] - xy[i, 0]); ac = q.get('acces_vehicule_leger') or 'Libre'; R += list(zip(x, y, t, np.full(len(s), float(w)), np.full(len(s), 0. if 'mpossible' in ac else 1.)))
+        return R
+    if 'road' not in _C:
+        p = f'{OUT}/pt_road.npy'
+        if not os.path.exists(p): np.save(p + '.tmp.npy', np.float64(rd())); os.replace(p + '.tmp.npy', p)
+        _C['road'] = np.load(p)
+    return _C['road']
+
+def lots():
+    """駐車場の面"""
+    if 'lots' not in _C: _C['lots'] = [shapely.geometry.shape(f['geometry']) for f in feats('BDTOPO_V3_equipement_de_transport') if 'arking' in (f['properties'].get('nature') or '') and 'olygon' in f['geometry']['type']]
+    return _C['lots']
+
+def cars_photo(X, Y, B, RD, LOT):
+    """5 cm 写真と、車を消した路面との差から、車の位置・向き・色を読む（ground.py の後で使う）"""
+    f = f'{OUT}/gnd/{X}_{Y}_f.png'
+    if not os.path.exists(f): return None
+    I = cv2.imread(f).astype(np.float32); n = I.shape[0]; r = 250 / n; D, un = I[..., 0] / 200, I[..., 1] > 0; fg = np.where(un, 0, np.clip((D - .09) / .20, 0, 1)); K = np.where(un, 0, 1).astype(np.float32); ft = PK.foot_mask(X, Y, X + 250, Y + 250, r, B)
+    # 車が居てよい所: 車道の近く・駐車場
+    ok = np.zeros((n, n), np.uint8); RI = [(int((x - X) / r), int((Y + 250 - y) / r), int(((w or 4) / 2 + 3.0) / r)) for x, y, t, w, a in RD if a > 0]
+    for x, y, w in RI: cv2.circle(ok, (x, y), w, 1, -1)
+    for q in LOT:
+        for z in PK.polys(shapely.affinity.translate(q, -X, -Y)): cv2.fillPoly(ok, [np.int32(np.c_[np.array(z.exterior.coords)[:, 0] / r, (250 - np.array(z.exterior.coords)[:, 1]) / r])], 1)
+    ok[cv2.dilate(ft, cv2.getStructuringElement(2, (2 * int(1.7 / r) + 1,) * 2)) > 0] = 0; best = np.full((n, n), -1, np.float32); arg = np.zeros((n, n, 3), np.float32); T = cKDTree(RD[:, :2]) if len(RD) else None; ys, xs = np.mgrid[0:n, 0:n]; th = np.zeros((n, n), np.float32)
+    if T is not None: d, i = T.query(np.c_[X + (xs.ravel() + .5) * r, Y + 250 - (ys.ravel() + .5) * r], workers=1); th = (RD[i, 2] % np.pi).reshape(n, n).astype(np.float32)
+    m = 15; g = (np.mgrid[-m:m + 1, -m:m + 1] * r).astype(np.float32); sub = lambda u, v, l, w: np.clip((l / 2 - abs(u)) / r + .5, 0, 1) * np.clip((w / 2 - abs(v)) / r + .5, 0, 1)
+    for k in range(36):
+        a = k * np.pi / 36; u, v = g[1] * np.cos(a) - g[0] * np.sin(a), g[1] * np.sin(a) + g[0] * np.cos(a); da = np.abs((th - a + np.pi / 2) % np.pi - np.pi / 2); pr = np.where((da < .18) | (da > 1.39), 1, np.where((da > .5) & (da < 1.2), .88, .74))
+        for l, w in ((4.1, 1.75), (4.7, 1.85), (5.4, 2.0)):
+            i_ = sub(u, v, l, w); o_ = np.clip(sub(u, v, l + 1.0, w + 1.0) - sub(u, v, l + .2, w + .2), 0, 1); q = lambda k_: cv2.filter2D(fg, -1, k_[::-1, ::-1] / k_.sum(), borderType=cv2.BORDER_CONSTANT) / np.maximum(c := cv2.filter2D(K, -1, k_[::-1, ::-1] / k_.sum(), borderType=cv2.BORDER_CONSTANT), .3); a_ = q(i_); kn = cv2.filter2D(K, -1, i_[::-1, ::-1] / i_.sum(), borderType=cv2.BORDER_CONSTANT); s = (a_ - .75 * q(o_)) * pr * (kn > .72) - .02 * (l > 4.5); t = s > best; best = np.where(t, s, best); arg[t] = (a, l, w)
+    best[ok == 0] = -1; out = []; o = np.argsort(-best, axis=None)[:40000]; im = np.exp(np.log(TR.ortho('pcrs', X, Y, 0, .125).astype(np.float32) + 6))
+    for p in o:
+        y, x = divmod(int(p), n)
+        if best[y, x] < .40: break
+        a, l, w = arg[y, x]; cx, cy = X + (x + .5) * r, Y + 250 - (y + .5) * r; bad = False
+        for q in out:
+            d = np.array([cx - q[0], cy - q[1]])
+            if np.hypot(*d) > 6: continue
+            e = q[2]; dl, dw = abs(d @ (np.cos(e), np.sin(e))), abs(d @ (-np.sin(e), np.cos(e))); da = abs((a - e + np.pi / 2) % np.pi - np.pi / 2)
+            if da < .5 and dl < (l + q[3]) / 2 * .93 and dw < (w + q[4]) / 2 * .93 or da >= .5 and np.hypot(*d) < 3.0: bad = True; break
+        if not bad: out.append((cx, cy, a, l, w, best[y, x]))
+    R = []
+    for cx, cy, a, l, w, s in out:
+        u, v = [q.ravel() for q in np.meshgrid(np.linspace(-l * .42, l * .42, 34), np.linspace(-w * .3, w * .3, 9))]; px, py = cx + u * np.cos(a) - v * np.sin(a), cy + u * np.sin(a) + v * np.cos(a); q = im[np.clip(((Y + 250 - py) / .125).astype(int), 0, im.shape[0] - 1), np.clip(((px - X) / .125).astype(int), 0, im.shape[1] - 1)][:, ::-1]; sh = I[min(n - 1, max(0, int((Y + 250 - cy) / r))), min(n - 1, max(0, int((cx - X) / r))), 2] / 255; br = q.sum(1); c = np.median(q[br >= np.percentile(br, 40)], 0) * np.exp(.9 * sh); R.append((cx, cy, a, l, w, s, np.clip(c, 0, 255)))
+    return R
+
+def rect(q):
+    (cx, cy), (w, h), a = cv2.minAreaRect(np.float32(q)); a = np.radians(a)
+    if w < h: w, h, a = h, w, a + np.pi / 2
+    return cx, cy, w, h, a % np.pi
+
+def cell(X, Y):
+    m = 8; P = TR.points(X, Y, m); g = F.fill_nan(ras_window('gnd', X - m - 2, Y - m - 2, X + 252 + m, Y + 252 + m)).astype(np.float32); gz = lambda x, y: map_coordinates(g, [np.atleast_1d((Y + 252 + m - np.asarray(y, float)) / .5 - .5), np.atleast_1d((np.asarray(x, float) - X + m + 2) / .5 - .5)], order=1, mode='nearest'); gz1 = lambda x, y: float(gz(x, y)[0])
+    P = P[P[:, 3] == 1]; h = P[:, 2] - gz(P[:, 0], P[:, 1]); r = .125; n = int((250 + 2 * m) / r); O = np.array([X - m, Y - m], float); B = [dict(poly=shapely.affinity.translate(shapely.from_wkb(q['poly']), -E0, -N0)) for q in CH.load_cells(X, Y)]
+    fm = PK.foot_mask(X - m, Y - m, X + 250 + m, Y + 250 + m, .25, B) > 0; ins = fm[np.clip(((Y + 250 + m - P[:, 1]) / .25).astype(int), 0, fm.shape[0] - 1), np.clip(((P[:, 0] - X + m) / .25).astype(int), 0, fm.shape[1] - 1)]; dw = distance_transform_edt(~fm) * .25; wall = lambda x, y: float(dw[int(np.clip((Y + 250 + m - y) / .25, 0, fm.shape[0] - 1)), int(np.clip((x - X + m) / .25, 0, fm.shape[1] - 1))])
+    s = ~ins & (h > .22) & (h < 16); P, h = P[s, :3], h[s]; hr = TR.ortho('hr', X, Y, m, .2); inn = lambda x, y: X <= x < X + 250 and Y <= y < Y + 250; out = dict(car=[], lamp=[], post=[], para=[], item=[]); used = np.zeros(len(P), bool)
+    col = lambda x, y, a, l, w: hr[tuple(np.clip(q, 0, hr.shape[0] - 1) for q in (lambda u, v: (((Y + 250 + m - (y + u * np.sin(a) + v * np.cos(a))) / .2).astype(int), ((x + u * np.cos(a) - v * np.sin(a) - X + m) / .2).astype(int)))(*[q.ravel() for q in np.meshgrid(np.linspace(-l / 2, l / 2, 24), np.linspace(-w / 2, w / 2, 10))]))].astype(np.float32)[:, ::-1]
+    def label(sel, close=0):
+        A = np.zeros((n, n), np.uint8); i = np.nonzero(sel)[0]; x, y = ((P[i, 0] - O[0]) / r).astype(int).clip(0, n - 1), ((P[i, 1] - O[1]) / r).astype(int).clip(0, n - 1); A[y, x] = 1; A = cv2.dilate(A, np.ones((3, 3), np.uint8)); 
+        if close: A = cv2.morphologyEx(A, cv2.MORPH_CLOSE, np.ones((close, close), np.uint8))
+        _, L = cv2.connectedComponents(A, connectivity=8); l = L[y, x]; o = np.argsort(l, kind='stable'); return np.split(i[o], np.nonzero(np.diff(l[o]))[0] + 1) if len(i) else []
+    T = cKDTree(P[:, :2]) if len(P) else None; RD = roads(); RD = RD[(abs(RD[:, 0] - X - 125) < 180) & (abs(RD[:, 1] - Y - 125) < 180)]; RT = cKDTree(RD[:, :2]) if len(RD) else None
+    # ---- 日よけ・屋台: 高さ 2〜3.4 m に面があって、下があまりない
+    CF = osm(); CF = CF[(CF[:, 2] == KIND.index('cafe')) & (abs(CF[:, 0] - X - 125) < 160) & (abs(CF[:, 1] - Y - 125) < 160)]; CF = cKDTree(CF[:, :2]) if len(CF) else None
+    for c in label((h > 1.9) & (h < 3.5), 3):
+        if len(c) < 25: continue
+        x, y, l, w, a = rect(P[c, :2]); hm = np.percentile(h[c], 80)
+        if w < 1.5 or l < 1.6: continue
+        d = P[c, :2] - (x, y); u, v = d @ (np.cos(a), np.sin(a)), d @ (-np.sin(a), np.cos(a)); nu, nv = max(1, round(l / 3.3)), max(1, round(w / 3.3)); su, sv = l / nu, w / nv
+        for i in range(nu):
+            for k in range(nv):
+                q = (np.floor((u + l / 2) / su).clip(0, nu - 1) == i) & (np.floor((v + w / 2) / sv).clip(0, nv - 1) == k); A = len(np.unique(np.floor(np.c_[u[q], v[q]] / .25), axis=0)) * .0625 / (su * sv)
+                if A < .34: continue
+                uu, vv = -l / 2 + (i + .5) * su, -w / 2 + (k + .5) * sv; px, py = x + uu * np.cos(a) - vv * np.sin(a), y + uu * np.sin(a) + vv * np.cos(a); used[c[q]] = True
+                if CF is None or CF.query((px, py))[0] > 16: continue
+                j = np.array(T.query_ball_point((px, py), min(su, sv) / 2)); low = (h[j] < 1.6).mean() if len(j) else 0
+                if low < .6: out['para'].append([px, py, su, sv, a, np.median(h[c[q]]), col(px, py, a, su * .7, sv * .7), low])
+    LOT = [q for q in lots() if q.distance(shapely.geometry.Point(X + 125, Y + 125)) < 180]
+    # ---- 車: 屋根の高さの塊 → 向き → 車体の長さ
+    for c in label((h > 1.12) & (h < 2.9) & ~used, 0):
+        if len(c) < 12: continue
+        x, y, l, w, a = rect(P[c, :2]); hm = np.percentile(h[c], 92)
+        if not (.9 < w < 2.5 and 1.0 < l < 6.6): continue
+        j = np.array(T.query_ball_point((x, y), 3.4)); j = j[(h[j] > .3) & (h[j] < max(2.0, hm + .2))]; best = None
+        for e in ([a] if l > 1.55 * w else [a, a + np.pi / 2]):
+            d = P[j, :2] - (x, y); u, v = d @ (np.cos(e), np.sin(e)), d @ (-np.sin(e), np.cos(e)); k = abs(v) < 1.0; H = np.bincount(((u[k] + 3.4) / .2).astype(int).clip(0, 33), minlength=34) > 0; o = 17; lo = hi = o
+            while lo > 0 and H[max(0, lo - 2):lo].any(): lo -= 1
+            while hi < 33 and H[hi + 1:hi + 3].any(): hi += 1
+            z = np.abs(u) < 1.2; W = np.ptp(np.percentile(v[z & (abs(v) < 1.35)], [2, 98])) if (z & (abs(v) < 1.35)).sum() > 6 else 9; L_ = (hi - lo) * .2; sc = -abs(L_ - 4.3) - 1.5 * abs(W - 1.8)
+            if best is None or sc > best[0]: best = (sc, e, L_, W, x + np.cos(e) * ((lo + hi) / 2 - 17 + .5) * .2, y + np.sin(e) * ((lo + hi) / 2 - 17 + .5) * .2)
+        _, a, L_, W, cx, cy = best
+        if not (3.0 < L_ < 6.8 and 1.35 < W < 2.65) or hm < 1.2 or not inn(cx, cy): continue
+        if any(np.hypot(q[0] - cx, q[1] - cy) < 1.7 for q in out['car']): continue
+        a %= np.pi; mv = 0
+        if wall(cx, cy) < W / 2 + .1: continue
+        d = P[j, :2] - (cx, cy); u, v = d @ (np.cos(a), np.sin(a)), d @ (-np.sin(a), np.cos(a)); k = (abs(u) < L_ / 2) & (abs(v) < W / 2) & (h[j] > .45); cov = len(np.unique(np.floor(np.c_[u[k], v[k]] / .25), axis=0)) * .0625 / (L_ * W)      # 上から見て、すき間なく埋まっているか
+        if cov < COV: continue
+        rd = RT.query((cx, cy)) if RT is not None else (99, 0); ok = rd[0] < (RD[rd[1], 3] or 4) / 2 + 3.3 and RD[rd[1], 4] > 0 if RT is not None else False
+        if not ok and not any(q.contains(shapely.geometry.Point(cx, cy)) for q in LOT): continue
+        if RT is not None:
+            d, i = RT.query((cx, cy)); da = abs((RD[i, 2] - a + np.pi / 2) % np.pi - np.pi / 2); rw = RD[i, 3] or 5; mv = int(d < min(.30 * rw, 2.6) and da < .3 and rw > 3.4)
+        q = col(cx, cy, a, L_ * .8, 1.3); br = q.sum(1); q = np.median(q[br >= np.percentile(br, 45)], 0); out['car'].append([round(cx, 2), round(cy, 2), round(gz1(cx, cy), 2), round(float(np.degrees(a)), 1), round(min(L_, 5.9), 2), round(float(np.clip(W, 1.55, 2.15)), 2), round(float(hm), 2), [int(v) for v in q], mv])
+    Q = cars_photo(X, Y, B, RD, LOT)
+    if Q is not None:
+        out['car'] = []
+        for cx, cy, a, l, w, sc, c in Q:
+            d, i = RT.query((cx, cy)) if RT is not None else (99, 0); da = abs((RD[i, 2] - a + np.pi / 2) % np.pi - np.pi / 2) if RT is not None else 9; rw = RD[i, 3] or 5 if RT is not None else 5; k = np.array(T.query_ball_point((cx, cy), 1.4), int); t = h[k][(h[k] > .9) & (h[k] < 2.6)]; hm = float(np.percentile(t, 92)) if len(t) > 25 else 0
+            out['car'].append([round(cx, 2), round(cy, 2), round(gz1(cx, cy), 2), round(float(np.degrees(a)), 1), round(float(l), 2), round(float(w), 2), round(hm, 2), [int(v) for v in c], int(d < min(.30 * rw, 2.6) and da < .3 and rw > 3.4)])
+    cars = np.float64([[c[0], c[1]] for c in out['car']] or [[-1e9, -1e9]]); CT = cKDTree(cars)
+    # ---- 日よけのうち、車（バンやバス）でないもの
+    PA, out['para'] = out['para'], []
+    for x, y, l, w, a, hm, q, low in PA:
+        if not inn(x, y) or CT.query((x, y))[0] < 1.5: continue
+        br = q.sum(1); c = np.median(q[br >= np.percentile(br, 40)], 0); out['para'].append([round(x, 2), round(y, 2), round(gz1(x, y), 2), round(float(np.degrees(a)), 1), round(l, 2), round(w, 2), round(float(hm), 2), [int(v) for v in c]])
+    # ---- 街灯: 市の位置 + LiDAR の柱と先端
+    K = lamps(); K = K[(K[:, 0] >= X) & (K[:, 0] < X + 250) & (K[:, 1] >= Y) & (K[:, 1] < Y + 250)]; done = []
+    for x, y in K:
+        if done and min(np.hypot(q[0] - x, q[1] - y) for q in done) < .8: continue
+        done.append((x, y)); w = wall(x, y); z = gz1(x, y); j = np.array(T.query_ball_point((x, y), 2.6), int) if T else np.array([], int); j = j[(h[j] > 2.6) & (h[j] < 14)]
+        if len(j) >= 3 and w > .7:
+            top = np.percentile(h[j], 96); hd = j[h[j] > top - .7]; c = np.median(P[hd, :2], 0); d = c - (x, y); d = d if np.hypot(*d) > .35 else d * 0; out['lamp'].append([round(x, 2), round(y, 2), round(z, 2), round(float(top), 2), round(float(d[0]), 2), round(float(d[1]), 2), 0, 0])
+        elif w < 1.6: iy, ix = np.gradient(cv2.GaussianBlur(dw.astype(np.float32), (0, 0), 2)[max(0, int((Y + 250 + m - y) / .25) - 3):int((Y + 250 + m - y) / .25) + 4, max(0, int((x - X + m) / .25) - 3):int((x - X + m) / .25) + 4]); a = np.arctan2(-iy.mean(), ix.mean()); hh = float(np.clip(np.median(h[j]), 3.6, 7.5)) if len(j) >= 3 else 5.2; out['lamp'].append([round(x, 2), round(y, 2), round(z, 2), round(hh, 2), 0, 0, 1, round(float(np.degrees(a)), 1)])
+        else: out['lamp'].append([round(x, 2), round(y, 2), round(z, 2), 5.0 if w < 6 else 7.0, 0, 0, 0, 0])
+    L0 = [q for q in out['lamp'] if q[6] == 0]; L1 = [q for q in out['lamp'] if q[6] == 1]; seen = set(); G = []
+    for i, q in enumerate(L0):
+        if i in seen: continue
+        gr = [k for k, p in enumerate(L0) if k not in seen and np.hypot(p[0] - q[0], p[1] - q[1]) < 6.2]; e = np.float64([[L0[k][0] + L0[k][4], L0[k][1] + L0[k][5]] for k in gr]); c = np.median(e, 0); gr = [k for k in gr if np.hypot(L0[k][0] - c[0], L0[k][1] - c[1]) < 3.6]
+        if len(gr) >= 3 and i in gr: seen |= set(gr); f = np.mean([L0[k][:3] for k in gr], 0); G.append([round(f[0], 2), round(f[1], 2), round(f[2], 2), round(float(np.median([L0[k][3] for k in gr])), 2), len(gr), 0, 2, 0])
+        else: seen.add(i); G.append(q)
+    out['lamp'] = G + L1
+    # ---- 車止め: ごく小さく低い塊が、列になっているもの
+    C = []
+    for c in label((h > .22) & (h < 1.6) & ~used, 0):
+        q = P[c]; e = np.ptp(q[:, :2], axis=0).max(); hm = h[c].max(); x, y = np.median(q[:, :2], 0)
+        if e > .42 or not .35 < hm < 1.35 or CT.query((x, y))[0] < 2.4 or wall(x, y) < .4: continue
+        if (h[np.array(T.query_ball_point((x, y), .4))] > 1.45).any(): continue
+        C.append((x, y, hm))
+    if len(C) > 4:
+        A = np.float64(C); t = cKDTree(A[:, :2]); good = {}
+        for i in range(len(A)):
+            for j in t.query_ball_point(A[i, :2], 2.9):
+                v = A[j, :2] - A[i, :2]; d = np.hypot(*v)
+                if d < 1.0: continue
+                ch = [i, j]; miss = 0; p, q = A[j, :2], v
+                while len(ch) < 40 and miss < 2:
+                    e, k = t.query(p + q)
+                    if e < .16 + .10 * miss and k not in ch: q = .7 * q + .3 * (A[k, :2] - p) / (miss + 1) if miss == 0 else q; p = A[k, :2]; ch.append(k); miss = 0
+                    else: p = p + q; miss += 1; ch.append(-1)
+                while ch[-1] == -1: ch.pop()
+                n_ = sum(k >= 0 for k in ch)
+                if n_ >= 5 and n_ / len(ch) > .74:
+                    for q_, k in enumerate(ch):
+                        if k >= 0: good[k] = max(good.get(k, 0), n_)
+        for k in good:
+            x, y, hm = A[k]
+            if inn(x, y): out['post'].append([round(x, 2), round(y, 2), round(gz1(x, y), 2), round(float(np.clip(max(hm, np.median(A[list(good), 2])), .7, 1.15)), 2)])
+    # ---- ベンチなど
+    K = osm(); K = K[(K[:, 0] >= X) & (K[:, 0] < X + 250) & (K[:, 1] >= Y) & (K[:, 1] < Y + 250)]
+    for x, y, k, d in K:
+        k = KIND[int(k)]
+        if k in ('cafe', 'crossing'): continue
+        w = wall(x, y); a = d
+        if a < 0 and RT is not None: q, i = RT.query((x, y)); t = np.arctan2(RD[i, 1] - y, RD[i, 0] - x); a = (90 - np.degrees(RD[i, 2] + (np.pi / 2 if np.sin(t - RD[i, 2]) > 0 else -np.pi / 2))) % 360
+        out['item'].append([k, round(x, 2), round(y, 2), round(gz1(x, y), 2), round(float(a))])
+    return out
+
+def run(a):
+    X, Y = a; p = f'{OUT}/prop/{X}_{Y}.json'
+    if os.path.exists(p): return a, 0
+    t = time.time(); o = cell(X, Y); json.dump(o, open(p + '.tmp', 'w'), separators=(',', ':')); os.replace(p + '.tmp', p); return a, {k: len(v) for k, v in o.items()}, round(time.time() - t, 1)
+
+if __name__ == '__main__':
+    from multiprocessing import Pool
+    os.makedirs(OUT + '/prop', exist_ok=True); lamps(); osm(); roads(); L = [tuple(map(int, a.split(','))) for a in sys.argv[2:]]
+    with Pool(int(sys.argv[1])) as p:
+        for r in p.imap_unordered(run, L): print(*r, flush=True)

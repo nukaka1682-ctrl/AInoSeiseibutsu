@@ -42,7 +42,7 @@ void main() {
   c = toLin(c); float ao = 1.;
   if (vK == 0) {                                          // 地面: 近くでは舗装の粒を足す
     float w = clamp(1.15 - d / 22., 0., 1.); if (w > 0.) { vec2 p = vW.xz; float g = vn(p * 170.) * .5 + vn(p * 61.) * .3 + vn(p * 23.) * .2, fine = clamp(1.5 - d / 5., 0., 1.); c *= 1. + w * (g - .5) * mix(.35, .75, fine); }
-    ao = .18 + .82 * a.r; }
+    ao = .34 + .66 * a.r; }
   else if (vK == 4) ao = .55; else ao = .95;
   float nl = max(dot(n, uSunDir), 0.), s = nl > 0. ? shadowAt(vW, n) : 0.; vec3 L = uSunCol * nl * s + ambient(n, ao); if (vK == 0) L += vec3(1., .72, .42) * a.g * 2.2 * uNight; oC = done(c * L, vW); }`,
   { uMap: f(map), uMap2: f(map2), uMix: f(map ? 1 : 0), uAux: f(aux), uO: { value: new T.Vector2(o[0], o[1]) } });

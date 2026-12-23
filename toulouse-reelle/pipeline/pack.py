@@ -275,11 +275,28 @@ def flat_top(a, f):
     G = cv2.resize(np.clip(G, -1.2, 1.6), (a.shape[1], a.shape[0]), interpolation=cv2.INTER_LINEAR); return np.clip(T.soft_clip((a.astype(np.float32) + 6) * np.exp(G) - 6), 0, 255).astype(np.uint8)
 
 # ---------------------------------------------------------------- 書き出し
+def trees(t):
+    """タイルの木（trees.py の出力）。位置は cm"""
+    X = int((t[0] * TS + E0) // 250 * 250); Y = int((t[1] * TS + N0) // 250 * 250); p = f'{OUT}/tree/{X}_{Y}.json'; x0, y0 = t[0] * TS + E0, t[1] * TS + N0
+    if not os.path.exists(p): return []
+    r = []
+    for k, x, y, z, h, d, vs, lo, D, ids, c in json.load(open(p)):
+        if not (x0 <= x < x0 + TS and y0 <= y < y0 + TS): continue
+        r.append([k, round((x - x0) * 100), round((y - y0) * 100), round((z - H0) * 100), round(h * 10), d, vs, [round(lo[0] * vs - x0 * 100), round(lo[1] * vs - y0 * 100), round(lo[2] * vs - H0 * 100)], D, ids, c])
+    return r
+
+def props(t):
+    """タイルの小物（props.py の出力）。位置は cm、角度は度"""
+    X = int((t[0] * TS + E0) // 250 * 250); Y = int((t[1] * TS + N0) // 250 * 250); p = f'{OUT}/prop/{X}_{Y}.json'; x0, y0 = t[0] * TS + E0, t[1] * TS + N0
+    if not os.path.exists(p): return None
+    J = json.load(open(p)); inn = lambda x, y: x0 <= x < x0 + TS and y0 <= y < y0 + TS; c = lambda x, y, z: [round((x - x0) * 100), round((y - y0) * 100), round((z - H0) * 100)]; r = lambda v, k=100: round(v * k)
+    return dict(c=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5]), r(q[6]), *q[7]] for q in J['car'] if inn(*q[:2]) and not q[8]], l=[c(*q[:3]) + [r(q[3]), r(q[4]), r(q[5]), q[6], round(q[7])] for q in J['lamp'] if inn(*q[:2])], b=[c(*q[:3]) + [r(q[3])] for q in J['post'] if inn(*q[:2])], p=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5]), r(q[6]), *q[7]] for q in J['para'] if inn(*q[:2])], i=[[q[0]] + c(*q[1:4]) + [q[4]] for q in J['item'] if inn(*q[1:3])])
+
 def write_cell(a):
     X, Y, out, q = a; t0 = time.time(); os.makedirs(out, exist_ok=True); tl, B, W, C = cell_walls(X, Y); st = []
     for i in range(int((X - E0) // TS), int((X - E0) // TS) + 2):
         for j in range(int((Y - N0) // TS), int((Y - N0) // TS) + 2):
-            t = (i, j); d = tl.get(t, dict(sheets=[], w=[], g=None)); x0, y0 = i * TS + E0, j * TS + N0; ft = foot_mask(x0 - 8, y0 - 8, x0 + TS + 8, y0 + TS + 8, .5, B); ter, z = terrain(t, ft); J = dict(v=1, o=[i * TS, j * TS], sh=len(d['sheets']), w=d['w'], g=d['g'], r=roofs(t, B, W), e=eaves(t, B, W), t=ter, c=outlines(t, B)); sv, rh = aux_map(x0, y0, x0 + TS, y0 + TS); J['h'] = dict(n=126, d=M.delta(C100(z[::1, ::1][np.ix_(np.round(np.arange(126) * 256 / 125).astype(int), np.round(np.arange(126) * 256 / 125).astype(int))]).reshape(-1, 1))); n = f'{out}/{i}_{j}'; sz = 0; cv2.imwrite(n + '_a.png', np.dstack([np.clip(rh * 5, 0, 255), np.zeros_like(sv), np.clip(sv * 255, 0, 255)]).astype(np.uint8))
+            t = (i, j); d = tl.get(t, dict(sheets=[], w=[], g=None)); x0, y0 = i * TS + E0, j * TS + N0; ft = foot_mask(x0 - 8, y0 - 8, x0 + TS + 8, y0 + TS + 8, .5, B); ter, z = terrain(t, ft); J = dict(v=1, o=[i * TS, j * TS], sh=len(d['sheets']), w=d['w'], g=d['g'], r=roofs(t, B, W), e=eaves(t, B, W), t=ter, tr=trees(t), pr=props(t), c=outlines(t, B)); sv, rh = aux_map(x0, y0, x0 + TS, y0 + TS); J['h'] = dict(n=126, d=M.delta(C100(z[::1, ::1][np.ix_(np.round(np.arange(126) * 256 / 125).astype(int), np.round(np.arange(126) * 256 / 125).astype(int))]).reshape(-1, 1))); n = f'{out}/{i}_{j}'; sz = 0; cv2.imwrite(n + '_a.png', np.dstack([np.clip(rh * 5, 0, 255), np.zeros_like(sv), np.clip(sv * 255, 0, 255)]).astype(np.uint8))
             for k, s in enumerate(d['sheets']):
                 cv2.imwrite(f'{n}_w{k}.webp', s, [cv2.IMWRITE_WEBP_QUALITY, q]); sz += os.path.getsize(f'{n}_w{k}.webp')
             tp = top_tex(t, B); cv2.imwrite(f'{n}_t.webp', tp, [cv2.IMWRITE_WEBP_QUALITY, q]); s2 = os.path.getsize(f'{n}_t.webp')
