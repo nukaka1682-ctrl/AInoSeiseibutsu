@@ -103,6 +103,22 @@ def cuts():
     """護岸の壁を作らない所（通り抜けの口）"""
     return [sg.Polygon([f['a'] + f['d'] * h[0, 0] + f['n'] * 1.5, f['a'] + f['d'] * h[-1, 0] + f['n'] * 1.5, f['a'] + f['d'] * h[-1, 0] - f['n'] * 1.5, f['a'] + f['d'] * h[0, 0] - f['n'] * 1.5]) for q in T for f in q['face'] for h in f['hole']]
 
+_F = None
+def floors():
+    """通り抜けの地面 [(多角形, 両端の点 (2,2), 高さ (2,))]。橋の下は点群に地面が無いので、口の外の地面を両側から結ぶ"""
+    global _F
+    if _F is None:
+        _F = []
+        for q in T:
+            for i, a, j, b in q['link']:
+                m = []; c = []; z = []
+                for f, h in ((q['face'][i], q['face'][i]['hole'][a]), (q['face'][j], q['face'][j]['hole'][b])):
+                    u0, u1 = h[0, 0], h[-1, 0]; m.append((f['a'] + f['d'] * (u0 - .15) + f['n'] * .3, f['a'] + f['d'] * (u1 + .15) + f['n'] * .3)); c.append(f['a'] + f['d'] * (u0 + u1) / 2)
+                    P = np.array([f['a'] + f['d'] * (u0 + (u1 - u0) * s) + f['n'] * o for s in np.linspace(.2, .8, 7) for o in (1., 1.75, 2.5, 3.25)]); w = (math.floor(P[:, 0].min() + E0) - 1, math.floor(P[:, 1].min() + N0) - 1, math.ceil(P[:, 0].max() + E0) + 1, math.ceil(P[:, 1].max() + N0) + 1); g = ras_window('gnd', *w); v = g[((w[3] - P[:, 1] - N0) / .5).astype(int).clip(0, g.shape[0] - 1), ((P[:, 0] + E0 - w[0]) / .5).astype(int).clip(0, g.shape[1] - 1)]; v = v[np.isfinite(v)]; z.append(float(np.median(v)) - H0 if len(v) > 3 else None)
+                z = [z[0] if z[0] is not None else z[1], z[1] if z[1] is not None else z[0]]
+                if z[0] is not None: _F.append((sg.Polygon([m[0][0], m[0][1], m[1][0], m[1][1]]).buffer(0), np.array(c), np.array(z)))
+    return _F
+
 def solid(bx):
     """穴の中の天井と側面 [(V (4,3), 横, 高さ, 種類)] と、内側の壁の当たり [(x0, y0, x1, y1, z)]"""
     R = []; GD = []

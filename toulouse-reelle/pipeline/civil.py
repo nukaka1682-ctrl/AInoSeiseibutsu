@@ -408,6 +408,11 @@ def shape_ground(XX, YY, z, cut=.5, phys=False):
         ds = distance_transform_edt(wm > 0).astype(np.float32) * .5; u = ((XX + E0 - c[0]) / .5 - .5).astype(np.float32); v = ((c[3] - YY - N0) / .5 - .5).astype(np.float32); f = lambda A: cv2.remap(A.astype(np.float32), u, v, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE); k = f(wm) > .5; w = f(nn_fill(wz)) - H0; z = np.where(k, np.minimum(z, w - np.minimum(.25 + f(ds) * .45, 1.3)), z); wet = k
     W = near_walls(x0, y0, x1, y1)
     if W: D, U, L = wall_field(XX, YY, W); n = np.abs(D) < 1.95; z = np.where(n & (D >= cut), U, np.where(n & (D < cut), np.minimum(L, np.where(D < 0, z + .4, 1e3)), z))
+    import arches as AR
+    for g, c, h in AR.floors():                                                               # 橋の下の通り抜け
+        a = g.bounds
+        if a[0] > x1 or a[2] < x0 or a[1] > y1 or a[3] < y0: continue
+        k = shapely.contains_xy(g, XX, YY); d = c[1] - c[0]; t = np.clip(((XX - c[0][0]) * d[0] + (YY - c[0][1]) * d[1]) / (d @ d), 0, 1); z = np.where(k, h[0] + (h[1] - h[0]) * t, z)
     return z, under, wet
 
 def shelves(x0, y0, x1, y1, wd=2.0):

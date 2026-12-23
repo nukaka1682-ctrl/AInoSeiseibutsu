@@ -268,6 +268,18 @@ def kerb_runs(t):
             i = j + 1
     return R
 
+def near_ground(R, zg, tol=.5):
+    """縁石の線のうち、地面からはなれた所（上を渡る橋の縁石など）を外す"""
+    O = []
+    for P, N, zl, zh in R:
+        ok = np.abs((zl + zh) / 2 - zg(P[:, 0], P[:, 1])) < tol; i = 0
+        while i < len(P):
+            j = i
+            while j + 1 < len(P) and ok[i] and ok[j + 1]: j += 1
+            if ok[i] and j > i: O.append((P[i:j + 1], N[i:j + 1], zl[i:j + 1], zh[i:j + 1]))
+            i = j + 1
+    return O
+
 def kerb_mesh(V, R, smp):
     """縁石の線にそって頂点を入れ直す。V: 地面の頂点（m）。戻り値は新しい頂点と三角形"""
     from scipy.spatial import cKDTree, Delaunay
@@ -286,7 +298,7 @@ def terrain(t, foot, inside=None):
     x0, y0 = t[0] * TS + E0, t[1] * TS + N0; m = 8; g = F.fill_nan(ras_window('gnd', x0 - m, y0 - m, x0 + TS + m, y0 + TS + m)).astype(np.float32); fb = cv2.resize(foot.astype(np.float32), (g.shape[1], g.shape[0]), interpolation=cv2.INTER_AREA) if foot is not None else np.zeros_like(g); in_b = fb > .95; s = smooth_ground(g, in_b); wt = (~in_b).astype(np.float32); lo = cv2.GaussianBlur(s * wt, (0, 0), 6) / np.maximum(cv2.GaussianBlur(wt, (0, 0), 6), 1e-3); s = np.where(cv2.erode(in_b.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0, np.where(wt.sum() > 0, lo, s) - .1, s)
     n = 257; k = np.arange(n) / (n - 1) * TS; X, Y = np.meshgrid(k, k); smp = lambda X, Y: cv2.remap(s.astype(np.float32), ((X + m) / .5 - .5).astype(np.float32), ((TS + m - Y) / .5 - .5).astype(np.float32), cv2.INTER_LINEAR) - H0
     z, _, _ = CV.shape_ground(X + t[0] * TS, Y + t[1] * TS, smp(X, Y)); z = z.astype(np.float32); k1 = np.arange(126.) / 125 * TS; X1, Y1 = np.meshgrid(k1, k1); zp, un, we = CV.shape_ground(X1 + t[0] * TS, Y1 + t[1] * TS, smp(X1, Y1), cut=1.6)       # 走る計算用（壁ぎわは下の段の高さ）
-    P, I = M.rtin(z, .05); V = np.c_[P * TS / (n - 1), z[P[:, 1], P[:, 0]]]; G = Geo(); KR = kerb_runs(t)
+    P, I = M.rtin(z, .05); V = np.c_[P * TS / (n - 1), z[P[:, 1], P[:, 0]]]; G = Geo(); KR = near_ground(kerb_runs(t), lambda a, b: CV.shape_ground(a[None] + t[0] * TS, b[None] + t[1] * TS, smp(a[None], b[None]))[0][0])
     if KR: V, I = kerb_mesh(V, KR, lambda a, b: CV.shape_ground(a[None] + t[0] * TS, b[None] + t[1] * TS, smp(a[None], b[None]))[0][0])
     # 建物の中にすっぽり入る三角形は見えないので捨てる
     er = cv2.erode(in_b.astype(np.uint8), np.ones((3, 3), np.uint8)); q = lambda p: er[np.clip(((TS + m - p[:, 1]) / .5).astype(int), 0, er.shape[0] - 1), np.clip(((p[:, 0] + m) / .5).astype(int), 0, er.shape[1] - 1)] > 0; T3 = V[I][:, :, :2]; ins = np.ones(len(I), bool)

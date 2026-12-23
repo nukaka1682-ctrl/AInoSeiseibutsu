@@ -149,7 +149,10 @@ def cell(X, Y, V=None):
                 q = (np.floor((u + l / 2) / su).clip(0, nu - 1) == i) & (np.floor((v + w / 2) / sv).clip(0, nv - 1) == k); A = len(np.unique(np.floor(np.c_[u[q], v[q]] / .25), axis=0)) * .0625 / (su * sv)
                 if A < .34: continue
                 uu, vv = -l / 2 + (i + .5) * su, -w / 2 + (k + .5) * sv; px, py = x + uu * np.cos(a) - vv * np.sin(a), y + uu * np.sin(a) + vv * np.cos(a); used[c[q]] = True
-                if (CF is None or CF.query((px, py))[0] > 16) and not any(shapely.contains_xy(g, px, py) for g in TE): continue
+                if not any(shapely.contains_xy(g, px, py) for g in TE):
+                    if CF is None or CF.query((px, py))[0] > 16: continue
+                    if RT is not None: d_, j_ = RT.query((px, py)); d_ = d_ if RD[j_, 3] > 0 else 9.
+                    if RT is not None and d_ < RD[j_, 3] / 2 - .4: continue                      # 車道の真ん中にある物は、車か列車
                 j = np.array(T.query_ball_point((px, py), min(su, sv) / 2)); low = (h[j] < 1.6).mean() if len(j) else 0
                 if low < .6: out['para'].append([px, py, su, sv, a, np.median(h[c[q]]), col(px, py, a, su * .7, sv * .7), low])
     LOT = [q for q in lots() if q.distance(shapely.geometry.Point(X + 125, Y + 125)) < 180]

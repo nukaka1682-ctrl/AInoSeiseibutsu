@@ -172,7 +172,10 @@ def pave_chroma(V, cl, ft):
     for v in V:
         L = v['L']; c = L - L.mean(-1, keepdims=True); ok = v['ok'].astype(np.float32); r = v['r'].astype(np.float32); m = (ok > .6) & (v['lb'] == 0) & (r < 7.5)
         if m.sum() < 50: continue
-        q = ok * np.isin(v['lb'], (0, 1, 9)) / (1 + (r / 6) ** 2) ** 2 * (1.3 if v['X'] else .8); q = q * (.35 if v['t'][:4] < '2022' else 1.) * (1 - .6 * v['m'].astype(np.float32) if 'm' in v else 1.); U.append((v, (c - np.median(c[m], 0)) * CK.get(v['k'], .8), q))
+        q = ok * np.isin(v['lb'], (0, 1, 9)) / (1 + (r / 6) ** 2) ** 2 * (1.3 if v['X'] else .8); q = q * (.35 if v['t'][:4] < '2022' else 1.) * (1 - .6 * v['m'].astype(np.float32) if 'm' in v else 1.); ref = np.median(c[m], 0)
+        if 'm' in v:                                                                         # 日なたと日かげは、それぞれの車道の色とくらべる（影を直した残りの青み・黄みを、舗装の色と取りちがえない）
+            z = v['m'].astype(np.float32); a, b = m & (z < .3), m & (z > .7); na, nb = a.sum() > 40, b.sum() > 40; ra = np.median(c[a], 0) if na else ref; rb = np.median(c[b], 0) if nb else ref; ref = ra * (1 - z[..., None]) + rb * z[..., None]; q = q * ((1. if na else .2) * (1 - z) + (1. if nb else .2) * z)
+        U.append((v, (c - ref) * CK.get(v['k'], .8), q))
     mu = None
     for it in range(3):
         s = np.zeros((N, N, 3), np.float32); w = np.zeros((N, N), np.float32)
@@ -281,6 +284,18 @@ def change(p, h, mp, mh, mx, cx):
         return best, np.clip(wv * 1.5, 0, 1)
     r1, c1 = resid(p['Lc'], vp, h['Lc'], vh, 1.2, .6); r2, c2 = resid(mx, vx, p['Lc'], vp, 1., 1.); r3, c3 = resid(mx, vx, h['Lc'], vh, 1., .4); k = np.minimum(c2, c3); a = np.clip((r1 - .055) / .03, 0, 1) * np.clip(c1 * 2, 0, 1); b = np.clip((r2 - r3) / .02 + .3, 0, 1) * np.clip((r2 - .045) / .02, 0, 1); return np.clip(gb((a * (1 - k) + b * k).astype(np.float32), .75 / RL) * 1.3, 0, 1)
 
+def shades(X, Y, mp=None, mh=None, ft=None):
+    """カフェのテラスで隠れた地面 0〜1: 点群の日よけ（ghosts.py）と、別の日の航空写真 2 枚のどちらでも物が見える所（カフェのそばの、車道の外）"""
+    import ghosts as GH, props as PR; o = np.zeros((N, N), np.float32); px = lambda x, y: (int((x - X + MG) / RL), int((Y + 250 + MG - y) / RL))
+    for g in GH.terraces(X, Y, MG):
+        for q in getattr(g.buffer(.9), 'geoms', [g.buffer(.9)]): c = np.asarray(q.exterior.coords); cv2.fillPoly(o, [np.round(np.c_[(c[:, 0] - X + MG) / RL, (Y + 250 + MG - c[:, 1]) / RL]).astype(np.int32)], 1.)
+    if mp is not None:
+        C = PR.osm(); C = C[(C[:, 2] == PR.KIND.index('cafe')) & (np.abs(C[:, 0] - X - 125) < 160) & (np.abs(C[:, 1] - Y - 125) < 160)]; z = np.zeros((N, N), np.uint8); R = PR.roads(); R = R[(np.abs(R[:, 0] - X - 125) < 160) & (np.abs(R[:, 1] - Y - 125) < 160) & (R[:, 3] > 0)]
+        for x, y in C[:, :2]: cv2.circle(z, px(x, y), int(14 / RL), 1, -1)
+        for x, y, a, w, _ in R: cv2.circle(z, px(x, y), max(2, int((w / 2 + .3) / RL)), 0, -1)
+        k = (np.minimum(mp, mh) > .5) & (z > 0) & (cv2.dilate(ft.astype(np.uint8), np.ones((3, 3), np.uint8)) == 0); k = cv2.morphologyEx(k.astype(np.uint8), cv2.MORPH_OPEN, cv2.getStructuringElement(2, (5, 5))); n, lb, st, _ = cv2.connectedComponentsWithStats(k, connectivity=8); g = st[:, 4] * RL * RL > 3; g[0] = False; o = np.maximum(o, cv2.dilate(g[lb].astype(np.uint8), cv2.getStructuringElement(2, (5, 5))).astype(np.float32))
+    return o
+
 _so = None
 def fill_holes(img, guide, hole, src, gw=2., levels=5, iters=4, seed=7):
     """img (float32 h,w,3)。戻り値: 各画素の写し元 (h,w) と絵"""
@@ -333,8 +348,8 @@ def cell(X, Y, n, dbg=None):
     t0 = time.time(); B, _, _ = FR.charts_of(X, Y); P = F.poses(); c = P['C']; M = PL.panos(); k = np.nonzero((np.abs(c[:, 0] + E0 - X - 125) < 138) & (np.abs(c[:, 1] + N0 - Y - 125) < 138) & P['use'])[0]
     x0, y1 = X - MG - E0, Y + 250 + MG - N0; S = geometry(X, Y, B); ft = S['ft'] > 0; G['S'] = S
     with ThreadPoolExecutor(8) as ex, Pool(n, init, (X, Y)) as pool:
-        fu = [ex.submit(PL.get_pano, M['M'][M['idx'][P['ids'][i]]], 'sd') for i in k]; fv = pool.map_async(one_low, k.tolist(), chunksize=4); p = aerial('pcrs', X, Y, S); h = aerial('hr', X, Y, S); import cars as CS; mk_ = lambda q, k: cv2.dilate(CS.mask(k, X, Y, q, S).astype(np.float32), np.ones((3, 3), np.uint8)); mp, mh = mk_(p, 'pcrs'), mk_(h, 'hr'); R, wr, tp, th, bgm = reference(p, h, mp, mh); V = [v for v in fv.get() if v is not None]; t1 = time.time()
-        for v in V: v['L'] = np.log(v['a'].astype(np.float32) + 6); v['c'] = int(round((v['x0'] - x0) / RL)); v['r0'] = int(round((y1 - v['y1']) / RL)); c0, r0, nn = v['c'], v['r0'], v['n']; a0, a1, e0, e1 = max(0, c0), min(N, c0 + nn), max(0, r0), min(N, r0 + nn); v['sg'] = np.s_[e0:e1, a0:a1]; v['sl'] = np.s_[e0 - r0:e1 - r0, a0 - c0:a1 - c0]
+        fu = [ex.submit(PL.get_pano, M['M'][M['idx'][P['ids'][i]]], 'sd') for i in k]; fv = pool.map_async(one_low, k.tolist(), chunksize=4); p = aerial('pcrs', X, Y, S); h = aerial('hr', X, Y, S); import cars as CS; mk_ = lambda q, k: cv2.dilate(CS.mask(k, X, Y, q, S).astype(np.float32), np.ones((3, 3), np.uint8)); mp, mh = mk_(p, 'pcrs'), mk_(h, 'hr'); el_ = cv2.getStructuringElement(2, (5, 5)); mh = np.maximum(mh, cv2.dilate(cv2.morphologyEx((h['a'].min(-1) > 226).astype(np.uint8), cv2.MORPH_OPEN, el_), el_)); te = shades(X, Y, mp, mh, ft); mp, mh = np.maximum(mp, te), np.maximum(mh, te); R, wr, tp, th, bgm = reference(p, h, mp, mh); V = [v for v in fv.get() if v is not None]; t1 = time.time()
+        for v in V: v['L'] = np.log(v['a'].astype(np.float32) + 6); v['c'] = int(round((v['x0'] - x0) / RL)); v['r0'] = int(round((y1 - v['y1']) / RL)); c0, r0, nn = v['c'], v['r0'], v['n']; a0, a1, e0, e1 = max(0, c0), min(N, c0 + nn), max(0, r0), min(N, r0 + nn); v['sg'] = np.s_[e0:e1, a0:a1]; v['sl'] = np.s_[e0 - r0:e1 - r0, a0 - c0:a1 - c0]; v['ok'][v['sl']][te[v['sg']] > .3] = 0
         V = [v for v in V if (v['ok'] > .5).sum() > 40 and v['sg'][0].stop > v['sg'][0].start and v['sg'][1].stop > v['sg'][1].start]; nv = len(V)
         # 撮影車の写真の影: 日なたと日かげの差を、撮った日時ごとに求めて消す（くもりの日は何もしない）
         gr = {}
@@ -399,7 +414,7 @@ def cell(X, Y, n, dbg=None):
             for q, l in enumerate((0, 1, 9)): vt[q][v['sg']] += (v['lb'][v['sl']] == l) * v['ok'][v['sl']]
         kd = np.where(vt.sum(0) > .3, vt.argmax(0) + 1, 0).astype(np.uint8); del vt
         if In is not None: kd = classes(X, Y, kd, In, p, h)
-        pc, pk_ = pave_chroma(V, kd, ft); ch = lambda a: a - a.mean(-1, keepdims=True); rw = ((kd == 1) * wr).astype(np.float32) + 1e-5; cr = nblur(ch(R), rw, 10 / RL)[0]; d = cr + pc - ch(RF); d = np.sign(d) * np.maximum(np.abs(d) - .02, 0) * (1 - .35 * free * (np.abs(d).max(-1, keepdims=True) < .10)); RF = RF + d * gb(np.where((kd == 3) | ft, 0, pk_).astype(np.float32), 1.)[..., None]
+        pc, pk_ = pave_chroma(V, kd, ft); ch = lambda a: a - a.mean(-1, keepdims=True); rw = ((kd == 1) * wr).astype(np.float32) + 1e-5; cr = nblur(ch(R), rw, 10 / RL)[0]; d = cr + pc - ch(RF); d = np.sign(d) * np.maximum(np.abs(d) - .02, 0) * (1 - .35 * free * (np.abs(d).max(-1, keepdims=True) < .10)); ds_ = gb(d.astype(np.float32), 2.); dn_ = np.abs(ds_ @ np.float32([-1, 2, -1])) / 6 ** .5 / (np.linalg.norm(ds_, axis=-1) + 1e-4); d = d * (1 - free * (1 - np.clip((dn_ - .15) / .2, 0, 1))[..., None]); RF = RF + d * gb(np.where((kd == 3) | ft, 0, pk_).astype(np.float32), 1.)[..., None]
         have = np.maximum(wr, gb(wm, SL)); hp = lambda L, m: nblur(L, m, .7)[0] - nblur(L, m, 3.)[0]; hm = hp(mu, wm + 1e-3); dif = lambda L, m, r: cv2.blur(np.abs(hp(L, m + 1e-3) - r).max(-1), (5, 5))
         # それぞれの写真の「悪さ」
         def field(q, t):
@@ -478,7 +493,7 @@ def cell(X, Y, n, dbg=None):
     im = im[GH:GH + NH, GH:GH + NH]
     q = int(MG / RL); cl = kd[q:-q, q:-q]
     if os.environ.get('GRAW'): cv2.imwrite(p_ + '_r.webp', im, [cv2.IMWRITE_WEBP_QUALITY, 95]); np.savez_compressed(p_ + '_r.npz', ap=(np.clip(ap, 0, 1) * 255).astype(np.uint8), ft=ft[q:-q, q:-q])
-    im = clean(im, ft[q:-q, q:-q], cl, ap, None, (lab == -3)[q:-q, q:-q]); im = recolor(im, cl, (S['ft'] > 0)[q:-q, q:-q], (cr + pc)[q:-q, q:-q], gb(pk_, 1.)[q:-q, q:-q]); im = tuck(im, (S['ft'] > 0)[q:-q, q:-q]); cv2.imwrite(p_ + '.tmp.webp', im, [cv2.IMWRITE_WEBP_QUALITY, 92]); os.replace(p_ + '.tmp.webp', p_ + '.webp'); cv2.imwrite(p_ + '_c.png', cl); cv2.imwrite(p_ + '_s.png', np.where(lab >= 0, 4, lab + 4).astype(np.uint8)[q:-q, q:-q]); fr = ~ft; st = [round(float((lab[fr] == j).mean()), 2) for j in (-2, -3, -1)]
+    im = clean(im, ft[q:-q, q:-q], cl, ap, None, (lab == -3)[q:-q, q:-q]); im = recolor(im, cl, (S['ft'] > 0)[q:-q, q:-q], ch(RF)[q:-q, q:-q], gb(pk_, 1.)[q:-q, q:-q]); im = tuck(im, (S['ft'] > 0)[q:-q, q:-q]); cv2.imwrite(p_ + '.tmp.webp', im, [cv2.IMWRITE_WEBP_QUALITY, 92]); os.replace(p_ + '.tmp.webp', p_ + '.webp'); cv2.imwrite(p_ + '_c.png', cl); cv2.imwrite(p_ + '_s.png', np.where(lab >= 0, 4, lab + 4).astype(np.uint8)[q:-q, q:-q]); fr = ~ft; st = [round(float((lab[fr] == j).mean()), 2) for j in (-2, -3, -1)]
     # 5 cm 写真にあって、仕上げた路面にない物（車・人・日よけ）の図。B = 差、G = 木や影で分からない所
     lo = np.log(cv2.resize(im, (N - 2 * q, N - 2 * q), interpolation=cv2.INTER_AREA).astype(np.float32) + 6); df = np.abs((p['Lc'] + gp)[q:-q, q:-q] - lo).max(-1); un = (p['can'] | (p['have'] <= 0) | ft)[q:-q, q:-q]; cv2.imwrite(p_ + '_f.png', np.dstack([np.where(un, 0, np.clip(df * 200, 0, 255)), un * 255., (p['m'] * 255)[q:-q, q:-q]]).astype(np.uint8))
     print(X, Y, 'n', nv, 'pcrs/hr/hole', st, 'pano', round(float((lab[fr] >= 0).mean()), 2), 't', round(t1 - t0, 1), round(t2 - t1, 1), round(t3 - t2, 1), round(time.time() - t3, 1), 's MB', round(os.path.getsize(p_ + '.webp') / 1e6, 1), flush=True)
