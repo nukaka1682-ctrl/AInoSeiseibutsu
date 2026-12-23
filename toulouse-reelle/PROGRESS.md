@@ -72,14 +72,17 @@
 - Mosaic X の時刻は正確な UTC。日なたと日かげの明るさの比（対数）は B .45 / G .55 / R .64。
 - ポン・ヌフ: 軸の向き (.97459, .22400)、軒は 2 段（床から −.03 / −.30 / −.55 m）、東の端は川岸の通りへ向かって外へ広がる。側面の写真は 2026-05-07 の GoPro（`pontneuf_side.json` に姿勢と輪かく）。
 
-## 状態（2026-12-23 18:20 UTC）
+## 状態（2026-12-23 20:10 UTC）
 
 - [x] 1 時間ごとの自動再開 / ネットワークの許可 / 元データの取得
 - [x] 建物の形（2.5 km。5 km は `buildings.py` をあとで）
 - [x] 中心の 9 升（750 m 四方）で、姿勢 → 壁 → 地面 → 木・小物 → 表示まで通した
 - [x] ゲーム本体が通しで動く（題字・走行・人と車・地図・手帳・写真・設定）
 - [x] 地面の作り込み: 縁石（`kerbs.py` = 点群の段差 + いまの写真の境目。石の立体になる）、車止め（`posts.py`）、舗装の種類と向き（`mater.py` = OSM の surface。石畳・敷石などの模様は `web/js/detail.js` が GPU で描く）、日かげの赤い歩道の色（`ground.py` の `pave_chroma` / `recolor`）
-- [ ] 写真の向き 2.5 km 分 ← **いまここ**（`raw/poses4.log`。終わったら `touch raw/poses4.done` → `poses_retry.py 3 573886 6279052 2560` → `poses_smooth.py 3 573886 6279052 2560`）
-- [ ] 2.5 km の本番の計算: 中心の古い中間ファイル（gnd / prop / fac / sign / post / kerb の `_v` `_k` `_m`）を消してから `run_cells.py main 4 573886 6279052 2560 out/game/s25`（となりの升の地面ができてから小物・書き出しへ進む順番つき）→ `far.py 2` → `gamedata.py`・`horizon.py`・`compare.py set`
+- [x] 建物の下を通る道を本当に通れるようにする（`porches.py`、61 か所。壁に穴・天井・中の壁）、橋のアーチの下の道（`arches.py`、7 か所）、点群だけの「にせの建物」（テントの店・トラック・囲い）を消す（`ghosts.py`、写真で確認）
+- [x] テラスのパラソルを 3D に、その下の地面を写真から消す（`ground.py` の `shades`）
+- [ ] 写真の向き 2.5 km 分（`tools/poses_all.sh`。半径 1650 は終わり、2100 → 2620 の順）← **計算中**
+- [ ] 2.5 km の本番の計算 `run_cells.py main 3 573886 6279052 2560 out/game/s25`（`raw/main25.log`）← **計算中**。中心から外へ、輪ごとに進む → 終わったら `far.py 2` → `gamedata.py`・`horizon.py`・`compare.py set`・`fmt.py index`
 - [ ] 本物の写真との撮り比べ（`$WORK/tools/qa.sh` / `qa2.sh` / `street.py`）と直し
-- [ ] 公開（claude.ai のアーティファクト。1 タイル 3 ファイルに詰める）、5 km 版
+- [ ] 公開: 共有用（2.5 km）の置き場所 = claude.ai のアーティファクト `765ec557-f404-4e67-9406-212ddd2839d8`（https://claude.ai/artifact/Fcn7AFujMT9MEtH2pUGukb 、いまは自分だけに見える。中心 9 升の試作が入っている）。`site.py build out/game/s25 s 2500` → `site.py plan s` → `publish_files` を 256 個・64 MB ずつ。合計の大きさの上限は、少しずつ入れて確かめる
+- [ ] 5 km 版（自分用、別のアーティファクト）
