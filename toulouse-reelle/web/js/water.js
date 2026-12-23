@@ -3,8 +3,12 @@ import * as T from 'three';
 import { U, mk } from './mats.js';
 const f = v => ({ value: v }), un = { uRefl: f(null), uReflM: f(new T.Matrix4()), uReflY: f(0), uReflOn: f(0) };
 export const SKYF = /* glsl */`uniform sampler2D uLut, uNs; vec3 skyc(vec3 d) { float y = max(d.y, 0.); vec2 a = normalize(d.xz + 1e-5), b = normalize(uSunDir.xz + 1e-5); float az = acos(clamp(dot(a, b), -1., 1.)) / 3.14159265; return texture(uLut, vec2(az * 63. / 64. + .5 / 64., sqrt(y) * 31. / 32. + .5 / 32.)).rgb; }`;
-export const matWater = mk(/* glsl */`in vec4 position; out vec3 vW; void main() { vec4 w = modelMatrix * vec4(position.xyz, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`, SKYF + /* glsl */`in vec3 vW; uniform sampler2D uRefl; uniform mat4 uReflM; uniform float uReflY, uReflOn;
+// 遠くの水面（鏡に映した景色なし）。近くの水面と同じ色になるように、同じ式を使う
+export const WATF = SKYF + /* glsl */`
 vec2 rip(vec2 p, float k, vec2 v) { vec2 q = p * k + v * uTime; float e = 1. / 256.; float a = texture(uNs, q).r; return vec2(texture(uNs, q + vec2(e * 2., 0.)).r - a, texture(uNs, q + vec2(0., e * 2.)).r - a); }
+vec3 farWater(vec3 W, vec3 V) { vec2 p = W.xz; float gust = .45 + .9 * texture(uNs, p * .0031 + uTime * .0007).g; vec2 s = rip(p, .021, vec2(.0035, .0021)) * .55 * gust * 1.15; vec3 n = normalize(vec3(-s.x, 1., -s.y)); float c = max(dot(n, -V), .015), F = .02 + .98 * pow(1. - c, 5.); vec3 r = reflect(V, n); r.y = abs(r.y) + .004; vec3 h = normalize(uSunDir - V); float q = max(dot(n, h), 0.); return mix(vec3(.047, .053, .030) * (uSunCol * max(uSunDir.y, 0.) + uSkyUp) * (.9 + .3 * gust), skyc(normalize(r)), F) + uSunCol * (pow(q, 900.) * 14. + pow(q, 160.) * .7) * F * 6.; }
+`;
+export const matWater = mk(/* glsl */`in vec4 position; out vec3 vW; void main() { vec4 w = modelMatrix * vec4(position.xyz, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`, WATF + /* glsl */`in vec3 vW; uniform sampler2D uRefl; uniform mat4 uReflM; uniform float uReflY, uReflOn;
 void main() {
   vec3 g = normalize(cross(dFdx(vW), dFdy(vW))); if (g.y < 0.) g = -g; float fall = smoothstep(.9985, .985, g.y); vec3 V = vW - uCam; float d = length(V); V /= d; vec2 p = vW.xz; float near = clamp(1.3 - d / 90., 0., 1.), mid = clamp(1.4 - d / 420., 0., 1.);
   vec2 s = rip(p, .021, vec2(.0035, .0021)) * .55 + rip(p, .083, vec2(-.006, .009)) * .5 * mid + rip(p.yx, .31, vec2(.021, -.017)) * .42 * near; float gust = .45 + .9 * texture(uNs, p * .0031 + uTime * .0007).g; s *= gust * 1.15; vec3 n = normalize(vec3(-s.x, 1., -s.y)); n = normalize(mix(n, vec3(n.x * 4., 1., n.z * 4.), fall));

@@ -27,9 +27,9 @@ export class City {
     for (const t of this.t.values()) { const d = this.dist(t.i, t.j); if (d > this.R1 + 90) this.drop(t); else if (d > this.R0 + 70 && t.l0 === 2) this.coarse(t); }
   }
   async load(t) {
-    const b = `${this.base}/${t.k}`, live = () => this.t.get(t.k) === t, pri = () => this.dist(t.i, t.j); t.st = 1;
+    const b = `${this.base}/c${t.i >> 1}_${t.j >> 1}`, live = () => this.t.get(t.k) === t, pri = () => this.dist(t.i, t.j); t.st = 1;
     try {
-      const [g, S] = await Promise.all([this.pool.run('geo', { base: b, live }, pri), this.pool.run('strip', { url: b + '_l.webp', fmt: this.fmt, live }, pri)]); if (!live()) return; t.g = g; t.S = S.map(m => this.tex(m)); this.build(t); t.st = 2; this.sh.dirty(); for (const f of this.onTile) f(t, true); if (this.dist(t.i, t.j) < this.R0) this.fine(t);
+      const g = await this.pool.run('geo', { url: b + '.json', k: t.k, live }, pri); if (!live()) return; const S = await this.pool.run('sheets', { url: b + '.webp', L: g.l.slice(1).map((q, k) => [k, g.l[0], ...q]), fmt: this.fmt, live }, pri); if (!live()) return; t.g = g; t.S = S.map(m => this.tex(m[1])); this.build(t); t.st = 2; this.sh.dirty(); for (const f of this.onTile) f(t, true); if (this.dist(t.i, t.j) < this.R0) this.fine(t);
     } catch (e) { if (e.message !== 'stale') console.warn('tile', t.k, e.message); if (live()) { t.st = -1; setTimeout(() => { if (live()) this.t.delete(t.k); }, 5000); } }
   }
   build(t) {
@@ -39,8 +39,8 @@ export class City {
     this.scene.add(G); this.sh.scene.add(Q); G.updateMatrixWorld(true); Q.updateMatrixWorld(true);
   }
   async fine(t) {
-    t.l0 = 1; const b = `${this.base}/${t.k}`, live = () => this.t.get(t.k) === t && this.dist(t.i, t.j) < this.R0 + 70, pri = () => this.dist(t.i, t.j) + 40; t.F = []; const one = async (url, m) => { const M = await this.pool.run('tex', { url, size: this.size, fmt: this.fmt, live }, pri); if (!live()) throw new Error('stale'); const x = this.tex(M); this.gl.initTexture(x); t.F.push(x); m.material.uniforms.uMap.value = x; m.fade = 1; (this.fd ||= new Set()).add(m); };
-    try { await Promise.all([one(b + '_t.webp', t.top), ...t.W.map((m, k) => m && one(`${b}_w${k}.webp`, m))]); if (this.t.get(t.k) === t) t.l0 = 2; } catch (e) { if (this.t.get(t.k) === t) { this.coarse(t); if (e.message !== 'stale') { t.l0 = -1; console.warn('fine', t.k, e.message); } } }
+    t.l0 = 1; const live = () => this.t.get(t.k) === t && this.dist(t.i, t.j) < this.R0 + 70, pri = () => this.dist(t.i, t.j) + 40; t.F = []; const one = async ([f, L]) => { const R = await this.pool.run('sheets', { url: `${this.base}/${f}.webp`, L, size: this.size, fmt: this.fmt, live }, pri); for (const [k, M] of R) { if (!live()) throw new Error('stale'); const m = k === t.g.sh ? t.top : t.W[k]; if (!m) continue; const x = this.tex(M); this.gl.initTexture(x); t.F.push(x); m.material.uniforms.uMap.value = x; (this.fd ||= new Set()).add(m); await new Promise(r => setTimeout(r, 12)); } };
+    try { await Promise.all(t.g.f.map(one)); if (this.t.get(t.k) === t) t.l0 = 2; } catch (e) { if (this.t.get(t.k) === t) { this.coarse(t); if (e.message !== 'stale') { t.l0 = -1; console.warn('fine', t.k, e.message); } } }
   }
   coarse(t) { for (const m of [t.top, ...t.W]) if (m) { m.material.uniforms.uMix.value = 0; m.material.uniforms.uMap.value = null; this.fd?.delete(m); } for (const x of t.F || []) x.dispose(); t.F = []; t.l0 = 0; }
   drop(t) { this.t.delete(t.k); if (t.st !== 2) return; for (const f of this.onTile) f(t, false); this.coarse(t); this.scene.remove(t.grp); this.sh.scene.remove(t.shg); if (t.wm) this.water?.L.delete(t.wm); for (const g of t.geo) g.dispose(); for (const m of t.mats) m.dispose(); for (const x of t.S) x.dispose(); t.aux.dispose(); }

@@ -2,10 +2,10 @@
 使い方: python3 pack.py <並列> <出力フォルダ> <X,Y> [X,Y ...]     （X,Y は 250 m の升目の南西の角、L93）"""
 import sys, os
 for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '1')
-import json, pickle, time, math, numpy as np, cv2
+import json, pickle, time, math, base64, numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
-import facades as F, facades_run as FR, tone as T, mesh as M, civil as CV
+import facades as F, facades_run as FR, tone as T, mesh as M, civil as CV, fmt as FM
 import shapely, shapely.affinity, shapely.geometry as sg, mapbox_earcut as ec
 from scipy.ndimage import distance_transform_edt
 cv2.setNumThreads(1)
@@ -187,11 +187,12 @@ def lowq(b, ws):
     if a.get('src') != 'civ' or not a.get('quay') or 'water' not in a: return False
     v = [w['vis'].bounds[3] - w['vis'].bounds[1] for w in ws if not w['vis'].is_empty]; return (r.get('h') or 9) < 3.6 or bool(v) and max(v) < 1.9
 
+BR = sg.LineString([(-272, 10), (60, 87)])                                  # ポン・ヌフの中心の線（両はしの坂まで）
 bkey = lambda B, i: int(abs(hash((round(float(B[i]['poly'].centroid.x)), round(float(B[i]['poly'].centroid.y)))))) % 97
 def generic(gen, w, O, B, base):
     """写真のない壁: 位置 + (横 m, 高さ m) + 種類"""
     b = B[w['b']]; zg = b['rec']['zg']; k = bkey(B, w['b'])
-    if lowq(b, [w]): k = 101; zg = w['vis'].bounds[3] - .95 if not w['vis'].is_empty else zg
+    if lowq(b, [w]): k = 105 if BR.distance(sg.Point(w['q'][0][:, :2].mean(0))) < 14 else 101; zg = w['vis'].bounds[3] - .95 if not w['vis'].is_empty else zg        # ポン・ヌフのたもとの胸壁は石
     for q in polys(w['vis']):
         if q.area < .02: continue
         V, I = earcut(q.simplify(.01)); xy = np.outer(V[:, 0], w['d']) + w['n'] * float(w['q'][0][:, :2].mean(0) @ w['n']) - O; gen.add(np.c_[C100(xy), C100(V[:, 1:]), C100(V[:, :1] - w['sz'].bounds[0]), C100(V[:, 1:] - zg), np.full(len(V), k)], I)
@@ -391,15 +392,16 @@ def civil(t, gen):
     return d.out(dict(p=3)), w.out(dict(p=3)), gd
 
 def write_cell(a):
-    X, Y, out, q = a; t0 = time.time(); os.makedirs(out, exist_ok=True); tl, B, W, C = cell_walls(X, Y); st = []
-    for i in range(int((X - E0) // TS), int((X - E0) // TS) + 2):
-        for j in range(int((Y - N0) // TS), int((Y - N0) // TS) + 2):
-            t = (i, j); d = tl.get(t) or dict(sheets=[], w=[], g=Geo()); x0, y0 = i * TS + E0, j * TS + N0; ft = foot_mask(x0 - 8, y0 - 8, x0 + TS + 8, y0 + TS + 8, .5, B); ter, z, un, we = terrain(t, ft); un = cv2.erode(un.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0; dk, wa, gd = civil(t, d['g']); J = dict(d=dk, wa=wa, gd=gd, v=1, o=[i * TS, j * TS], sh=len(d['sheets']), w=d['w'], g=d['g'].out(dict(p=3, u=2, k=1)), r=roofs(t, B, W), e=eaves(t, B, W), t=ter, tr=trees(t), pr=props(t), c=outlines(t, B)); sv, rh = aux_map(x0, y0, x0 + TS, y0 + TS); J['h'] = dict(n=126, d=M.delta(C100(z).reshape(-1, 1))); n = f'{out}/{i}_{j}'; sz = 0; cv2.imwrite(n + '_a.png', np.dstack([np.clip(rh * 5, 0, 255), ((un * 128 + we * 64)[:125, :125][::-1]).astype(np.float32) + surf(t) * 8., np.clip(sv * 255, 0, 255)]).astype(np.uint8))
-            for k, s in enumerate(d['sheets']):
-                cv2.imwrite(f'{n}_w{k}.webp', s, [cv2.IMWRITE_WEBP_QUALITY, q]); sz += os.path.getsize(f'{n}_w{k}.webp')
-            tp = top_tex(t, B); cv2.imwrite(f'{n}_t.webp', tp, [cv2.IMWRITE_WEBP_QUALITY, q]); s2 = os.path.getsize(f'{n}_t.webp')
-            lo = [cv2.resize(s, (512, 512), interpolation=cv2.INTER_AREA) for s in d['sheets']] + [cv2.resize(tp, (512, 512), interpolation=cv2.INTER_AREA)]; cv2.imwrite(f'{n}_l.webp', np.hstack(lo), [cv2.IMWRITE_WEBP_QUALITY, q]); s3 = os.path.getsize(f'{n}_l.webp'); json.dump(J, open(n + '.json', 'w'), separators=(',', ':')); import gzip; s4 = len(gzip.compress(open(n + '.json', 'rb').read(), 6)); st.append((t, len(d['sheets']), sz, s2, s3, s4))
-    print(X, Y, round(time.time() - t0, 1), 's', [(a, b, *[round(v / 1e3) for v in r]) for a, b, *r in st], flush=True); return st
+    """1 升（250 m）を書き出す。書式は fmt.py"""
+    X, Y, out, q = a; t0 = time.time(); os.makedirs(out, exist_ok=True); tl, B, W, C = cell_walls(X, Y); st = []; I0, J0 = int((X - E0) // TS), int((Y - N0) // TS); TT = {}; low = []; enc = lambda im, ext, *o: cv2.imencode(ext, im, list(o))[1].tobytes()
+    for i in (I0, I0 + 1):
+        for j in (J0, J0 + 1):
+            t = (i, j); d = tl.get(t) or dict(sheets=[], w=[], g=Geo()); x0, y0 = i * TS + E0, j * TS + N0; ft = foot_mask(x0 - 8, y0 - 8, x0 + TS + 8, y0 + TS + 8, .5, B); ter, z, un, we = terrain(t, ft); un = cv2.erode(un.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0; dk, wa, gd = civil(t, d['g']); J = dict(d=dk, wa=wa, gd=gd, v=2, o=[i * TS, j * TS], sh=len(d['sheets']), w=d['w'], g=d['g'].out(dict(p=3, u=2, k=1)), r=roofs(t, B, W), e=eaves(t, B, W), t=ter, tr=trees(t), pr=props(t), c=[FM.enc(c) for c in outlines(t, B)]); sv, rh = aux_map(x0, y0, x0 + TS, y0 + TS); J['h'] = dict(n=126, d=M.delta(C100(z).reshape(-1, 1)))
+            J = FM.shorten(J); J['A'] = base64.b64encode(enc(np.dstack([np.clip(rh * 5, 0, 255), ((un * 128 + we * 64)[:125, :125][::-1]).astype(np.float32) + surf(t) * 8., np.clip(sv * 255, 0, 255)]).astype(np.uint8), '.png', cv2.IMWRITE_PNG_COMPRESSION, 9)).decode()
+            S = d['sheets'] + [top_tex(t, B)]; J['f'] = []; row = 512 * (len(low)); sz = 0; low.append(np.hstack([cv2.resize(s, (512, 512), interpolation=cv2.INTER_AREA) for s in S])); J['l'] = [512, *[[512 * k, row] for k in range(len(S))]]
+            for b in range(0, len(S), 4): n = f't{i}_{j}' + 'abcd'[b // 4].replace('a', ''); f = f'{out}/{n}.webp'; cv2.imwrite(f, np.vstack(S[b:b + 4]), [cv2.IMWRITE_WEBP_QUALITY, q]); sz += os.path.getsize(f); J['f'].append([n, [[b + k, S[b + k].shape[0], 0, sum(v.shape[0] for v in S[b:b + k])] for k in range(len(S[b:b + 4]))]])
+            TT[f'{i}_{j}'] = J; st.append((t, len(S), sz // 1000))
+    w = max(l.shape[1] for l in low); n = f'{out}/{FM.cid(I0, J0)}'; cv2.imwrite(n + '.webp', np.vstack([cv2.copyMakeBorder(l, 0, 0, 0, w - l.shape[1], cv2.BORDER_REPLICATE) for l in low]), [cv2.IMWRITE_WEBP_QUALITY, q]); s = json.dumps(dict(v=2, t=TT), separators=(',', ':')); open(n + '.tmp', 'w').write(s); os.replace(n + '.tmp', n + '.json'); import gzip; print(X, Y, round(time.time() - t0, 1), 's', st, 'json', len(s) // 1000, 'gz', len(gzip.compress(s.encode(), 6)) // 1000, 'low', os.path.getsize(n + '.webp') // 1000, flush=True); return st
 
 if __name__ == '__main__':
     from multiprocessing import Pool

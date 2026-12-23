@@ -26,10 +26,23 @@ def pre(n, cx, cy, R):
     if q: print('trees', len(q), sh('trees', 0, 0, 'trees.py', n, *q), flush=True)
     print('PRE DONE', round(time.time() - t), 's', flush=True)
 
+def tidy(limit=9e9):
+    """大きい写真の置き場がいっぱいになったら、長く使っていないものから消す（要るときは取り直す）"""
+    L = []
+    for f in glob.glob(RAW + '/pano/hd/*/*.jpg'):
+        try: s = os.stat(f); L.append((s.st_mtime, s.st_size, f))
+        except OSError: pass
+    n = sum(s for _, s, _ in L); t = time.time()
+    if n < limit: return
+    for m, s, f in sorted(L):
+        if n < limit * .8 or t - m < 900: break
+        try: os.remove(f); n -= s
+        except OSError: pass
+
 def one(X, Y, out):
     """1 升: 足りない段だけを順に"""
     T = {}; i, j = int((X - E0) // 125), int((Y - N0) // 125)
-    for tag, f, a in (('ground', f'{OUT}/gnd/{X}_{Y}.webp', ('ground.py', 1)), ('props', f'{OUT}/prop/{X}_{Y}.json', ('props.py', 1)), ('fac', f'{OUT}/fac/{X}_{Y}.done', ('facades_run.py', 1)), ('pack', f'{out}/{i + 1}_{j + 1}.json', ('pack.py', 1, out))):
+    for tag, f, a in (('ground', f'{OUT}/gnd/{X}_{Y}.webp', ('ground.py', 1)), ('props', f'{OUT}/prop/{X}_{Y}.json', ('props.py', 1)), ('fac', f'{OUT}/fac/{X}_{Y}.done', ('facades_run.py', 1)), ('pack', f'{out}/c{i >> 1}_{j >> 1}.json', ('pack.py', 1, out))):
         if os.path.exists(f): continue
         c, t = sh(tag, X, Y, *a, f'{X},{Y}'); T[tag] = round(t); ok = c == 0
         if tag == 'fac' and ok: open(f, 'w').write('ok')
@@ -38,14 +51,14 @@ def one(X, Y, out):
     return T
 
 def main(n, cx, cy, R, out):
-    os.makedirs(out, exist_ok=True); L = FO.cells(cx, cy, R); lk = threading.Lock(); t0 = time.time(); k = [0, 0]
+    os.makedirs(out, exist_ok=True); L = FO.cells(cx, cy, R); L.sort(key=lambda c: (int(math.hypot(c[0] + 125 - cx, c[1] + 125 - cy) // 500), math.atan2(c[1] + 125 - cy, c[0] + 125 - cx))); lk = threading.Lock(); t0 = time.time(); k = [0, 0]
     def loop():
         while True:
             with lock_():
                 if k[0] >= len(L): return
                 c = L[k[0]]; k[0] += 1
             T = one(*c, out)
-            with lk: k[1] += 1; print(k[1], len(L), c, T, round(time.time() - t0), 's', flush=True)
+            with lk: tidy(); k[1] += 1; print(k[1], len(L), c, T, round(time.time() - t0), 's', flush=True)
     lock_ = lambda _l=threading.Lock(): _l
     th = [threading.Thread(target=loop) for _ in range(n)]
     for t in th: t.start(); time.sleep(3)

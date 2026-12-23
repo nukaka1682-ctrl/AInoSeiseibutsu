@@ -31,7 +31,10 @@ def ppath(m, kind='hd'):
 
 def get_pano(m, kind='hd'):
     p = ppath(m, kind)
-    return p if fetch(pano_url(m, kind), p) else None
+    if not fetch(pano_url(m, kind), p): return None
+    try: os.utime(p)                                                     # 最後に使った時刻（run_cells.py の片づけ用）
+    except OSError: pass
+    return p
 
 _S = None
 def seg_run(rgb):

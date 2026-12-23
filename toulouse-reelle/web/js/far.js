@@ -1,6 +1,7 @@
 // 遠景: 近くのタイルの外側を、500 m のかたまりで描く。近くのタイルが出た所は、三角形を隠す
 import * as T from 'three';
 import { U, mk, FLATN } from './mats.js';
+import { WATF } from './water.js';
 const BS = 500;
 
 // 木の遠景の絵（丸い木 3 種・細長い針葉樹 1 種）。R = 明るさ、G = 上向きの度合い、A = 形
@@ -11,9 +12,9 @@ function crowns() {
 }
 const matFar = () => mk(/* glsl */`in vec4 position; in vec2 uv; uniform int uHide; uniform vec3 uO; out vec3 vW; out vec2 vU; flat out int vK;
 void main() { int q = int(position.w + .5), t = q & 15; vK = q >> 4; vU = uv; vW = position.xyz * .02 + uO; if ((uHide >> t & 1) == 1) { gl_Position = vec4(2., 2., 2., 1.); return; } gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.); }`,
-  FLATN + /* glsl */`in vec3 vW; in vec2 vU; flat in int vK; uniform sampler2D uMap;
+  FLATN + WATF + /* glsl */`in vec3 vW; in vec2 vU; flat in int vK; uniform sampler2D uMap;
 void main() {
-  vec3 v = normalize(vW - uCam), c; if (vK == 6) { vec3 n = normalize(vec3(sin(vW.x * .21 + uTime * .9 + vW.z * .13), 26., cos(vW.z * .24 - uTime * .7 + vW.x * .11))), r = reflect(v, n); r.y = abs(r.y); float f = .03 + .97 * pow(1. - max(-dot(v, n), 0.), 5.); vec3 sk = mix(uFogCol, uSkyUp * 1.4, smoothstep(0., .55, r.y)); c = mix(vec3(.060, .072, .050) * (uSunCol * max(uSunDir.y, 0.) * .5 + uSkyUp), sk, f * .92) + uSunCol * 2.2 * pow(max(dot(r, uSunDir), 0.), 260.); oC = done(c, vW); return; }
+  vec3 v = normalize(vW - uCam), c; if (vK == 6) { c = farWater(vW, v); oC = done(c, vW); return; }
   c = toLin(texture(uMap, vU).rgb); vec3 n = vK == 0 ? vec3(0., 1., 0.) : flatN(vW); float nl = max(dot(n, uSunDir), 0.); vec3 L; if (vK == 0) { c *= vec3(.80, .77, .77); L = uSunCol * nl * .62 + ambient(n, .62); } else if (vK == 1) { c = max(mix(vec3(dot(c, vec3(.3, .59, .11))), c, 1.3), 0.) * vec3(.94, .85, .82); L = uSunCol * nl + ambient(n, .95); } else L = uSunCol * nl * .92 + ambient(n, .74);
   vec3 o = c * L; if (vK == 2) o += c * vec3(1.4, 1., .6) * uNight * .10; oC = done(o, vW); }`, { uMap: { value: null }, uHide: { value: 0 }, uO: { value: new T.Vector3() } }, { side: T.FrontSide });
 const matTree = map => mk(/* glsl */`in vec3 position; in vec4 iA, iB; uniform int uHide; uniform vec3 uO, uCam, uSunDir; out vec3 vW, vC; out vec2 vU; out float vL;
@@ -35,7 +36,7 @@ export class Far {
     for (const [k, b] of this.b) if (this.dist(b.i, b.j, p) > this.R + 300) this.drop(k, b);
   }
   async load(k, b) {
-    this.w++; const live = () => this.b.get(k) === b; try { const r = await this.city.pool.run('far', { base: `${this.base}/f_${k}`, fmt: this.city.fmt, live }, () => 60 + this.dist(b.i, b.j, this.p) * .5); if (live()) this.build(b, r); } catch (e) { if (e.message !== 'stale') { console.warn('far', k, e.message); if (live()) setTimeout(() => this.b.get(k) === b && this.b.delete(k), 8000); } } finally { this.w--; }
+    this.w++; const live = () => this.b.get(k) === b; try { const r = await this.city.pool.run('far', { base: `${this.base}/f${k}`, fmt: this.city.fmt, live }, () => 60 + this.dist(b.i, b.j, this.p) * .5); if (live()) this.build(b, r); } catch (e) { if (e.message !== 'stale') { console.warn('far', k, e.message); if (live()) setTimeout(() => this.b.get(k) === b && this.b.delete(k), 8000); } } finally { this.w--; }
   }
   build(b, r) {
     const O = new T.Vector3(r.o[0], 0, -r.o[1]), g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(r.p, 4)); g.setAttribute('uv', new T.BufferAttribute(r.u, 2, true)); g.setIndex(new T.BufferAttribute(r.i, 1)); g.boundingSphere = new T.Sphere(O.clone().setY(10), 380); const m = matFar(), x = b.x = this.city.tex(r.M); x.anisotropy = 4; m.uniforms.uMap.value = x; m.uniforms.uO.value = O; b.m = new T.Mesh(g, m); b.m.matrixAutoUpdate = false; this.scene.add(b.m);

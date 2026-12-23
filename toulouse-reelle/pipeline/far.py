@@ -8,7 +8,9 @@ for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '
 import json, pickle, time, math, numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
-import shapely, shapely.affinity, shapely.geometry as sg
+import shapely, shapely.affinity, shapely.geometry as sg, base64
+import fmt as FM
+from fmt import undelta, unhwm
 cv2.setNumThreads(1)
 D4 = 4.; FC = OUT + '/farc'; BS = 500.; AW = 1024; U = .02                                # 画素/m、出力、かたまりの大きさ、紙の幅、位置の単位（m）
 STYLE = lambda k: [(.69, .43, .32), (.78, .66, .53), (.67, .61, .56)][0 if k % 20 < 9 else 1 if k % 20 < 16 else 2]
@@ -59,14 +61,6 @@ def collect(X, Y, L, W, nr):
     pickle.dump(o, open(f'{FC}/{X}_{Y}.pkl', 'wb'), protocol=4); return len(o), sum(len(s[2]) for q in o for s in q[3])
 
 # ---------------------------------------------------------------- 500 m のかたまり
-def undelta(a, k): return np.cumsum(np.asarray(a, np.int64).reshape(-1, k), 0)
-def unhwm(a):
-    o = np.empty(len(a), np.int64); h = 0
-    for i, v in enumerate(a):
-        o[i] = v = h - v
-        if v >= h: h = v + 1
-    return o.reshape(-1, 3)
-
 def thin(V, I, keep, agg=5):
     """形を間引く。V: m"""
     import fast_simplification as fs
@@ -82,9 +76,9 @@ def block(a):
     tu = lambda V: np.c_[(V[:, 0] - O[0]) / BS, 1 - (V[:, 1] - O[1]) / BS]; late = []
     for a_ in range(4):
         for b_ in range(4):
-            i, j = i0 + a_, j0 + b_; p = f'{src}/{i}_{j}'; t = b_ * 4 + a_
-            if not os.path.exists(p + '.json'): continue
-            T = json.load(open(p + '.json')); have[b_, a_] = True; o = np.array(T['o']); im = cv2.imread(p + '_t.webp'); top[(3 - b_) * 256:(4 - b_) * 256, a_ * 256:(a_ + 1) * 256] = cv2.resize(im, (256, 256), interpolation=cv2.INTER_AREA)
+            i, j = i0 + a_, j0 + b_; t = b_ * 4 + a_; T = FM.tile(src, i, j)
+            if T is None: continue
+            have[b_, a_] = True; o = np.array(T['o']); im = FM.sheet(src, T, T['sh']); top[(3 - b_) * 256:(4 - b_) * 256, a_ * 256:(a_ + 1) * 256] = cv2.resize(im, (256, 256), interpolation=cv2.INTER_AREA)
             h = undelta(T['h']['d'], 1).reshape(126, 126) / 100.; H[b_ * 125:b_ * 125 + 126, a_ * 125:a_ * 125 + 126] = h
             if T.get('r'): V = undelta(T['r']['p'], 3) / 100.; V[:, :2] += o; V, I = thin(V, unhwm(T['r']['i']), .30); late.append((V, I, t, 1))
             if T.get('d'): V = undelta(T['d']['p'], 3) / 100.; V[:, :2] += o; V, I = thin(V, unhwm(T['d']['i']), .45); late.append((V, I, t, 0))
@@ -134,7 +128,7 @@ def block(a):
     m = np.isnan(H); H = cv2.inpaint(np.nan_to_num(H), m.astype(np.uint8), 3, cv2.INPAINT_NS) if m.any() and False else np.where(m, np.nanmedian(H), H); n = 257; g = cv2.remap(H.astype(np.float32), *np.meshgrid(np.linspace(0, 500, n, dtype=np.float32), np.linspace(0, 500, n, dtype=np.float32)), cv2.INTER_LINEAR); need = np.zeros((n, n), np.float32); need[[0, -1], ::16] = 99; need[::16, [0, -1]] = 99; need[::64, ::64] = 99; P, T = M.rtin(g, 1.1, need); V = np.c_[P / (n - 1) * BS + O, g[P[:, 1], P[:, 0]] - .12]; c = V[T].mean(1); ti = np.clip(((c[:, 1] - O[1]) // TS).astype(int), 0, 3) * 4 + np.clip(((c[:, 0] - O[0]) // TS).astype(int), 0, 3)
     for t in np.unique(ti):
         if have[t // 4, t % 4]: uv = tu(V); add(V, np.c_[np.clip(uv[:, 0], .001, .999), np.clip(uv[:, 1], .001, .999) * kt], T[ti == t], int(t), 0)
-    J = dict(o=[float(mid[0]), float(mid[1])], h=[1024, Ht], have=''.join('1' if have[t // 4, t % 4] else '0' for t in range(16)), g=geo.out(dict(p=3, u=2, k=1)), tr=TR); p = f'{src}/f_{I_}_{J_}'; cv2.imwrite(p + '.webp', sheet, [cv2.IMWRITE_WEBP_QUALITY, 62]); json.dump(J, open(p + '.json', 'w'), separators=(',', ':')); return I_, J_, 'tris', st, 'verts', len(J['g']['p']) // 3, 'trees', len(TR), 'sheet', Ht, 'scale', round(f, 2), 'KB', os.path.getsize(p + '.webp') // 1000, os.path.getsize(p + '.json') // 1000, round(time.time() - t0, 1), 's'
+    J = dict(o=[float(mid[0]), float(mid[1])], h=[1024, Ht], have=''.join('1' if have[t // 4, t % 4] else '0' for t in range(16)), g=geo.out(dict(p=3, u=2, k=1)), tr=TR); p = f'{src}/f{I_}_{J_}.json'; b = cv2.imencode('.webp', sheet, [cv2.IMWRITE_WEBP_QUALITY, 62])[1].tobytes(); J = FM.shorten(J); J['im'] = base64.b64encode(b).decode(); json.dump(J, open(p, 'w'), separators=(',', ':')); return I_, J_, 'tris', st, 'trees', len(TR), 'sheet', Ht, 'scale', round(f, 2), 'KB', len(b) // 1000, os.path.getsize(p) // 1000, round(time.time() - t0, 1), 's'
 
 def shelf(sz, W, pad):
     """長方形を、幅 W・高さ自由の紙に詰める。戻り値: 位置、高さ"""

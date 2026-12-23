@@ -1,5 +1,5 @@
 """写真の姿勢補正をまとめて行う（1 回目: 1 枚ずつ）。
-使い方: python3 poses_run.py <中心x> <中心y> <半径> <並列数> [X の間隔] [ほかの間隔]
+使い方: python3 poses_run.py <中心x> <中心y> <半径> <並列数> [X の間隔] [ほかの間隔] [X のそばの省く距離] [別の列との重なりを省く距離]
 結果: $OUT/pose/raw.jsonl に 1 行ずつ追記（途中で止めても続きから）。領域分けは $OUT/seg に残る（SD の写真は消す）"""
 import sys, os, json, numpy as np, cv2, time
 from multiprocessing import Pool
@@ -8,8 +8,8 @@ from common import *
 import panolib as PL, pose as PO, tilt as TL
 
 PD = OUT + '/pose'; F1 = PD + '/raw.jsonl'
-HCAM = dict(X=2.80, Max=2.2, osm=2.2, imaj=2.5, oth=2.2)
-SIG = dict(X=(1.0, 1.0, .08, 1.0), Max=(1.5, 1.5, .4, 3), osm=(1.5, 1.5, .4, 3), imaj=(1, 1, .3, 1), oth=(2, 2, .4, 4))
+HCAM = dict(X=2.29, Max=1.88, osm=1.88, imaj=2.3, oth=1.9)                                   # カメラの高さ。屋根の輪郭だけから求めた値と、路面の模様が航空写真と合う高さが一致（X は 2.8 と思いこんでいて 0.5 m 違っていた）
+SIG = dict(X=(1.0, 1.0, .08, 1.0), Max=(1.5, 1.5, .22, 3), osm=(1.5, 1.5, .22, 3), imaj=(1, 1, .3, 1), oth=(2, 2, .4, 4))
 TILT = dict(X=(.7, .35), Max=(2.5, 2.5), osm=(1.8, 1.8), imaj=(3, 1.5), oth=(1., 1.))          # 記録された傾き（縦, 横）の誤差の幅（度）。写真の中の縦の線で測り直す
 
 def thin(r):
@@ -34,6 +34,17 @@ def select(cx, cy, R, dx=8.0, do=6.0, kinds=('X', 'Max', 'osm', 'imaj', 'oth'), 
         X = [i for i in sel if kd[i] == 'X']; t = cKDTree(np.c_[x[X], y[X]]) if X else None
         sel = [i for i in sel if kd[i] == 'X' or t is None or t.query([x[i], y[i]])[0] > near_x * thin(math.hypot(x[i] - PONT_NEUF[0], y[i] - PONT_NEUF[1]))]
     return sel
+
+def dedup(sel, done, rad):
+    """別の列（同じ通りの往復など）の写真がすぐ近くにもう選ばれていれば省く。車の写真を先に残す。done = 計算ずみの id"""
+    P = PL.panos(); M = P['M']; sel = np.array(sel); r = np.hypot(P['x'][sel] - PONT_NEUF[0], P['y'][sel] - PONT_NEUF[1]); ok = [P['idx'][i] for i in done if i in P['idx']]; cell = {}; out = []; c = lambda i: (int(P['x'][i] // rad), int(P['y'][i] // rad)); fin = set(ok)
+    for i in ok: cell.setdefault(c(i), []).append(i)
+    for i in sel[np.lexsort((np.arange(len(sel)), P['kind'][sel] != 'X'))]:
+        if i in fin: continue
+        a, b = c(i)
+        if any(math.hypot(P['x'][t] - P['x'][i], P['y'][t] - P['y'][i]) < (rad if M[t]['col'] != M[i]['col'] else rad * .7) for p in (-1, 0, 1) for q in (-1, 0, 1) for t in cell.get((a + p, b + q), ())): continue
+        cell.setdefault((a, b), []).append(i); out.append(int(i))
+    return out
 
 _D = {}
 def dsm_for(x, y):
@@ -89,12 +100,19 @@ def one(i):
 
 if __name__ == '__main__':
     os.makedirs(PD, exist_ok=True)
+    if sys.argv[1] == 'redo':                                                              # python3 poses_run.py redo <並列> <前の raw.jsonl>: 前に計算した写真を、いまの設定で計算し直す（領域分けは使い回す）
+        P = PL.panos(); ids = list(dict.fromkeys(json.loads(l)['id'] for l in open(sys.argv[3]) if l.endswith('}\n'))); done = {json.loads(l)['id'] for l in open(F1) if l.endswith('}\n')} if os.path.exists(F1) else set(); sel = [P['idx'][i] for i in ids if i not in done and i in P['idx']]; sel.sort(key=lambda i: (int(math.hypot(P['x'][i] // 250 * 250 + 125 - PONT_NEUF[0], P['y'][i] // 250 * 250 + 125 - PONT_NEUF[1]) // 250), int(P['x'][i] // 250), int(P['y'][i] // 250))); t0 = time.time(); print('redo', len(sel), flush=True)
+        with Pool(int(sys.argv[2])) as pool, open(F1, 'a') as f:
+            for j, r in enumerate(pool.imap_unordered(one, sel, chunksize=4)):
+                f.write(json.dumps(r) + '\n')
+                if j % 200 == 0: f.flush(); print(j, len(sel), round(time.time() - t0), 's', r.get('err', ''), flush=True)
+        print('REDO DONE', flush=True); sys.exit()
     cx, cy, R, n = float(sys.argv[1]), float(sys.argv[2]), float(sys.argv[3]), int(sys.argv[4])
     dx = float(sys.argv[5]) if len(sys.argv) > 5 else 8; do = float(sys.argv[6]) if len(sys.argv) > 6 else 6
     nearx = float(sys.argv[7]) if len(sys.argv) > 7 else 0
     P = PL.panos(); done = set()
-    if os.path.exists(F1): done = {json.loads(l)['id'] for l in open(F1)}
-    sel = [i for i in select(cx, cy, R, dx, do, near_x=nearx) if P['M'][i]['id'] not in done]
+    if os.path.exists(F1): done = {json.loads(l)['id'] for l in open(F1) if l.endswith('}\n')}
+    sel = select(cx, cy, R, dx, do, near_x=nearx); sel = dedup(sel, done, float(sys.argv[8])) if len(sys.argv) > 8 else [i for i in sel if P['M'][i]['id'] not in done]
     # 中心に近い升目から順に
     sel.sort(key=lambda i: (int(math.hypot(P['x'][i] // 250 * 250 + 125 - PONT_NEUF[0], P['y'][i] // 250 * 250 + 125 - PONT_NEUF[1]) // 250), int(P['x'][i] // 250), int(P['y'][i] // 250)))
     print('todo', len(sel), 'done', len(done), flush=True)

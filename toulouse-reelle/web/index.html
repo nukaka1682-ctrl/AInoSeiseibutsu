@@ -1,5 +1,21 @@
 <!DOCTYPE html>
-<html lang="ja"><head><meta charset="utf-8"><title>Toulouse réelle</title><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<html lang="ja"><head><meta charset="utf-8"><title>Toulouse réelle</title>
+<meta name="claude:search" content="トゥールーズの街を自転車で走る 3D ブラウザゲーム。レーザー測量の点群、航空写真、街角の 360° 写真から起こした実物どおりの通り・建物・木・坂を、自由に走ったり、コースを巡ったり、本物の写真と見比べたりできる。Bicycle riding game in a photoreal digital twin of Toulouse, France: free ride, tours, landmarks, map, photo comparison.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+#boot { position: fixed; inset: 0; z-index: 9; overflow: hidden; background: linear-gradient(#7fb2e2, #cfe3ef 46%, #f3dcc3 62%); color: #fff; font-family: "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", system-ui, sans-serif; transition: opacity .8s; } #boot.off { opacity: 0; pointer-events: none; }
+#boot svg { position: absolute; left: 50%; bottom: 0; width: max(100%, 900px); height: 58%; transform: translateX(-50%); }
+#boot div { position: absolute; left: calc(max(5vw, 20px) + env(safe-area-inset-left, 0px)); right: 20px; bottom: calc(26px + env(safe-area-inset-bottom, 0px)); }
+#boot h1 { font: 700 clamp(42px, 8.4vw, 92px)/1 Georgia, "Times New Roman", serif; margin: 0; letter-spacing: -.02em; text-shadow: 0 2px 24px rgba(40, 20, 12, .5); } #boot p { margin: 12px 0 16px; font-size: 16px; line-height: 1.7; text-shadow: 0 1px 10px rgba(40, 20, 12, .7); }
+#boot i { display: block; width: min(320px, 70vw); height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .3); overflow: hidden; } #boot i::before { content: ""; display: block; height: 100%; width: var(--p, 6%); background: #fff; transition: width .4s; }
+</style>
 <link rel="stylesheet" href="./css/ui.css">
 <script type="importmap">{"imports":{"three":"./lib/three.module.min.js"}}</script></head>
-<body><script type="module" src="./js/main.js"></script></body></html>
+<body>
+<div id="boot" role="status">
+<svg viewBox="0 0 1200 420" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><path fill="#b98a72" d="M0 190h70v-26h40v26h60v-40h30v40h90v-22h50v22h40v-60l14-34 14 34v60h120v-30h36v30h90v-18h60v18h70v-64l10-22 10 22v64h110v-34h44v34h80v-20h50v20h112v60H0z"/><path fill="#a4523a" d="M0 236q600-52 1200 0v96H0z"/><path fill="#e8d3b4" d="M0 230q600-52 1200 0v9q-600-52-1200 0z"/><g fill="#8fb3cf"><path d="M36 340a62 70 0 0 1 124 0zM206 340a70 84 0 0 1 140 0zM392 340a78 98 0 0 1 156 0zM596 340a78 98 0 0 1 156 0zM800 340a70 84 0 0 1 140 0zM986 340a62 70 0 0 1 124 0z"/><circle cx="183" cy="282" r="13"/><circle cx="369" cy="270" r="16"/><circle cx="572" cy="262" r="18"/><circle cx="776" cy="270" r="16"/><circle cx="963" cy="282" r="13"/></g><path fill="#5b7f97" d="M0 338h1200v82H0z"/><path fill="#4a6a80" d="M0 372h1200v48H0z"/></svg>
+<div><h1>Toulouse réelle</h1><p id="bmsg">街を読み込んでいます…</p><i id="bbar"></i></div>
+</div>
+<script type="module" src="./js/main.js"></script>
+<script>for (const k of ['error', 'unhandledrejection']) addEventListener(k, e => { const b = document.getElementById('boot'); if (b && !b.classList.contains('off')) document.getElementById('bmsg').textContent = /webgl/i.test(e.message || e.reason?.message || '') ? 'この端末では 3D（WebGL 2）が使えないようです。ほかのブラウザや端末でお試しください。' : '読み込みに失敗しました。通信を確かめて、ページを開き直してください。'; }, true);</script>
+</body></html>

@@ -281,7 +281,7 @@ def all_bridges():
         for b in _BR:
             if (b['name'] or '').upper().startswith('PONT NEUF') and math.hypot(b['c'][0] - PONT_NEUF[0], b['c'][1] - PONT_NEUF[1]) < 200:
                 a = b['a']; n, m = b['z'].shape; x = a[0] + (np.arange(m) + .5) * .5; y = a[3] - (np.arange(n) + .5) * .5; xx, yy = np.meshgrid(x, y); A = (xx - PN.C0[0]) * PN.D[0] + (yy - PN.C0[1]) * PN.D[1]; V = (xx - PN.C0[0]) * PN.N[0] + (yy - PN.C0[1]) * PN.N[1]
-                b['special'] = True; b['z'] = (PN.deck(A) - H0).astype(np.float32); a0, a1, w = PN.CUT['N'][0], PN.CUT['N'][-1], PN.HW - PN.TW; b['poly'] = sg.Polygon([PN.xy(a0, -w), PN.xy(a1, -w), PN.xy(a1, w), PN.xy(a0, w)]); b['m'] = ((A > a0) & (A < a1) & (np.abs(V) < PN.HW)).astype(np.uint8)
+                b['special'] = True; b['z'] = (PN.deck(A) - H0).astype(np.float32); b['poly'] = PN.floor(); b['m'] = ((A > PN.CUT[0]) & (A < PN.CUT[-1]) & (V < PN.sec('N', 1, A)) & (-V < PN.sec('S', 1, A))).astype(np.uint8)
     return _BR
 
 def clip(w, bx):

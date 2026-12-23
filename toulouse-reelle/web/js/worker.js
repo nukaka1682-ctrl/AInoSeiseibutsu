@@ -2,8 +2,11 @@
 import { trees } from './trees.js';
 // 座標の入れ物。升目を 320 m 以上はみ出す大きな建物だけ、小数の配列にする
 const posArr = (p, n) => { let m = 0; for (let i = 0; i < p.length; i++) m = Math.max(m, Math.abs(p[i])); return m > 32700 ? new Float32Array(n * 4) : new Int16Array(n * 4); };
-const undelta = (a, k) => { const o = new Int32Array(a.length); for (let i = 0; i < a.length; i++) o[i] = a[i] + (i >= k ? o[i - k] : 0); return o; };
-const unhwm = a => { const o = new Uint32Array(a.length); let h = 0; for (let i = 0; i < a.length; i++) { const v = h - a[i]; o[i] = v; if (v >= h) h = v + 1; } return o; };
+// 整数の列（VLQ の文字列）を読む
+const AL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_', IV = new Uint8Array(128); for (let i = 0; i < 64; i++) IV[AL.charCodeAt(i)] = i;
+const ints = s => { if (typeof s !== 'string') return s; const o = new Int32Array(s.length); let n = 0, v = 0, h = 0; for (let i = 0; i < s.length; i++) { const c = IV[s.charCodeAt(i)]; v |= (c & 31) << h; if (c & 32) h += 5; else { o[n++] = v & 1 ? -(v >> 1) : v >> 1; v = h = 0; } } return o.subarray(0, n); };
+const undelta = (a, k) => { a = ints(a); const o = new Int32Array(a.length); for (let i = 0; i < a.length; i++) o[i] = a[i] + (i >= k ? o[i - k] : 0); return o; };
+const unhwm = a => { a = ints(a); const o = new Uint32Array(a.length); let h = 0; for (let i = 0; i < a.length; i++) { const v = h - a[i]; o[i] = v; if (v >= h) h = v + 1; } return o; };
 
 // ---------------------------------------------------------------- 形
 function geoWalls(g, H) {                                   // 壁: 位置 cm、紙の上の位置（1/4 px）、地面からの高さ
@@ -71,26 +74,27 @@ function pack(d, w, h, fmt) {                               // 縮小版（ミ�
   const f = fmt === 'bc1' ? bc1 : fmt === 'etc1' ? etc1 : (s => new Uint8Array(s.buffer, s.byteOffset, s.byteLength)), M = []; for (;;) { M.push({ data: f(d, w, h), width: w, height: h }); if (w === 1 && h === 1) break; if (w >= 2 && h >= 2) { d = half(d, w, h); w >>= 1; h >>= 1; } else break; }
   return M;
 }
-const bitmap = async u => { const r = await fetch(u); if (!r.ok) throw new Error(u + ' ' + r.status); return createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); };
+const BO = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }, get = async u => { const r = await fetch(u); if (!r.ok) throw new Error(u + ' ' + r.status); return r; }, bitmap = async u => createImageBitmap(await (await get(u)).blob(), BO);
+const b64 = (s, type) => createImageBitmap(new Blob([Uint8Array.from(atob(s), c => c.charCodeAt(0))], { type }), BO);
+// 升目の JSON は 4 タイルで 1 つ。すこしの間だけ覚えておく
+const memo = new Map(), cell = u => { let p = memo.get(u); if (!p) { p = get(u).then(r => r.json()); memo.set(u, p); p.catch(() => memo.delete(u)); if (memo.size > 2) memo.delete(memo.keys().next().value); setTimeout(() => memo.delete(u), 8000); } return p; };
 
 const JOB = {
   // 形（と、まわりの高さ・環境光の表）
-  async geo({ base }) {
-    const [J, bm] = await Promise.all([fetch(base + '.json').then(r => { if (!r.ok) throw new Error(base + ' ' + r.status); return r.json(); }), bitmap(base + '_a.png')]); const n = J.h.n, h = undelta(J.h.d, 1), H = (x, y) => { x = Math.max(0, Math.min(n - 1.001, x / 100)); y = Math.max(0, Math.min(n - 1.001, y / 100)); const i = x | 0, j = y | 0, a = x - i, b = y - j; return (h[j * n + i] * (1 - a) + h[j * n + i + 1] * a) * (1 - b) + (h[j * n + n + i] * (1 - a) + h[j * n + n + i + 1] * a) * b; };
+  async geo({ url, k }) {
+    const J = (await cell(url)).t[k], bm = await b64(J.A, 'image/png'), n = J.h.n, h = undelta(J.h.d, 1), H = (x, y) => { x = Math.max(0, Math.min(n - 1.001, x / 100)); y = Math.max(0, Math.min(n - 1.001, y / 100)); const i = x | 0, j = y | 0, a = x - i, b = y - j; return (h[j * n + i] * (1 - a) + h[j * n + i + 1] * a) * (1 - b) + (h[j * n + n + i] * (1 - a) + h[j * n + n + i + 1] * a) * b; };
     const flat = g => { if (!g) return null; const p = undelta(g.p, 3), n = p.length / 3, P = new Int16Array(n * 4), W = new Float32Array(n * 3); for (let i = 0; i < n; i++) { P[i * 4] = p[i * 3]; P[i * 4 + 1] = p[i * 3 + 2]; P[i * 4 + 2] = -p[i * 3 + 1]; W[i * 3] = p[i * 3] / 100 + J.o[0]; W[i * 3 + 1] = p[i * 3 + 2] / 100; W[i * 3 + 2] = -(p[i * 3 + 1] / 100 + J.o[1]); } return { p: P, w: W, i: idx(unhwm(g.i), n) }; };
     const hf = new Float32Array(h.length); for (let i = 0; i < h.length; i++) hf[i] = h[i] / 100; const aux = new Uint8Array(pixels(bm, bm.width, bm.height)), mk = new Uint8Array(bm.width * bm.height); for (let i = 0; i < mk.length; i++) { mk[i] = aux[i * 4 + 1]; aux[i * 4 + 3] = mk[i] > 100 ? 0 : 255; aux[i * 4 + 1] = 0; } if (J.pr) { const W = bm.width, Q = W / 125, F = new Float32Array(W * W); for (const l of J.pr.l) { const w = l[6] === 1 || l[6] === 5, ra = l[7] * Math.PI / 180, x = (l[0] + (w ? l[4] * Math.cos(ra) : l[4])) / 100 * Q, y = (12500 - l[1] - (w ? l[4] * Math.sin(ra) : l[5])) / 100 * Q, hh = Math.max(3, l[3] / 100), R = Math.ceil(hh * 4 * Q); for (let b = Math.max(0, y - R | 0); b < Math.min(W, y + R); b++) for (let a = Math.max(0, x - R | 0); a < Math.min(W, x + R); a++) { const d2 = ((a + .5 - x) ** 2 + (b + .5 - y) ** 2) / (Q * Q); F[b * W + a] += Math.min(1.3, 26 / (hh * hh + 4)) * Math.pow(1 + d2 / (hh * hh), -1.6); } } for (let i = 0; i < W * W; i++) aux[i * 4 + 1] = Math.min(255, F[i] * 170); }
-    const r = { o: J.o, sh: J.sh, walls: J.w.map(g => g && geoWalls(g, H)), gen: J.g && geoGeneric(J.g, H), top: geoTop(J, h, n), c: (J.c || []).map(a => { const q = undelta(a, 2), f = new Float32Array(q.length); for (let i = 0; i < q.length; i += 2) { f[i] = q[i] / 100 + J.o[0]; f[i + 1] = -(q[i + 1] / 100 + J.o[1]); } return f; }), h: { n, d: hf }, aux: { w: bm.width, h: bm.height, d: aux }, dk: flat(J.d), wa: flat(J.wa), mk, gd: (J.gd || []).map(q => [q[0] / 100 + J.o[0], -(q[1] / 100 + J.o[1]), q[2] / 100 + J.o[0], -(q[3] / 100 + J.o[1]), q[4] / 100]), x: J.x || null, pr: J.pr || null, T: J.tr && J.tr.length ? trees(J.tr, J.o) : null };
+    const r = { o: J.o, sh: J.sh, f: J.f, l: J.l, walls: J.w.map(g => g && geoWalls(g, H)), gen: J.g && geoGeneric(J.g, H), top: geoTop(J, h, n), c: (J.c || []).map(a => { const q = undelta(a, 2), f = new Float32Array(q.length); for (let i = 0; i < q.length; i += 2) { f[i] = q[i] / 100 + J.o[0]; f[i + 1] = -(q[i + 1] / 100 + J.o[1]); } return f; }), h: { n, d: hf }, aux: { w: bm.width, h: bm.height, d: aux }, dk: flat(J.d), wa: flat(J.wa), mk, gd: (J.gd || []).map(q => [q[0] / 100 + J.o[0], -(q[1] / 100 + J.o[1]), q[2] / 100 + J.o[0], -(q[3] / 100 + J.o[1]), q[4] / 100]), x: J.x || null, pr: J.pr || null, T: J.tr && J.tr.length ? trees(J.tr, J.o) : null };
     const tr = [hf.buffer, aux.buffer, mk.buffer, ...[r.dk, r.wa].filter(Boolean).flatMap(g => [g.p.buffer, g.w.buffer, g.i.buffer]), ...r.c.map(f => f.buffer)]; for (const g of [...r.walls, r.gen, r.top]) if (g) { tr.push(g.p.buffer, g.u.buffer, g.i.buffer); if (g.n) tr.push(g.n.buffer); } if (r.T) tr.push(r.T.leaf.p.buffer, r.T.leaf.g.buffer, r.T.leaf.c.buffer, r.T.bark.p.buffer, r.T.bark.n.buffer, r.T.bark.u.buffer, r.T.bark.i.buffer); return [r, tr];
   },
   // 遠景のかたまり
   async far({ base, fmt }) {
-    const [J, bm] = await Promise.all([fetch(base + '.json').then(r => { if (!r.ok) throw new Error(base + ' ' + r.status); return r.json(); }), bitmap(base + '.webp')]); const p = undelta(J.g.p, 3), u = undelta(J.g.u, 2), k = undelta(J.g.k, 1), n = k.length, P = new Int16Array(n * 4), V = new Uint16Array(n * 2), c = v => Math.max(-32767, Math.min(32767, v)); for (let i = 0; i < n; i++) { P[i * 4] = c(p[i * 3]); P[i * 4 + 1] = c(p[i * 3 + 2]); P[i * 4 + 2] = c(-p[i * 3 + 1]); P[i * 4 + 3] = k[i]; V[i * 2] = u[i * 2]; V[i * 2 + 1] = u[i * 2 + 1]; }
+    const J = await (await get(base + '.json')).json(), bm = await b64(J.im, 'image/webp'), p = undelta(J.g.p, 3), u = undelta(J.g.u, 2), k = undelta(J.g.k, 1), n = k.length, P = new Int16Array(n * 4), V = new Uint16Array(n * 2), c = v => Math.max(-32767, Math.min(32767, v)); for (let i = 0; i < n; i++) { P[i * 4] = c(p[i * 3]); P[i * 4 + 1] = c(p[i * 3 + 2]); P[i * 4 + 2] = c(-p[i * 3 + 1]); P[i * 4 + 3] = k[i]; V[i * 2] = u[i * 2]; V[i * 2 + 1] = u[i * 2 + 1]; }
     const m = J.tr.length, A = new Float32Array(m * 4), B = new Float32Array(m * 4), I = idx(unhwm(J.g.i), n); J.tr.forEach((t, i) => { const [x, y, zb, zt, w, kd, ti, r, g, b] = t; A.set([x, zb, -y, w], i * 4); B.set([zt - zb, Math.min(1, (r * .3 + g * .55 + b * .15) / 140), Math.min(1, r / Math.max(g, 1) * .7), ti + 16 * (kd === 4 || kd === 5 ? 3 : (i * 7 + (x | 0)) % 3 < 0 ? 0 : Math.abs(i * 7 + (x | 0)) % 3)], i * 4); }); const w = bm.width, h = bm.height, M = pack(pixels(bm, w, h), w, h, fmt); bm.close();
     return [{ o: J.o, p: P, u: V, i: I, n: m, a: A, b: B, M }, [P.buffer, V.buffer, I.buffer, A.buffer, B.buffer, ...M.map(q => q.data.buffer)]];
   },
-  // 1 枚の大きな絵
-  async tex({ url, size, fmt }) { const bm = await bitmap(url), s = Math.min(size, bm.width), M = pack(pixels(bm, s, s), s, s, fmt); bm.close(); return [M, M.map(m => m.data.buffer)]; },
-  // 横に並んだ小さな絵を切り分ける
-  async strip({ url, fmt }) { const bm = await bitmap(url), s = bm.height, n = bm.width / s | 0, R = []; for (let k = 0; k < n; k++) R.push(pack(pixels(bm, s, s, k * s, 0, s, s), s, s, fmt)); bm.close(); return [R, R.flat().map(m => m.data.buffer)]; }
+  // 1 つの絵の中の、決まった場所の四角（紙）を切り分ける。L = [[番号, 大きさ, x, y]…]
+  async sheets({ url, L, size, fmt }) { const bm = await bitmap(url), R = L.map(([k, s, x, y]) => { const w = Math.min(size || s, s); return [k, pack(pixels(bm, w, w, x, y, s, s), w, w, fmt)]; }); bm.close(); return [R, R.flatMap(r => r[1]).map(m => m.data.buffer)]; }
 };
 onmessage = async e => { const { id, job, a } = e.data; try { const [r, t] = await JOB[job](a); postMessage({ id, r }, t); } catch (x) { postMessage({ id, err: String(x) }); } };

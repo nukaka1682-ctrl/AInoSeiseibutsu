@@ -6,7 +6,7 @@ float shTap(highp sampler2DShadow s, vec3 p, float r) {
   float a = 0.; a += texture(s, p); a += texture(s, p + vec3(r, r * .4, 0.)); a += texture(s, p + vec3(-r, -r * .4, 0.)); a += texture(s, p + vec3(-r * .4, r, 0.)); a += texture(s, p + vec3(r * .4, -r, 0.)); return a * .2; }
 float shadowAt(vec3 w, vec3 n) {
   float d = distance(w, uCam); vec4 q; float b = 1. - clamp(dot(n, uSunDir), 0., 1.);
-  q = uShM[0] * vec4(w + n * (uShT.x * (1. + b * 1.5)), 1.); vec3 a = abs(q.xyz - .5); if (max(a.x, a.y) < .485 && a.z < .5) return shTap(uSh0, q.xyz, .0007);
+  q = uShM[0] * vec4(w + n * (uShT.x * (1. + b * 1.5)), 1.); vec3 a = abs(q.xyz - .5); if (max(a.x, a.y) < .485 && a.z < .5) return shTap(uSh0, q.xyz, .0011);
   q = uShM[1] * vec4(w + n * (uShT.y * (1. + b * 1.5)), 1.); a = abs(q.xyz - .5); if (max(a.x, a.y) < .49 && a.z < .5) return shTap(uSh1, q.xyz, .0006);
   q = uShM[2] * vec4(w + n * (uShT.z * (1. + b * 1.2)), 1.); a = abs(q.xyz - .5); if (max(a.x, a.y) < .49 && a.z < .5) return shTap(uSh2, q.xyz, .0005);
   return 1.; }

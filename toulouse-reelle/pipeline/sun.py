@@ -20,6 +20,13 @@ def shadow(top, z, az, el, res, hmax=45.):
         i, j = int(round(dy * k)), int(round(dx * k)); s = np.s_[max(0, i):min(H, H + i), max(0, j):min(W, W + j)]; d = np.s_[max(0, -i):min(H, H - i), max(0, -j):min(W, W - j)]; np.maximum(o[d], top[s] - k * res * te, out=o[d])
     return o - z
 
+def at(t, lat=43.6, lon=1.44):
+    """時刻（UTC の文字列）→ 太陽の方位（地図の北から時計回り、度）と高さ（度）"""
+    import datetime as D
+    d = D.datetime.fromisoformat(str(t).replace('Z', '+00:00')); d = d if d.tzinfo else d.replace(tzinfo=D.timezone.utc); n = (d - D.datetime(2000, 1, 1, 12, tzinfo=D.timezone.utc)).total_seconds() / 86400; r = math.radians
+    g = r(357.528 + .9856003 * n); lam = r(280.460 + .9856474 * n + 1.915 * math.sin(g) + .020 * math.sin(2 * g)); e = r(23.439 - 4e-7 * n); ra = math.atan2(math.cos(e) * math.sin(lam), math.cos(lam)); de = math.asin(math.sin(e) * math.sin(lam)); ha = r((18.697374558 + 24.06570982441908 * n) % 24 * 15 + lon) - ra; la = r(lat)
+    el = math.asin(math.sin(la) * math.sin(de) + math.cos(la) * math.cos(de) * math.cos(ha)); az = math.atan2(-math.sin(ha), math.tan(de) * math.cos(la) - math.sin(la) * math.cos(ha)); return (math.degrees(az) + 1.13) % 360, math.degrees(el)
+
 def ortho_lum(kind, X, Y, res):
     f = FO.path(kind, X, Y); a = cv2.imread(f); n = int(250 / res); a = cv2.resize(a, (n, n), interpolation=cv2.INTER_AREA); return np.log(a.astype(np.float32) + 6)
 

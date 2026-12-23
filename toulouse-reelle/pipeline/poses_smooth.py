@@ -8,7 +8,7 @@ import panolib as PL, pose as PO, poses_run as PR
 
 # 1 m 進むごとの補正量の変わりやすさ（dx, dy, dz, yaw, pitch, roll）と全体の事前の幅
 RW = dict(X=(.035, .035, .006, .03, .02, .02)); PRI = dict(X=(1.5, 1.5, .08, 1.0, .5, .5))
-RWG = (.30, .30, .05, 1.2, .8, .8); PRG = (4, 4, .4, 8, 6, 6)
+RWG = (.30, .30, .05, 1.2, .8, .8); PRG = (4, 4, .22, 8, 6, 6)
 
 def smooth(s, q, sd, ok, rw, pri, it=6):
     """1 成分: s = 距離, q = 測定, sd = 誤差。外れ値に強い重みで、三重対角の方程式を解く"""
