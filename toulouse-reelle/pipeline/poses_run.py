@@ -80,8 +80,16 @@ if __name__ == '__main__':
     sel.sort(key=lambda i: (int(P['x'][i] // 250), int(P['y'][i] // 250)))
     print('todo', len(sel), 'done', len(done), flush=True)
     t0 = time.time()
-    with Pool(n) as pool, open(F1, 'a') as f:
-        for j, r in enumerate(pool.imap_unordered(one, sel, chunksize=4)):
-            f.write(json.dumps(r) + '\n')
+    # SD の写真は別のスレッドで先読みし、計算の並列は待たせない
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    gate = threading.Semaphore(64)
+    def dl(i):
+        gate.acquire(); m = P['M'][i]
+        if not os.path.exists(f"{PL.SEG}/{m['id'][:2]}/{m['id']}.png"): PL.get_pano(m, 'sd')
+        return i
+    with Pool(n) as pool, open(F1, 'a') as f, ThreadPoolExecutor(10) as ex:
+        for j, r in enumerate(pool.imap_unordered(one, ex.map(dl, sel), chunksize=1)):
+            gate.release(); f.write(json.dumps(r) + '\n')
             if j % 50 == 0: f.flush(); print(j, len(sel), round(time.time() - t0), 's', r.get('err', ''), flush=True)
     print('ALLDONE', flush=True)

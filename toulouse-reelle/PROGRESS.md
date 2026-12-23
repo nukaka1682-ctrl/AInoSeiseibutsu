@@ -31,15 +31,37 @@
 
 ## 手順（pipeline/）
 
-作業データは git に入れない（`$TLS_WORK`、既定はセッションの scratchpad）。消えていたら上から順に取り直す。
+作業データは git に入れない（`$TLS_WORK`、既定はセッションの scratchpad。`common.py` の WORK / RAW / OUT）。消えていたら上から順に取り直す。
 
 1. `common.py` … 座標・写真の投影・取得の共通関数
-2. `fetch_vectors.py ign|city|osm` … ベクタデータ
-3. （これから）LiDAR のラスタ化 → 建物 → 写真の姿勢補正 → 壁の写真 → 地面 → 木・小物 → タイル書き出し
+2. `fetch_vectors.py ign|city|osm`、`fetch_pano_meta.py`、`fetch_pano_meta_osm.py`、`fetch_lidar_list.py` → `fetch_lidar.sh`（17 GB）、`fetch_ortho.py pcrs|hr|irc cx cy R`
+3. `lidar_raster.py [並列] [半径]` … 点群 → 0.25〜1 m の格子（建物・橋・植生・地面・水）
+4. `buildings.py x0 y0 x1 y1 並列` … 建物（LoD2.2 の屋根つき）。**専用の環境が要る**（下）
+5. `make_seg_model.py` … 写真の領域分けモデルの軽量化
+6. `poses_run.py cx cy R 並列 8 6` → `poses_smooth.py 並列` … 360° 写真の位置と向きの補正（建物のスカイラインに合わせ、撮影の列に沿って滑らかにする）
+7. `charts.py` … 建物の壁を通りごとの「面」に切り分ける
+8. `facades.py` … 面ごとに本物の写真を貼る（複数の写真から、車・人・木を除いて合成）
+9. （これから）地面・木・小物・タイル書き出し・ゲーム本体
+
+### 専用の環境の作り方（新しいコンテナで必要なとき）
+
+- pip: `pyproj pillow numpy laspy lazrs scipy shapely opencv-python-headless numba embreex mapbox_earcut onnx onnxruntime zstandard`
+- 屋根の復元 = [3DBAG/roofer](https://github.com/3DBAG/roofer)（GPLv3、道具として使うだけ。`add_repo` で読み取り）。CGAL 6 が要るので micromamba（conda-forge）で `python=3.13 cgal-cpp>=6 eigen=3.4 pybind11 fmt cxx-compiler cmake ninja` の環境を作り、`cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DRF_BUILD_APPS=OFF -DRF_BUILD_BINDINGS=ON -DCMAKE_PREFIX_PATH=$CONDA_PREFIX` でビルド。できた `roofer.*.so` を `$WORK/tools/roofer_build/rooferpy/` に置く。`buildings.py` はこの環境の python（`$WORK/tools/cenv/bin/python`）で動かす。
+- 領域分け = DeepLabv3 MobileNetV2 Cityscapes（`storage.googleapis.com/download.tensorflow.org/models/deeplabv3_mnv2_cityscapes_train_2018_02_05.tar.gz`）を TensorFlow + tf2onnx で `--inputs ImageTensor:0[1,768,2048,3] --outputs SemanticPredictions:0 --opset 13` で変換 → `make_seg_model.py`。
+
+### わかったこと
+
+- Mosaic X（車）の方位は最初から Lambert-93 の格子北が基準（+1.128° の補正は GoPro だけ）。
+- 建物の外形は地籍（cadastre）が点群と最もよく合う（ずれの中央値 0、p50 0.25 m）。
+- 復元した屋根と点群の差: 中央値 −1.6 cm、MAD 4.4 cm。
+- 車のカメラの高さは地面から約 2.8 m。GNSS の誤差は最大 1.8 m ほどあり、スカイラインで補正する。
 
 ## 状態
 
 - [x] 1 時間ごとの自動再開
 - [x] ネットワークの許可（panoramax.ign.fr / api.panoramax.xyz / panoramax-storage-public-fast.s3.gra.perf.cloud.ovh.net / data.toulouse-metropole.fr / panoramax.openstreetmap.fr）
 - [x] LiDAR 109 タイル（17 GB）・写真の一覧・BD TOPO・都市の公開データの取得
-- [ ] ほかは未着手
+- [x] 建物の形（試作範囲: x 573500〜574750, y 6278500〜6279750）
+- [ ] 試作範囲（ポン・ヌフ〜エスキロル〜キャピトル）で、姿勢 → 壁 → 地面 → 表示まで通す ← **いまここ**
+- [ ] 2.5 km / 5 km に広げる
+- [ ] ゲーム本体・公開

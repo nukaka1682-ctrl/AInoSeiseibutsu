@@ -62,8 +62,13 @@ def pano_meta():
     return _meta
 
 def pano_url(m, kind='hd'):
-    b = 'https://panoramax.ign.fr/api' if m.get('src', 'ign') == 'ign' else 'https://panoramax.openstreetmap.fr/api'
-    return f"{b}/pictures/{m['id']}/{kind}.jpg"
+    """写真の実体の URL（転送を 1 回省くため、保存場所の規則から直接作る）"""
+    i = m['id']; d = f'{i[0:2]}/{i[2:4]}/{i[4:6]}/{i[6:8]}/{i[9:]}'
+    if m.get('src', 'ign') == 'ign':
+        b = 'https://panoramax-storage-public-fast.s3.gra.perf.cloud.ovh.net'
+        return f'{b}/main-pictures/{d}.jpg' if kind == 'hd' else f'{b}/derivates/{d}/{kind}.jpg'
+    b = 'https://panoramax.openstreetmap.fr'
+    return f'{b}/images/{d}.jpg' if kind == 'hd' else f'{b}/api/pictures/{i}/{kind}.jpg'
 
 def fetch(url, path, timeout=120, tries=5):
     import time
