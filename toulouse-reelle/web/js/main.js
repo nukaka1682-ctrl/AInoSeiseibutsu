@@ -13,6 +13,7 @@ import { Input } from './input.js';
 import { Bike, Rig } from './bike.js';
 import { Far } from './far.js';
 import { Life } from './life.js';
+import { Mons } from './mons.js';
 import { Eye } from './eye.js';
 import { Game } from './game.js';
 import { D, save } from './save.js';
@@ -29,7 +30,7 @@ const get = p => fetch(DATA + p).then(r => { if (!r.ok) throw new Error(p); retu
 bp(.3);
 U.uDet.value = makeDetail(gl, touch ? 512 : 1024, 8);
 const city = new City(gl, scene, sh, DATA, ix, { R0: N('r0', R0), R1: N('r1', R1), size: N('tex', TX) }), water = city.water = new Water(gl, scene, { reflect: N('refl', RF) > 0 }), veg = new Veg(city, scene, sh), props = new Props(city, scene, sh, { R: R1 * .68 }), world = new World(city, props), bike = new Bike(world, scene, sh), rig = new Rig(cam, world), input = new Input(gl.domElement), far = new Far(city, scene, sh, DATA, ix, { R: N('far', RX) });
-const eye = new Eye(gl, sky);
+const eye = new Eye(gl, sky); let mons = null, mload = get('/mons.json').then(d => { mons = O.mons = new Mons(scene, sh, world, d); }).catch(e => console.warn('mons', e.message)).finally(() => { mload = null; });
 addEventListener('resize', () => { gl.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); });
 
 const fwd = new T.Vector3(), O = { T, gl, scene, cam, city, city3: city, sky, sh, U, water, veg, props, world, bike, rig, input, far, setTime }; let G = null, life = null, v = null, look = null, play = true;
@@ -50,7 +51,7 @@ gl.setAnimationLoop(t => {
   if (play) {
     const go = !G || G.state === 'play', on = !G || G.on; if (on && world.height(bike.p.x, bike.p.z) !== null) { if (bike.wait !== 0) { bike.wait = 0; bike.p.y = world.height(bike.p.x, bike.p.z); rig.fresh = true; } if (go && !window.HOLD) { const I = Q.has('ride') ? { go: 1, steer: 0, brake: 0, sprint: 0, lx: 0, ly: 0, zoom: 0 } : input.read(); if (G?.tour && !G.tour.run) { I.go = I.sprint = 0; I.brake = 1; } bike.update(dt, I); if (!G?.free) rig.update(dt, bike, I); } else if (G && !G.free && G.on) rig.update(dt, bike, { lx: 0, ly: 0, zoom: 0 }); } else if (on) rig.update(dt, bike, { lx: 0, ly: 0, zoom: 0 }); if (G?.view(dt, cam)) own = true;
   }
-  at.copy(own ? cam.position : bike.p); if (own && G) { cam.getWorldDirection(fwd); at.addScaledVector(fwd, G.on ? 20 : 130); } vel.set(Math.sin(bike.h) * bike.v, 0, -Math.cos(bike.h) * bike.v); city.update(at, own ? null : vel); city.tick(dt); veg.update(); props.update(at); life?.update(dt, at, bike, G); G?.update(dt); U.uCam.value.copy(cam.position); far.update(at, dt);
+  at.copy(own ? cam.position : bike.p); if (own && G) { cam.getWorldDirection(fwd); at.addScaledVector(fwd, G.on ? 20 : 130); } vel.set(Math.sin(bike.h) * bike.v, 0, -Math.cos(bike.h) * bike.v); city.update(at, own ? null : vel); city.tick(dt); veg.update(); props.update(at); mons?.update(cam.position); life?.update(dt, at, bike, G); G?.update(dt); U.uCam.value.copy(cam.position); far.update(at, dt);
   cam.getWorldDirection(fwd); fwd.y = 0; fwd.normalize(); gl.info.reset(); sh.update(gl, cam.position, fwd); water.update(cam); gl.render(scene, cam); if (N('eye', 1)) eye.update(dt, DEV); adapt(dt); if (G && !G.on && p0 < 1) { let a = 0, b = 0; for (const q of city.t.values()) { b++; if (q.st === 2) a++; } p0 = b > 5 && city.near(at, 90) ? 1 : Math.min(.96, a / Math.max(b, 8)); G.ready(p0); bp(.3 + .7 * p0); if (p0 > .55 || t - t0 > 15000) unboot(); }
-  if (city.busy || far.busy || !city.t.size || (city.fd && city.fd.size) || sh.C.some((c, i) => i && c.dirty)) O.quiet = 0; else if (++O.quiet === (DEV && N('eye', 1) ? 34 : 4)) { window.READY = 1; window.info = { calls: gl.info.render.calls, tris: gl.info.render.triangles, tex: gl.info.memory.textures, fmt: city.fmt, ms: Math.round(t - t0) }; }
+  if (city.busy || far.busy || mload || !city.t.size || (city.fd && city.fd.size) || sh.C.some((c, i) => i && c.dirty)) O.quiet = 0; else if (++O.quiet === (DEV && N('eye', 1) ? 34 : 4)) { window.READY = 1; window.info = { calls: gl.info.render.calls, tris: gl.info.render.triangles, tex: gl.info.memory.textures, fmt: city.fmt, ms: Math.round(t - t0) }; }
 });
