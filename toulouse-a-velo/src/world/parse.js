@@ -10,6 +10,7 @@ import { gardenPaths } from './squares.js';
 import { measureSpans } from './spandata.js';
 import { applyUnderpasses } from './underpassdata.js';
 import { paleBasins, parkPaths } from './parks.js';
+import { dykePaths, projectDykes } from './dykedata.js';
 import { historicCoreTest, oldTownTest } from '../config.js';
 import polygonClipping from 'polygon-clipping';
 
@@ -802,6 +803,7 @@ export function parseOsm(osm, proj, rect, bdtopo = []) {
   applyUnderpasses(roads, proj); // 大通りの台の下をくぐる道をトンネルに、台の上の短い橋をふつうの道に（Pont des Catalans の両岸）
   gardenPaths(roads, proj); // 広場の真ん中の庭の砂の園路（squares.js。Place Wilson）
   parkPaths(roads, areas); // 公園の中の小道は砂の園路（parks.js）
+  dykePaths(roads, projectDykes(proj)); // ガロンヌ川の堤の天端と足元の道（dykes.js）
   addParkingLanes(roads, proj); // フォーブールの狭い一方通行の通りの駐車の帯
   measureSpans(roads, proj); // 点群で測った橋の橋脚の位置と橋面の幅（spandata.js）
   markNoParking(roads, proj); // 写真で駐車のない通り

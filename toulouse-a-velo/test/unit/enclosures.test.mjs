@@ -133,8 +133,11 @@ test('塀のない生け垣（kind hedge: Embouchure の運河の側）: 地面�
   const { fixedWalls } = await import('../../src/world/enclosures.js');
   const { LocalProjection } = await import('../../src/geo.js');
   const proj = new LocalProjection(43.6142, 1.4321);
-  const hedge = fixedWalls(proj).filter((w) => w[5] === 'hedge');
+  const hedge = fixedWalls(proj, { minX: -700, maxX: 300, minZ: -200, maxZ: 400 }).filter((w) => w[5] === 'hedge');
   assert.ok(hedge.length >= 5 && hedge.every((w) => w[4] > 0.9 && w[4] < 1.2));
+  // 右岸の堤の天端（写真帖 K08-008〜011）は、手すり壁と道の陸の側に人の背より高い月桂樹の生け垣
+  const crest = new LocalProjection(43.60446, 1.4268), tall = fixedWalls(crest, { minX: -60, maxX: 60, minZ: -60, maxZ: 60 }).filter((w) => w[5] === 'hedge');
+  assert.ok(tall.length === 3 && tall.every((w) => w[4] > 2.3 && w[4] < 3));
   const mats = { enclosureBrick: {}, enclosureRender: {}, roof: {}, hedge: { leaf: true } };
   for (const terrain of [{ flat: false, h: (x) => x * 0.05 }, null]) {
     const grp = buildEnclosures([[0, 0, 10, 0, 1.05, 'hedge']], mats, null, terrain);
@@ -152,7 +155,7 @@ test('ツタに覆われた塀（kind ivy: Terre-Cabade 墓地の南の塀）: �
   const { fixedWalls } = await import('../../src/world/enclosures.js');
   const { LocalProjection } = await import('../../src/geo.js');
   const proj = new LocalProjection(43.6064, 1.4635);
-  const fw = fixedWalls(proj);
+  const fw = fixedWalls(proj, { minX: -900, maxX: 900, minZ: -900, maxZ: 900 });
   const ivy = fw.filter((w) => w[5] === 'ivy');
   assert.ok(ivy.length >= 8 && ivy.every((w) => w[4] > 2.8 && w[4] < 3.4));
   assert.ok(fw.some((w) => w[5] === 'render' && w[4] === 3), '西の端の漆喰の塀');

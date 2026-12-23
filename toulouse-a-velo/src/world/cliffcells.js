@@ -27,6 +27,7 @@ function apart(W, u0, v0, u1, v1) {
 
 // 壁の線分 q（位置 t）の、段 low（下の段の側か）の区画から見た、壁の向こうの格子点（自分の高さ own）の高さ。端の重みで段をすぼめる
 export function levelAcross(q, t, low, own, datum) {
+  if (q.soft) return q.ab + (q.bb - q.ab) * t + datum; // 堤の斜面の外周の辺（terrain.js の setTin）: 外の地面は辺の高さにそろえる
   const w = (q.ea ?? 1) + ((q.eb ?? 1) - (q.ea ?? 1)) * t;
   return low ? own - w * Math.max(0, own - (q.ab + (q.bb - q.ab) * t + datum)) : own + w * Math.max(0, q.at + (q.bt - q.at) * t + datum - own);
 }
@@ -225,6 +226,22 @@ export function cliffSeams(T, b, eps = 0.06) {
     if (!T.pieces.has(i - 1)) edge(c, r, c, r + 1, 1, 0, near(i - 1));
     if (!T.pieces.has(i - cols)) edge(c, r, c + 1, r, 0, 1, near(i - cols));
     for (const w of A.W) {
+      if (w.q?.soft) { // 堤の斜面の外周の辺: 外の地面の平面と辺の高さの残りの差
+        let t0 = 0, t1 = 1;
+        for (const [p, q] of [[w.a[0], w.b[0]], [w.a[1], w.b[1]]]) {
+          if (Math.abs(q - p) < 1e-9) {
+            if (p < 0 || p > 1) t1 = -1;
+            continue;
+          }
+          const s = -p / (q - p), t = (1 - p) / (q - p);
+          t0 = Math.max(t0, Math.min(s, t));
+          t1 = Math.min(t1, Math.max(s, t));
+        }
+        if (t1 - t0 < 1e-3) continue;
+        const at = (t) => [c + w.a[0] + (w.b[0] - w.a[0]) * t, r + w.a[1] + (w.b[1] - w.a[1]) * t], l = Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]) || 1;
+        edge(...at(t0), ...at(t1), -(w.b[1] - w.a[1]) / l, (w.b[0] - w.a[0]) / l, null);
+        continue;
+      }
       if (!w.ext) continue;
       const l = Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]) || 1;
       // マスの中だけ

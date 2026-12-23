@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import { PAVED, coverStamps, decodeCover, greenVerges, markAreas, paveAllees, railBanks, stampCover } from '../data/cover.js';
 import { sandParks } from './parks.js';
+import { wildGround } from './riverbank.js';
 
 const SEG = 20; // 板の分割数（頂点ごとの「旧市街か」を補間するため）
 
@@ -209,7 +210,7 @@ export function quayGroundTest(terrain, inGreySquare, inPavedQuay, skip = () => 
 // geometry: 地形のタイルの地面（terrainmesh.js。頂点はワールド座標）。あればそれに重ねて描く（同じ三角形なので地面とぴったり重なる）
 // lowQuay(x, z): 岸壁の下の段の地面（quayGroundTest）。'slab'（true も同じ）は小舗石ではなく大きな灰色の花崗岩の板
 // （利用者の写真: ラ・ドラードの下の段・ポン・ヌフの橋のたもと）、{ wall } は壁沿いのコンクリートの遊歩道と芝（config.js の PLAIN_QUAYS）
-export function buildCoverMesh(cover, bounds, shared, inOldTown = () => false, parsed = null, geometry = null, lowQuay = null, steep = null) {
+export function buildCoverMesh(cover, bounds, shared, inOldTown = () => false, parsed = null, geometry = null, lowQuay = null, steep = null, terrain = null) {
   const grid = decodeCover(cover);
   const w = bounds.maxX - bounds.minX, h = bounds.maxZ - bounds.minZ;
   let cx = (bounds.minX + bounds.maxX) / 2, cz = (bounds.minZ + bounds.maxZ) / 2;
@@ -255,6 +256,7 @@ export function buildCoverMesh(cover, bounds, shared, inOldTown = () => false, p
   paveAllees(grid);
   if (parsed) railBanks(grid, bounds, (parsed.rails || []).filter((r) => r.type === 'rail' && !r.bridge), parsed.roads, parsed.areas, stationYard(parsed.proj));
   if (parsed) greenVerges(grid, bounds, parsed.roads.concat((parsed.rails || []).map((r) => ({ pts: r.pts || r, width: 5, type: r.type === 'rail' ? 'rail' : undefined }))), parsed.areas, inOldTown, 9, steep); // 道から離れた公道（盛り土・法面）は芝
+  if (terrain?.shore) wildGround(grid, bounds, terrain.shore, terrain.dykeAt, parsed?.roads || []); // 川岸の茂みの下
   // 砂の地面の公園の中の印（公園にかかる板だけ）
   const parks = parsed ? sandParks(parsed.areas).filter((a) => a.bounds.maxX > bounds.minX && a.bounds.minX < bounds.maxX && a.bounds.maxZ > bounds.minZ && a.bounds.minZ < bounds.maxZ) : [];
   let sand = null;

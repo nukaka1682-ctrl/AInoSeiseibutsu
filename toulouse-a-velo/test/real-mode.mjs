@@ -146,7 +146,8 @@ for (let v of views) {
     window.__tavSimulate(v.sim || 0.3, v.ctl || {});
     document.getElementById('toast').classList.remove('show');
   }, v);
-  // 近くの区画の高解像度の航空写真が届くのを待つ
+  // 近くの区画の高解像度の航空写真が届き、タイルが組み上がるのを待つ（その間は描かない。1 枚の描画が組み立てより長くかかるため）
+  await page.evaluate(() => { window.__tavDebug.hold = true; });
   for (let i = 0; i < (v.wait || 40); i++) {
     await page.waitForTimeout(1000);
     const pending = await page.evaluate(() => {
@@ -155,7 +156,7 @@ for (let v of views) {
       const tiles = w.stream ? [...w.stream.tiles.values()].filter((t) => t.state === 'queued' || t.state === 'loading').length : 0;
       return (o ? o.chunks.filter((c) => c.want > c.level).length + o.active : 0) + tiles;
     });
-    if (pending === 0 && i > 5) break;
+    if (pending === 0 && i > 1) break;
   }
   if (v.cam) {
     // カメラを指定の位置・向きに固定して撮る（ゲームの更新を止め、描画と航空写真の読み込みだけ続ける）
@@ -192,29 +193,38 @@ for (let v of views) {
         c.updateProjectionMatrix();
       }
     }, v.cam);
+    // 航空写真の細かい区画（使うときだけ）が届くのを待つ
     for (let i = 0; i < 25; i++) {
-      await page.waitForTimeout(1000);
       const pending = await page.evaluate(() => { const o = window.__tav.world.real?.ortho; return o ? o.chunks.filter((c) => c.want > c.level).length + o.active : 0; });
-      if (pending === 0 && i > 5) break;
+      if (pending === 0) break;
+      await page.waitForTimeout(1000);
     }
   }
-  await page.waitForTimeout(600);
-  const info = await page.evaluate(() => {
+  // 3 枚描いてから止めて撮る（ソフトウェアの描画では 1 枚に 1〜2 秒かかるので、待つ間に描き続けない）
+  await page.evaluate((n) => new Promise((r) => {
+    window.__tavDebug.hold = false;
+    const f = () => (n-- > 0 ? requestAnimationFrame(f) : r());
+    requestAnimationFrame(f);
+  }), v.frames || 3);
+  const info = await page.evaluate((count) => {
+    window.__tavDebug.hold = true;
     const o = window.__tav.world.real?.ortho;
     const lv = [0, 0, 0, 0];
     for (const c of o?.chunks || []) lv[c.level]++;
     const st = window.__tav.world.stream;
     const tiles = st ? `、タイル ${st.readyCount} 枚（建物 ${st.totals.buildings}・三角形 ${st.totals.triangles}・組み立て平均 ${Math.round(st.totals.buildMs / Math.max(1, st.totals.built))} ms）` : '';
-    // この視点で 1 回描き直して数える（ゲームの描画は止まっていることがあり、前の視点の数が残るため）
-    const { renderer, scene, camera } = window.__tavDebug;
-    const auto = renderer.info.autoReset;
-    renderer.info.autoReset = false;
-    renderer.info.reset();
-    renderer.render(scene, camera);
-    const ri = { ...renderer.info.render }; // 影の地図の描画を含む
-    renderer.info.autoReset = auto;
-    return `y=${window.__tav.bike.y.toFixed(1)}、航空写真の解像度別の区画数 ${lv.join('/')}・失敗 ${o?.failures}${tiles}、描画コール ${ri.calls}・三角形 ${ri.triangles}`;
-  });
+    let draw = '';
+    if (count) { // stats: この視点で 1 回描き直して数える（影の地図の描画を含む）
+      const { renderer, scene, camera } = window.__tavDebug;
+      const auto = renderer.info.autoReset;
+      renderer.info.autoReset = false;
+      renderer.info.reset();
+      renderer.render(scene, camera);
+      draw = `、描画コール ${renderer.info.render.calls}・三角形 ${renderer.info.render.triangles}`;
+      renderer.info.autoReset = auto;
+    }
+    return `y=${window.__tav.bike.y.toFixed(1)}${o ? `、航空写真の解像度別の区画数 ${lv.join('/')}・失敗 ${o.failures}` : ''}${tiles}${draw}`;
+  }, !!v.stats);
   await page.screenshot({ path: join(out, `${v.name}.jpg`), type: 'jpeg', quality: 85, timeout: 240000 });
   say(`  ${v.name}: 自転車の高さ ${info}`);
   // probe: ページで評価する式（例: 近くの小物の位置を調べる）。結果を JSON で表示する

@@ -7,6 +7,8 @@ import * as THREE from 'three';
 import { Grid, pointInPolygon, pointInRing } from '../geo.js';
 import { CAR_ROADS, parkPavilions, parseOsm } from './parse.js';
 import { manualChains, nearManualQuay, quayChains, snapPathsToQuays, underBridgeLines } from './quays.js';
+import { dykeTrees, dykeWallTest, offDykes, projectDykes } from './dykedata.js';
+import { addThicket, markWild } from './riverbank.js';
 let photoQuays = null;
 const PHOTO_QUAYS = (proj) => (photoQuays && photoQuays.proj === proj ? photoQuays.list : (photoQuays = { proj, list: manualChains(proj) }).list);
 const steepFn = (T) => (x, z) => Math.hypot(T.h(x + 2, z) - T.h(x - 2, z), T.h(x, z + 2) - T.h(x, z - 2)) > 0.45; // 急な斜面（assemble.js の steepAt と同じ）
@@ -52,7 +54,7 @@ export async function assembleStreamWorld({ base, bbox, presetId, buildingMats, 
   await pause();
   const parsed = parseOsm(base.osm, proj, rect, []);
   addLiftKiosks(terrain.metroRaw); // メトロのエレベーターの地上の小屋（LiDAR で階段が見つからない駅）
-  if (terrain.quayLines) snapPathsToQuays(parsed.roads, quayChains(terrain.quayLines, proj).filter((c) => !c.pts.every((q) => nearManualQuay(PHOTO_QUAYS(proj), q.x, q.z))).concat(PHOTO_QUAYS(proj), railWallChains(terrain.railRaw, proj))); // 岸壁に沿う小道を壁のどちらか側へ（assemble.js と同じ）
+  if (terrain.quayLines) snapPathsToQuays(parsed.roads, offDykes(quayChains(terrain.quayLines, proj), projectDykes(proj)).filter((c) => !c.pts.every((q) => nearManualQuay(PHOTO_QUAYS(proj), q.x, q.z))).concat(PHOTO_QUAYS(proj), railWallChains(terrain.railRaw, proj))); // 岸壁に沿う小道を壁のどちらか側へ（assemble.js と同じ）
   extendRailBridges(parsed.roads, terrain.railRaw, proj, terrain.profiles, { lines: terrain.quayLines ? underBridgeLines(PHOTO_QUAYS(proj)) : [] }); // 線路の切り通しをまたぐ橋の端を壁の外まで
   progress('道路網を作成中…', 0.3);
   await pause();
@@ -85,7 +87,7 @@ export async function assembleStreamWorld({ base, bbox, presetId, buildingMats, 
 
   const streamer = new TileStreamer({
     presetId, bbox, rect, proj, layout, parsed, roadnet, inWater, onRoad, avenues, inOldTown, inCore, inGreySquare, inPavedQuay, inPhotoGarden,
-    materials: buildingMats, groundMats, waterDepthAt: ground.waterDepthAt, bankTrees: ground.bankTrees || [], collision, group,
+    materials: buildingMats, groundMats, waterDepthAt: ground.waterDepthAt, bankTrees: ground.bankTrees || [], shrubs: ground.shrubs || [], collision, group,
     terrain, far: ground.far, quayCentre: proj.project(43.5994, 1.4364), near, farDist: far,
   });
   for (const lm of landmarks) lm.y = terrain.h(lm.x, lm.z);
@@ -244,7 +246,8 @@ class TileStreamer {
     group.name = `tile-${t.key}`;
     // LiDAR は擁壁の段も高い塀に見えるので、擁壁（railbridges.js）のそばの塀は使わない
     const onWall = (this.retainingWall ||= retainingWallTest(this.terrain.railRaw, this.proj));
-    const lidarWalls = gardenWalls(clearNamedAreas(clearEntrances(clearRoads(tameWalls(projectWalls(data.walls, this.proj), buildings.concat(context)), (x, z) => this.roadnet.onRoad(x, z, 0.3) || onWall(x, z)), this.terrain.metro || []), this.parsed.areas, this.proj), this.inOldTown);
+    const onDyke = (this.dykeWall ||= dykeWallTest(this.terrain.dykes)); // 堤の斜面と川辺の茂みは塀ではない
+    const lidarWalls = gardenWalls(clearNamedAreas(clearEntrances(clearRoads(tameWalls(projectWalls(data.walls, this.proj), buildings.concat(context)), (x, z) => this.roadnet.onRoad(x, z, 0.3) || onWall(x, z) || onDyke(x, z)), this.terrain.metro || []), this.parsed.areas, this.proj), this.inOldTown);
     // 郊外の家の前の低い塀と門（LiDAR に写らない。隣のタイルの家も見て、中点がこのタイルに入る区間だけ）
     const front = frontWalls(buildings.concat(context), this.roadnet, { inOld: this.inOldTown, existing: lidarWalls, bounds: B });
     const walls = lidarWalls.concat(front, fixedWalls(this.proj, B), cemeteryWalls(this.parsed.areas, this.proj, B, (x, z) => this.roadnet.onRoad(x, z, 0.3)));
@@ -259,7 +262,7 @@ class TileStreamer {
     // 岸壁の下の段（石の板の河岸。小舗石の岸壁 setts は除く）と灰色の広場
     // 写真で決める庭の芝（data/cover.js の PHOTO_GARDENS。Place de la Daurade）は除く
     const lowQuay = quayGroundTest(T, this.inGreySquare, this.inPavedQuay, this.inPhotoGarden);
-    if (data.cover) ground.group.add(buildCoverMesh(data.cover, B, this.groundMats.cover, this.inOldTown, this.parsed, tile?.geometry, lowQuay, T.flat ? null : steepFn(T)));
+    if (data.cover) ground.group.add(buildCoverMesh(data.cover, B, this.groundMats.cover, this.inOldTown, this.parsed, tile?.geometry, lowQuay, T.flat ? null : steepFn(T), T));
     group.add(ground.group);
     await pause();
     if (t.state !== 'loading') return disposeGroup(group);
@@ -286,7 +289,7 @@ class TileStreamer {
     const cw = new CollisionWorld({ minX: B.minX - 80, maxX: B.maxX + 80, minZ: B.minZ - 80, maxZ: B.maxZ + 80 });
     group.add(buildEnclosures(walls, this.materials, cw, T));
     for (const [x, z] of ground.posts) if (!this.roadnet.onRoad(x, z, 0.3)) cw.addCircle(x, z, POST_HIT); // 横断歩道の脇の車止め（小道の線の上は見た目だけ）
-    for (const q of [...(T.quayWalls || []), ...(T.abutments || []), ...(T.rail?.fenceSegs || []), ...(T.floodSegs || []), ...(T.passageSegs || [])]) {
+    for (const q of [...(T.quayWalls || []), ...(T.abutments || []), ...(T.rail?.fenceSegs || []), ...(T.floodSegs || []), ...(T.passageSegs || []), ...(T.dykeSegs || [])]) {
       if (q.noParapet || q.gap != null) continue; // 手すり壁のない壁（橋面の下の橋台）・トンネルの口は当たり判定にしない（上の橋面を走る自転車を止めていた）
       const mx = (q.ax + q.bx) / 2, mz = (q.az + q.bz) / 2;
       if (mx >= B.minX && mx < B.maxX && mz >= B.minZ && mz < B.maxZ) cw.addSegment(q.ax, q.az, q.bx, q.bz); // 岸壁・高架の下の擁壁（タイルに中点が入る壁だけ）
@@ -327,19 +330,23 @@ class TileStreamer {
     const inBuildingSolid = solidOf(buildings), inContextSolid = solidOf(context);
     const insideContext = insideOf(context); // 隣のタイルの、境の近くの建物
     const inB = (x, z) => x >= B.minX && x < B.maxX && z >= B.minZ && z < B.maxZ;
+    const roadGap = (x, z) => this.roadnet.edgeGap(x, z, 9);
     let treePts;
     if (data.trees.length) {
-      const free = (x, z) => !this.inWater(x, z) && !underDeck(this.terrain, x, z) && !inEntrance(this.terrain.metro || [], x, z);
+      const dry = (x, z) => !underDeck(T, x, z) && !inEntrance(T.metro || [], x, z), free = (x, z) => !this.inWater(x, z) && dry(x, z);
+      const river = (list) => markWild(list, T.shore, { dykeAt: T.dykeAt, inWater: this.inWater, waterY: (x, z) => T.waterLevel(x, z), roadGap });
       // 車道・小道の上に立つ木（樹冠のてっぺんが道の上）は縁石の外の歩道へ寄せる（assemble.js と同じ）
       const onRamblas = onRamblasCarriageway(this.parsed.roads); // ジャン・ジョレス通りの車道の際の古い並木は植えない（ramblas.js）
-      treePts = curbTrees(projectTrees(data.trees, this.proj).filter((p) => free(p.x, p.z) && !onRamblas(p.x, p.z) && !deckEdgeTree(this.terrain, p)), this.roadnet, (x, z) => free(x, z) && !insideBuilding(x, z) && !insideContext(x, z));
+      treePts = curbTrees(river(dykeTrees(projectTrees(data.trees, this.proj), this.terrain.dykes)).filter((p) => (p.wild ? dry(p.x, p.z) : free(p.x, p.z)) && !onRamblas(p.x, p.z) && !deckEdgeTree(this.terrain, p)), this.roadnet, (x, z) => free(x, z) && !insideBuilding(x, z) && !insideContext(x, z));
     } else {
       const free = (x, z) => inB(x, z) && !this.roadnet.onRoad(x, z, 1.5) && !this.inWater(x, z) && !insideBuilding(x, z);
       const parks = this.parsed.areas.filter((a) => a.bounds.maxX > B.minX && a.bounds.minX < B.maxX && a.bounds.maxZ > B.minZ && a.bounds.minZ < B.maxZ);
       const roads = this.avenues.filter((r) => r.pts.some(([x, z]) => x > B.minX - 50 && x < B.maxX + 50 && z > B.minZ - 50 && z < B.maxZ + 50));
       treePts = fillParkTrees(parks, [], free).concat(streetTrees(roads, (x, z) => inB(x, z) && !this.roadnet.onRoad(x, z, 0.2) && !this.inWater(x, z) && !insideBuilding(x, z)));
     }
-    treePts = treePts.concat(this.bankTrees.filter((t) => inB(t.x, t.z) && !offshore(this.inWater, t.x, t.z))); // 街の外れの川岸の土手の木
+    // 街の外れの川岸の土手の木と、岸の低木の茂み（riverbank.js）
+    const bankFree = (x, z) => !underDeck(T, x, z) && !insideBuilding(x, z) && !insideContext(x, z);
+    treePts = addThicket(treePts, { bank: this.bankTrees.filter((t) => inB(t.x, t.z) && !offshore(this.inWater, t.x, t.z)), shrubs: this.shrubs.filter((t) => inB(t.x, t.z)), free: bankFree, roadGap, groundH: (x, z) => T.top(x, z) });
     treePts = addPhotoTrees(treePts, this.proj, inB); // 写真で決まる並木
     const clear = monumentClearance(monuments, this.proj);
     treePts = liftQuayTrees(treePts, T); // 岸壁の下の段の木は上の段へ

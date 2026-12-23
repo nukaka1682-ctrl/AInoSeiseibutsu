@@ -152,6 +152,18 @@ export class RoadNetwork {
     return best;
   }
 
+  // いちばん近い道の縁までの距離（道の上は 0。reach m より遠ければ reach）
+  edgeGap(x, z, reach = 10, filter = null) {
+    let gap = reach;
+    this.segGrid.queryPoint(x, z, this.maxHalfWidth + reach, (i) => {
+      const s = this.segs[i];
+      if (filter && !filter(s)) return;
+      const d = Math.sqrt(closestOnSegment(x, z, s.ax, s.az, s.bx, s.bz).d2) - s.road.width / 2;
+      if (d < gap) gap = d;
+    });
+    return Math.max(0, gap);
+  }
+
   // filter(seg): false の区間は数えない（例: 車道だけを見る）。既定は全部の道
   onRoad(x, z, margin = 0.8, filter = null) {
     let on = false;

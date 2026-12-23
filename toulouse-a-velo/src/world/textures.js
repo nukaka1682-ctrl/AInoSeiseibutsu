@@ -183,6 +183,55 @@ export function makeEnclosureTexture(kind) {
   return toTexture(c);
 }
 
+// 樹冠の葉（trees.js が 2.4 m 四方で三方向から投影する）。明るさだけの絵: 奥の暗いすき間（0）から、手前の光の当たった小枝の葉（1）まで
+// 5 層に重ねる。値は葉の重なりの高さでもあり、樹冠の縁では低い所から透けて、葉の形のぎざぎざの輪郭になる。userData.mean: 平均の値
+export const LEAF_TILE = 2.4;
+export function makeLeafTexture() {
+  const S = 512;
+  const [c, ctx] = canvas(S, S);
+  const rnd = mulberry32(77);
+  ctx.fillStyle = '#080808';
+  ctx.fillRect(0, 0, S, S);
+  const leaf = (x, y, a, len, w, v) => {
+    for (const ox of x < len ? [0, S] : x > S - len ? [0, -S] : [0]) for (const oy of y < len ? [0, S] : y > S - len ? [0, -S] : [0]) {
+      ctx.setTransform(Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), x + ox, y + oy);
+      const g = Math.round(v * 255), d = Math.round(v * 200);
+      ctx.fillStyle = `rgb(${g},${g},${g})`;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(len * 0.35, -w, len, 0);
+      ctx.quadraticCurveTo(len * 0.35, w, 0, 0);
+      ctx.fill();
+      // 葉の片側は少し暗い（主脈で折れる）
+      ctx.fillStyle = `rgb(${d},${d},${d})`;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(len * 0.35, w, len, 0);
+      ctx.fill();
+    }
+  };
+  for (const [n, lo, hi] of [[560, 0.14, 0.26], [520, 0.26, 0.42], [430, 0.42, 0.6], [300, 0.6, 0.8], [170, 0.8, 1]]) {
+    for (let i = 0; i < n; i++) {
+      // 小枝: 葉が左右に交互に 5〜9 枚
+      let x = rnd() * S, y = rnd() * S, a = rnd() * Math.PI * 2;
+      const v = lo + rnd() * (hi - lo), k = 5 + Math.floor(rnd() * 5), len = 15 + rnd() * 9;
+      for (let j = 0; j < k; j++) {
+        a += (rnd() - 0.5) * 0.3;
+        x += Math.cos(a) * len * 0.36;
+        y += Math.sin(a) * len * 0.36;
+        leaf((x + S) % S, (y + S) % S, a + (j % 2 ? 1 : -1) * (0.5 + rnd() * 0.5), len * (0.75 + rnd() * 0.4), len * (0.24 + rnd() * 0.12), v * (0.86 + rnd() * 0.2));
+      }
+    }
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const d = ctx.getImageData(0, 0, S, S).data;
+  let sum = 0;
+  for (let i = 0; i < d.length; i += 4) sum += d[i];
+  const t = toTexture(c, { srgb: false });
+  t.userData.mean = sum / (d.length / 4) / 255;
+  return t;
+}
+
 // 生け垣（街路写真帖 E08・F08・G07: 郊外の家の前の、刈り込んだトキワサンザシ・ゲッケイジュ・イボタノキの生け垣）。
 // 暗い葉の奥に、大きさと緑の違う小さな葉の重なり、ところどころ明るい新芽と深い影。512 px = 4 m（塀と同じ。色は頂点カラーで掛ける）
 export function makeHedgeTexture() {
@@ -748,6 +797,67 @@ export function makeAshlarTexture() {
   return toTexture(c);
 }
 
+// ガロンヌ川の堤の斜面のコンクリートの板（横 20 m × 縦 16 m で 1 周、v = 0 が足元。dykes.js の DYKE_TEX）。写真帖 N09-051・068・070・
+// M09-042: 高さ 約 1.65 m の段に並ぶ長さ 約 5 m の板。足元の 2 段は白っぽい灰色、上は暖かいベージュ。2 段おきの横の目地に茶色い草の株
+// （枯れ草と苔）が点々と並び、ほかの目地は細い線だけ。縦の目地は 2 段ごとに半分ずれる
+export function makeDykeTexture() {
+  const W = 1280, H = 1024, k = W / 20, ROW = 1.65;
+  const [c, ctx] = canvas(W, H), rnd = mulberry32(83);
+  ctx.fillStyle = '#d8cebd';
+  ctx.fillRect(0, 0, W, H);
+  const Y = (m) => H - m * k; // 足元からの高さ m → 画素
+  for (let r = 0; r * ROW < 16; r++) {
+    const y1 = Y(r * ROW), y0 = Y((r + 1) * ROW), off = (r >> 1) % 2 ? 2.5 : 0;
+    for (let x = off - 5; x < 20; x += 5) {
+      const t = rnd(), base = r < 2 ? ['#d5d4cb', '#cfcfc7', '#dad8ce'] : ['#dacfbe', '#d6cab8', '#ddd0c0', '#d3c9b9'];
+      const col = shadeSrgb(base[Math.floor(t * base.length)], 0.97 + rnd() * 0.06), seed = Math.floor(rnd() * 1e9);
+      for (const o of [0, 20]) { // 左右の端をまたぐ板は両側に
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect((x + o) * k, y0, 5 * k, y1 - y0);
+        ctx.clip();
+        ctx.fillStyle = col;
+        ctx.fillRect((x + o) * k, y0, 5 * k, y1 - y0);
+        const q = mulberry32(seed);
+        for (let i = 0; i < 7; i++) { // 雨のしみ
+          const w = (0.15 + q() * 0.7) * k, h = (0.3 + q() * 1.3) * k, X = (x + o + q() * 5) * k, g = ctx.createLinearGradient(0, y0, 0, y0 + h);
+          g.addColorStop(0, `rgba(96,84,70,${0.05 + q() * 0.1})`);
+          g.addColorStop(1, 'rgba(96,84,70,0)');
+          ctx.fillStyle = g;
+          ctx.fillRect(X, y0, w, h);
+        }
+        for (let i = 0; i < 1300; i++) {
+          ctx.fillStyle = q() < 0.55 ? 'rgba(88,78,66,0.13)' : 'rgba(255,252,244,0.2)';
+          ctx.fillRect((x + o + q() * 5) * k, y0 + q() * (y1 - y0), 1 + q() * 1.6, 1 + q());
+        }
+        ctx.restore();
+      }
+    }
+    // 縦の目地
+    ctx.fillStyle = 'rgba(92,80,66,0.5)';
+    for (let x = off; x < 20; x += 5) ctx.fillRect(x * k - 1, y0, 2, y1 - y0);
+  }
+  // 横の目地と草の株
+  for (let r = 1; r * ROW < 16; r++) {
+    const y = Y(r * ROW), weedy = r % 2 === 0;
+    ctx.fillStyle = weedy ? 'rgba(84,68,50,0.72)' : 'rgba(92,80,66,0.42)';
+    ctx.fillRect(0, y - 1.5, W, weedy ? 3.5 : 2);
+    for (let i = 0; i < (weedy ? 74 : 12); i++) {
+      const x = rnd() * W, w = (0.06 + rnd() * rnd() * 0.42) * k, h = (0.05 + rnd() * 0.13) * k, green = rnd() < 0.3;
+      for (const o of [0, -W, W]) {
+        const q = mulberry32(i * 97 + r * 13);
+        for (let j = 0; j < 9; j++) {
+          ctx.fillStyle = green ? ['#66683d', '#575a34', '#74734a'][j % 3] : ['#5e4935', '#6f583f', '#4d3d2d'][j % 3];
+          ctx.beginPath();
+          ctx.ellipse(x + o + (q() - 0.5) * w * 2, y + (q() - 0.35) * h * 1.5, w * (0.18 + q() * 0.3), h * (0.25 + q() * 0.35), 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  }
+  return toTexture(c);
+}
+
 // 縁石の花崗岩: 明るい灰色（写真 #8d817d〜#9c9a94）の長さ 0.8〜1.2 m の石を継ぎ目でつないだもの。
 // u = 通りの向き（4 m で 1 周）、v = 縁石の天端と立ち上がり（0.5 m）
 export function makeCurbTexture() {
@@ -1165,6 +1275,7 @@ export function makeTextures() {
     mural: makeMuralTexture(),
     granite: makeGraniteSlabTexture(),
     ashlar: makeAshlarTexture(),
+    dyke: makeDykeTexture(),
     capitoleSquare: makeCapitoleSquareTexture(),
     alsace: makeAlsaceTexture(),
   };

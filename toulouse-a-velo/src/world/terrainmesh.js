@@ -6,13 +6,14 @@ import * as THREE from 'three';
 import { MeshWriter } from './meshwriter.js';
 import { cliffSeams } from './cliffcells.js';
 import { extendHeights } from './terraincond.js';
+import { dykeTest } from './dykedata.js';
 
 export const TERRAIN_ORDER = { far: -40.5, ground: -40, mask: -39.9, maskReset: -39.8 };
 const KEEP = THREE.KeepStencilOp;
 const stencil = (func) => ({ stencilWrite: true, stencilRef: 1, stencilFunc: func, stencilFail: KEEP, stencilZFail: KEEP, stencilZPass: KEEP });
 
 // 岸壁や土手の急な斜面の色（地面のテクスチャに掛ける）。旧市街のまわりの川岸はレンガ、外はコンクリートと土
-const STEEP = { brick: [0.95, 0.66, 0.5], grey: [0.78, 0.76, 0.72] };
+const STEEP = { brick: [0.95, 0.66, 0.5], grey: [0.78, 0.76, 0.72], green: [0.78, 0.84, 0.6] }; // green: 堤のまわりの草の斜面（dykes.js）
 
 export function createTerrainMaterials(groundMat) {
   const ground = groundMat.clone();
@@ -69,13 +70,15 @@ export function buildTerrainTile(terrain, b, mats, { quayCentre = null, quayRadi
   const uv = (x, z) => [x / 6, -z / 6];
   w.quad([b.minX, 0, b.minZ], [b.maxX, 0, b.minZ], [b.maxX, 0, b.maxZ], [b.minX, 0, b.maxZ], [0, 1, 0],
     uv(b.minX, b.minZ), uv(b.maxX, b.minZ), uv(b.maxX, b.maxZ), uv(b.minX, b.maxZ), [1, 1, 1]);
+  const onDyke = terrain.dykes?.length ? dykeTest(terrain.dykes, 14) : () => false;
+  const steepAt = (x, z) => (onDyke(x, z) ? STEEP.green : quayCentre && Math.hypot(x - quayCentre[0], z - quayCentre[1]) < quayRadius ? STEEP.brick : STEEP.grey);
   // 急な斜面（岸壁・土手・切り通し）は石・レンガの色に
   for (let i = 0; i < w.nor.length; i += 3) {
     const ny = w.nor[i + 1];
     if (ny > 0.8) continue;
     const k = Math.min(1, (0.8 - ny) / 0.25);
     const x = w.pos[i], z = w.pos[i + 2];
-    const c = quayCentre && Math.hypot(x - quayCentre[0], z - quayCentre[1]) < quayRadius ? STEEP.brick : STEEP.grey;
+    const c = steepAt(x, z);
     for (let j = 0; j < 3; j++) w.col[i + j] = 1 + (c[j] - 1) * k;
   }
   // タイルの縁の垂れ幕（地面の縁から skirt m 下まで）: 読み込んでいない隣は 80 m の格子の遠くの地面なので、丘では高さが
@@ -95,7 +98,7 @@ export function buildTerrainTile(terrain, b, mats, { quayCentre = null, quayRadi
   // 段のついたまま終わる壁の端の、地面のすき間をふさぐ縦の面（cliffcells.js）
   const seam = new MeshWriter();
   for (const [p, q, nx, nz] of cliffSeams(terrain, b)) {
-    const steep = quayCentre && Math.hypot(p[0] - quayCentre[0], p[1] - quayCentre[1]) < quayRadius ? STEEP.brick : STEEP.grey, u = (p[0] * -nz + p[1] * nx) / 6, v = u + Math.hypot(q[0] - p[0], q[1] - p[1]) / 6;
+    const steep = steepAt(p[0], p[1]), u = (p[0] * -nz + p[1] * nx) / 6, v = u + Math.hypot(q[0] - p[0], q[1] - p[1]) / 6;
     seam.quad([p[0], p[2], p[1]], [q[0], q[2], q[1]], [q[0], q[3], q[1]], [p[0], p[3], p[1]], [nx, 0, nz], [u, p[2] / 6], [v, q[2] / 6], [v, q[3] / 6], [u, p[3] / 6], steep);
   }
   for (const k of ['pos', 'nor', 'uv', 'col']) for (const m of [sk, seam]) for (const v of m[k]) w[k].push(v);

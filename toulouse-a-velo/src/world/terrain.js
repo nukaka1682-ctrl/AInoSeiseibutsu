@@ -70,6 +70,7 @@ function planarLevel(g, u, v, lv, side) {
 }
 
 const CELL_EDGE = 0.02; // 崖の線がマスを通るとみなす、マスの縁の外の幅（マスの一辺に対する割合）
+const CLIFF_CELL = 1, TIN_CELL = 2; // マスの印: 崖の線が通る・堤の斜面の三角形がかかる
 // 線分 (u0, v0)–(u1, v1) が箱 [a, b]–[c, d] に入るか
 function inBox(u0, v0, u1, v1, a, b, c, d) {
   let t0 = 0, t1 = 1;
@@ -206,6 +207,7 @@ export class Terrain {
     this.deckGrid = new Grid(40);
     this.deckSegs = [];
     this.passages = []; // 大通りの台の下のトンネル（underpassdata.js の projectUnderpasses。ground.js の buildGroundBase）
+    this.tin = null; // 堤の斜面（setTin）
     this.areaLevels = new WeakMap();
     this.levelOverride = null; // (x, z) => 水面の高さ y（決まった所だけ。ほかは null。ground.js の buildGroundBase）
     // 地面の格子の線（ローカル座標での間隔）
@@ -295,6 +297,8 @@ export class Terrain {
     if (u >= 0 && v >= 0 && u <= g.cols - 1 && v <= g.rows - 1) {
       const cc = this.cliffCells, c = Math.min(Math.floor(u), g.cols - 2), r = Math.min(Math.floor(v), g.rows - 2);
       if (cc && cc[r * g.cols + c]) {
+        const t = side || !(cc[r * g.cols + c] & TIN_CELL) ? null : this.tinAt(x, z);
+        if (t) return t.p * x + t.q * z + t.r;
         const H = side ? null : this.pieceAt(r * g.cols + c, u, v, x, z);
         return (H ? planarOf(H, u - c, v - r) : planarLevel(g, u, v, this.cliffLevels, side || this.cliffSide(x, z))) - DATUM;
       }
@@ -318,7 +322,7 @@ export class Terrain {
     this.cliffCells = null;
     this.pieces = null;
     this.levelCaps = new Map(); // 格子点の高さの上限（橋面の下。bridges.js の sinkUnderDecks）
-    if (!segs.length) return;
+    if (!segs.length && !this.tin) return;
     const cells = new Uint8Array(cols * rows);
     const best = new Map(); // 格子点 → いちばん近い線分 { d2, d, t, q }
     segs.forEach((q, i) => {
@@ -328,7 +332,7 @@ export class Terrain {
       const u0 = g.ax * q.ax + g.bx, v0 = g.az * q.az + g.bz, u1 = g.ax * q.bx + g.bx, v1 = g.az * q.bz + g.bz;
       for (let r = Math.max(0, Math.floor(Math.min(v0, v1) - CELL_EDGE)); r <= Math.min(rows - 2, Math.floor(Math.max(v0, v1) + CELL_EDGE)); r++) {
         for (let c = Math.max(0, Math.floor(Math.min(u0, u1) - CELL_EDGE)); c <= Math.min(cols - 2, Math.floor(Math.max(u0, u1) + CELL_EDGE)); c++) {
-          if (inBox(u0, v0, u1, v1, c - CELL_EDGE, r - CELL_EDGE, c + 1 + CELL_EDGE, r + 1 + CELL_EDGE)) cells[r * cols + c] = 1;
+          if (inBox(u0, v0, u1, v1, c - CELL_EDGE, r - CELL_EDGE, c + 1 + CELL_EDGE, r + 1 + CELL_EDGE)) cells[r * cols + c] = CLIFF_CELL;
         }
       }
       const c0 = Math.max(0, Math.ceil(g.ax * (Math.min(q.ax, q.bx) - reach) + g.bx)), c1 = Math.min(cols - 1, Math.floor(g.ax * (Math.max(q.ax, q.bx) + reach) + g.bx));
@@ -363,20 +367,103 @@ export class Terrain {
       }
       this.cliffLevels.set(k, [lo, hi]);
     }
+    if (this.tin) this.markTin(cells);
     this.cliffCells = cells;
+  }
+
+  // 5 m の格子では表せない細い斜面（ガロンヌ川の堤の 45° の法面と、その上の道・裏の土手。dykes.js）を、三角形の平面で持つ。
+  // 三角形の中の地面は格子でなくその平面。setCliffs の前に呼ぶ（マスの印は setCliffs が付ける）。
+  // tris: [[A, B, C, 種類]…]（点は [x, z, y]）、soft: 外周の辺 [{ ax, az, bx, bz, nx, nz（外へ向く向き）, at, bt, ab, bb（辺の高さ） }]。
+  // 外側の地面は、辺の高さに合わせてつながる（cliffcells.js）。inner: 中の辺 [[ax, az, bx, bz]…]（重ねる面を切る線）
+  setTin(tris, soft, inner) {
+    const box = (P) => [Math.min(...P.map((p) => p[0])), Math.min(...P.map((p) => p[1])), Math.max(...P.map((p) => p[0])), Math.max(...P.map((p) => p[1]))];
+    this.tinGrid = new Grid(10);
+    this.tin = [];
+    for (const [A, B, C, kind] of tris) {
+      const ux = B[0] - A[0], uz = B[1] - A[1], uy = B[2] - A[2], vx = C[0] - A[0], vz = C[1] - A[1], vy = C[2] - A[2], det = ux * vz - uz * vx;
+      if (Math.abs(det) < 1e-3) continue; // つぶれた三角形
+      const p = (uy * vz - vy * uz) / det, q = (ux * vy - vx * uy) / det;
+      this.tinGrid.insertBounds(...box([A, B, C]), this.tin.length);
+      this.tin.push({ A, B, C, kind, p, q, r: A[2] - p * A[0] - q * A[1], s: Math.sign(det) });
+    }
+    this.tinSoft = soft.map((q) => ({ ...q, soft: true }));
+    this.tinLines = [...this.tinSoft.map((q) => [q.ax, q.az, q.bx, q.bz]), ...inner];
+    this.softGrid = new Grid(10);
+    this.tinSoft.forEach((q, i) => this.softGrid.insertBounds(...box([[q.ax, q.az], [q.bx, q.bz]]), i));
+    this.tinLineGrid = new Grid(10);
+    this.tinLines.forEach(([ax, az, bx, bz], i) => this.tinLineGrid.insertBounds(...box([[ax, az], [bx, bz]]), i));
+  }
+
+  // 点 (x, z) を含む堤の三角形（なければ null）
+  tinAt(x, z) {
+    if (!this.tin) return null;
+    let hit = null;
+    this.tinGrid.queryPoint(x, z, 0, (i) => {
+      if (hit) return;
+      const t = this.tin[i], { A, B, C, s } = t, e = (P, Q) => ((Q[0] - P[0]) * (z - P[1]) - (Q[1] - P[1]) * (x - P[0])) * s;
+      if (e(A, B) >= -1e-6 && e(B, C) >= -1e-6 && e(C, A) >= -1e-6) hit = t;
+    });
+    return hit;
+  }
+
+  // 堤の三角形のかかるマスに印を付け、格子点を合わせる: 中の点は斜面の高さ、すぐ外の点は 5 m の格子でなまって辺より高ければ辺の高さまで
+  // 下げる（keep(k): false の点はそのまま）
+  markTin(cells, { reach = 7.5, near = 3.5 } = {}) {
+    const g = this.near, D = g.data, { cols, rows } = g;
+    const range = (pts, m, fn) => { // 点の集まりの箱（m マス広げる）のマス
+      const u = pts.map((p) => g.ax * p[0] + g.bx), v = pts.map((p) => g.az * p[1] + g.bz);
+      for (let r = Math.max(0, Math.floor(Math.min(...v) - m)); r <= Math.min(rows - 2, Math.floor(Math.max(...v) + m)); r++) {
+        for (let c = Math.max(0, Math.floor(Math.min(...u) - m)); c <= Math.min(cols - 2, Math.floor(Math.max(...u) + m)); c++) fn(c, r);
+      }
+    };
+    for (const { A, B, C } of this.tin) {
+      range([A, B, C], CELL_EDGE, (c, r) => {
+        const k = r * cols + c;
+        if (cells[k] & TIN_CELL) return;
+        const cross = [[A, B], [B, C], [C, A]].some(([p, q]) => inBox(g.ax * p[0] + g.bx, g.az * p[1] + g.bz, g.ax * q[0] + g.bx, g.az * q[1] + g.bz, c - CELL_EDGE, r - CELL_EDGE, c + 1 + CELL_EDGE, r + 1 + CELL_EDGE));
+        if (cross || this.tinAt((c + 0.5 - g.bx) / g.ax, (r + 0.5 - g.bz) / g.az)) cells[k] |= TIN_CELL;
+      });
+    }
+    const low = new Map(); // 外の格子点 → いちばん近い辺 { d2, y }
+    for (const q of this.tinSoft) {
+      range([[q.ax - reach, q.az - reach], [q.bx + reach, q.bz + reach], [q.ax + reach, q.az + reach], [q.bx - reach, q.bz - reach]], 1, (c, r) => {
+        const x = (c - g.bx) / g.ax, z = (r - g.bz) / g.az, cs = closestOnSegment(x, z, q.ax, q.az, q.bx, q.bz), k = r * cols + c;
+        if (cs.d2 > reach * reach || cs.d2 >= (low.get(k)?.d2 ?? Infinity)) return;
+        low.set(k, { d2: cs.d2, y: q.ab + (q.bb - q.ab) * cs.t + DATUM });
+      });
+    }
+    for (const [k, { d2, y }] of low) {
+      const c = k % cols, x = (c - g.bx) / g.ax, z = ((k - c) / cols - g.bz) / g.az;
+      if (this.tinAt(x, z) || Number.isNaN(D[k])) continue;
+      D[k] -= Math.min(1, Math.max(0, (reach - Math.sqrt(d2)) / (reach - near))) * Math.max(0, D[k] - y);
+    }
+    for (const t of this.tin) {
+      range([t.A, t.B, t.C], 1, (c, r) => {
+        const x = (c - g.bx) / g.ax, z = (r - g.bz) / g.az;
+        if (this.tinAt(x, z) === t) D[r * cols + c] = t.p * x + t.q * z + t.r + DATUM;
+      });
+    }
+  }
+
+  // 堤の斜面のかかるマスの格子点の番号
+  tinNodes() {
+    const out = new Set(), { cols } = this.near;
+    if (this.tin && this.cliffCells) this.cliffCells.forEach((v, k) => v & TIN_CELL && [k, k + 1, k + cols, k + cols + 1].forEach((i) => out.add(i)));
+    return out;
   }
 
   // 崖の線の通るマスの地面: 壁で区切った区画ごとの四隅の高さ（cliffcells.js）。マスの番号 → { L, H … }。
   // 格子の高さを書き直したら（川底・橋の下を下げる、高架の下の擁壁）もう一度呼ぶ。それまでは格子点の 2 つの高さ（cliffLevels）で読む
   solveCliffs() {
-    this.pieces = this.cliffCells ? solveCliffCells(this.near, this.cliffCells, (c, r) => this.cellCliffs(c, r), this.cliffSegs, DATUM, this.levelCaps) : null;
+    this.pieces = this.cliffCells ? solveCliffCells(this.near, this.cliffCells, (c, r) => this.cellCliffs(c, r), this.tin ? this.cliffSegs.concat(this.tinSoft) : this.cliffSegs, DATUM, this.levelCaps) : null;
   }
 
-  // マス (c, r) を通る崖の線（マスの縁から CELL_EDGE マスまで）
+  // マス (c, r) を通る崖の線と、堤の斜面の外周の辺（マスの縁から CELL_EDGE マスまで）
   cellCliffs(c, r) {
-    const g = this.near, e = CELL_EDGE, X = [(c - e - g.bx) / g.ax, (c + 1 + e - g.bx) / g.ax], Z = [(r - e - g.bz) / g.az, (r + 1 + e - g.bz) / g.az], seen = new Set();
-    this.cliffGrid.query(Math.min(...X), Math.min(...Z), Math.max(...X), Math.max(...Z), (i) => seen.add(i));
-    return [...seen].map((i) => this.cliffSegs[i]).filter((q) => inBox(g.ax * q.ax + g.bx, g.az * q.az + g.bz, g.ax * q.bx + g.bx, g.az * q.bz + g.bz, c - e, r - e, c + 1 + e, r + 1 + e));
+    const g = this.near, e = CELL_EDGE, X = [(c - e - g.bx) / g.ax, (c + 1 + e - g.bx) / g.ax], Z = [(r - e - g.bz) / g.az, (r + 1 + e - g.bz) / g.az], out = new Set();
+    this.cliffGrid.query(Math.min(...X), Math.min(...Z), Math.max(...X), Math.max(...Z), (i) => out.add(this.cliffSegs[i]));
+    if (this.tin) this.softGrid.query(Math.min(...X), Math.min(...Z), Math.max(...X), Math.max(...Z), (i) => out.add(this.tinSoft[i]));
+    return [...out].filter((q) => inBox(g.ax * q.ax + g.bx, g.az * q.az + g.bz, g.ax * q.bx + g.bx, g.az * q.bz + g.bz, c - e, r - e, c + 1 + e, r + 1 + e));
   }
 
   // 崖のあるマス i の中の点の、区画の四隅の高さ（標高。区画の分からない細い隙間の中は、いちばん近い線の段）
@@ -385,6 +472,14 @@ export class Terrain {
     if (!p) return null;
     const m = labelAt(p, u - p.c, v - p.r);
     if (m >= 0) return p.H[m];
+    if (this.tin) { // 堤の斜面のすぐ外の細い切れ端は、いちばん近い辺の高さ
+      let y = null, bd = 1;
+      this.softGrid.queryPoint(x, z, 1, (j) => {
+        const q = this.tinSoft[j], cs = closestOnSegment(x, z, q.ax, q.az, q.bx, q.bz);
+        if (cs.d2 < bd) [bd, y] = [cs.d2, q.ab + (q.bb - q.ab) * cs.t + DATUM];
+      });
+      if (y != null) return [y, y, y, y];
+    }
     const k = this.cliffSide(x, z) > 0 ? 0 : 1, { cols, data: D } = this.near;
     return [i, i + 1, i + cols, i + cols + 1].map((j) => this.cliffLevels.get(j)?.[k] ?? D[j]);
   }
@@ -398,7 +493,14 @@ export class Terrain {
   // 点 (x, z) が、崖の線の通るマスの中か
   inCliffCell(x, z) {
     const g = this.near, c = Math.floor(g.ax * x + g.bx), r = Math.floor(g.az * z + g.bz);
-    return c >= 0 && r >= 0 && c < g.cols - 1 && r < g.rows - 1 && this.cliffCells[r * g.cols + c] === 1;
+    return c >= 0 && r >= 0 && c < g.cols - 1 && r < g.rows - 1 && (this.cliffCells[r * g.cols + c] & CLIFF_CELL) > 0;
+  }
+
+  // 点 (x, z) が、堤の斜面の三角形のかかるマスの中か
+  inTinCell(x, z) {
+    if (!this.tin || !this.cliffCells) return false;
+    const g = this.near, c = Math.floor(g.ax * x + g.bx), r = Math.floor(g.az * z + g.bz);
+    return c >= 0 && r >= 0 && c < g.cols - 1 && r < g.rows - 1 && (this.cliffCells[r * g.cols + c] & TIN_CELL) > 0;
   }
 
   // 点 (x, z) が、いちばん近い崖の線のどちら側か（1: 下の段、-1: 上の段）。近くに線がなければ 1
@@ -436,6 +538,16 @@ export class Terrain {
     if (side && side.s) side = side.s;
     else if (side && side.H) { // 段が 3 つ出会う所の切れ端は、その面の傾き
       const g = this.near, H = side.H, up = side.up, dx = (up ? H[1] - H[0] : H[3] - H[2]) * g.ax, dz = (up ? H[3] - H[1] : H[2] - H[0]) * g.az, l = Math.hypot(dx, 1, dz);
+      out[0] = -dx / l;
+      out[1] = 1 / l;
+      out[2] = -dz / l;
+      return out;
+    }
+    // 堤の斜面の中はその平面の向き、すぐ外は斜面の側を見ない（足元の道が斜面の明るさにならないように）
+    if (side == null && this.tin && (this.inTinCell(x + e, z) || this.inTinCell(x - e, z) || this.inTinCell(x, z + e) || this.inTinCell(x, z - e))) {
+      const t = this.tinAt(x, z), at = (px, pz) => (this.tinAt(px, pz) ? null : this.h(px, pz)), y = t ? 0 : this.h(x, z);
+      const slope = (a, b) => (a != null && b != null ? (a - b) / (2 * e) : a != null ? (a - y) / e : b != null ? (y - b) / e : 0);
+      const dx = t ? t.p : slope(at(x + e, z), at(x - e, z)), dz = t ? t.q : slope(at(x, z + e), at(x, z - e)), l = Math.hypot(dx, 1, dz);
       out[0] = -dx / l;
       out[1] = 1 / l;
       out[2] = -dz / l;
@@ -682,6 +794,17 @@ export class Terrain {
         for (const part of parts) cutByLine(part, q.ax, q.az, q.bx - q.ax, q.bz - q.az, next);
         parts = next;
       });
+      const inTin = (cc[r * g.cols + c] & TIN_CELL) > 0;
+      if (inTin) {
+        const done = new Set();
+        this.tinLineGrid.query(x0, z0, x1, z1, (i) => {
+          if (done.has(i)) return;
+          done.add(i);
+          const [ax, az, bx, bz] = this.tinLines[i], next = [];
+          for (const part of parts) cutByLine(part, ax, az, bx - ax, bz - az, next);
+          parts = next;
+        });
+      }
       for (const part of parts) {
         let px = 0, pz = 0;
         for (const v of part) {
@@ -690,11 +813,18 @@ export class Terrain {
         }
         px /= part.length;
         pz /= part.length;
-        const i = r * g.cols + c, u = g.ax * px + g.bx, v = g.az * pz + g.bz, H = this.pieceAt(i, u, v, px, pz);
+        const i = r * g.cols + c, u = g.ax * px + g.bx, v = g.az * pz + g.bz, t = inTin ? this.tinAt(px, pz) : null;
+        if (t) { // 堤の斜面の平面（マスの四隅の高さで表す）
+          const y = (a, b) => (t.p * (c + a - g.bx)) / g.ax + (t.q * (r + b - g.bz)) / g.az + t.r + DATUM;
+          part.side = { H: [y(0, 0), y(1, 0), y(0, 1), y(1, 1)], c, r, up: true, s: 0, tin: t.kind };
+          out.push(part);
+          continue;
+        }
+        const H = this.pieceAt(i, u, v, px, pz);
         part.side = this.cliffSide(px, pz);
         if (H) {
           // s: 法線をまわりの同じ段の面の傾き（なめらか）から決める。格子点の 2 つの高さと合わない所（段が 3 つ）は、その面の傾き
-          const k = part.side > 0 ? 0 : 1, same = [i, i + 1, i + g.cols, i + g.cols + 1].every((j, n) => Math.abs((this.cliffLevels.get(j)?.[k] ?? g.data[j]) - H[n]) < 0.35);
+          const k = part.side > 0 ? 0 : 1, same = !inTin && [i, i + 1, i + g.cols, i + g.cols + 1].every((j, n) => Math.abs((this.cliffLevels.get(j)?.[k] ?? g.data[j]) - H[n]) < 0.35);
           part.side = { H, c, r, up: u - c >= v - r, s: same ? part.side : 0 };
         }
         out.push(part);

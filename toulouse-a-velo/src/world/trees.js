@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Grid, closestOnSegment, hash01, mulberry32, pointInPolygon, pointInRing } from '../geo.js';
 import { CAR_ROADS } from './parse.js';
-import { makeBarkTexture } from './textures.js';
+import { LEAF_TILE, makeBarkTexture, makeLeafTexture } from './textures.js';
 
 const MAX_TREES = 16000;
 
@@ -150,6 +150,17 @@ export function shapeTrees(points, canPlace = () => true, groundH = null, isPlan
   for (const t of points) {
     const x = t.x ?? t[0], z = t.z ?? t[1], y = t.abs ? t.y : (t.y ?? 0) + (groundH ? groundH(x, z) : 0);
     const seed = treeSeed(x, z);
+    if (t.shrub) {
+      // 川岸の低木（riverbank.js）: 地面まで葉のある塊。下の 2 割は土の中（根元が見えない）
+      out.push({ x, z, y, r: t.r, crownH: t.h * 0.6, crownY: t.h * 0.42, trunkH: 0, shrub: true, seed });
+      continue;
+    }
+    if (t.wild) {
+      // 川辺の林の木: 根元近くから葉が茂る。道に張り出す木（low）は下枝を高く
+      const bottom = Math.min(t.low ?? 0.5 + hash01(seed, 9) * 0.9, t.h * 0.5), crownH = (t.h - bottom) / 2;
+      out.push({ x, z, y, r: Math.max(1.8, Math.min(t.r * 1.05, crownH * 1.2)), crownH, crownY: bottom + crownH, trunkH: bottom + crownH * 0.6, wild: true, seed });
+      continue;
+    }
     if (!(t.h > 0) || !(t.r > 0)) {
       // 大きさの分からない木（OSM・並木道・公園に補った木）
       const r = 2.4 + hash01(seed, 1) * 2.4;
@@ -282,38 +293,64 @@ const LUMPS_GLSL = `
 
 // 葉の塊のまだら模様と、樹冠の下側の陰（UV を使わず、樹冠の中の位置から 3D ノイズで作る）。
 // lumps: false なら大きなこぶは付けない（糸杉の紡錘形。縦に伸ばした樹冠のこぶは先が旗のように飛び出す）
+// 葉の描き方: 遠くは 3D ノイズの濃淡と縁の穴、近く（約 45 m まで）は葉のテクスチャ（textures.js の makeLeafTexture）を木の大きさに
+// よらず同じ寸法で三方向から投影する（ノイズだけでは、目の前の茂みが滑らかな岩のように見えた）
+const LEAF_VERT = `
+  #ifdef USE_INSTANCING
+    vLeafW = vLeafPos * vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz)) + fract(instanceMatrix[3].xzx * vec3(0.371, 0.513, 0.917)) * ${LEAF_TILE.toFixed(1)};
+  #else
+    vLeafW = vLeafPos;
+  #endif
+  vLeafN = objectNormal;`;
+let leafTexture = null;
 function leafShading(material, { lumps = true } = {}) {
+  if (typeof document !== 'undefined') leafTexture ||= makeLeafTexture();
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.leafMap = { value: leafTexture };
+    shader.uniforms.leafMean = { value: leafTexture?.userData.mean ?? 0.4 };
+    const vary = 'varying vec3 vLeafPos;\nvarying vec3 vLeafW;\nvarying vec3 vLeafN;';
     shader.vertexShader = lumps
       ? shader.vertexShader
-        .replace('#include <common>', `#include <common>\nvarying vec3 vLeafPos;\n${LUMPS_GLSL}`)
+        .replace('#include <common>', `#include <common>\n${vary}\n${LUMPS_GLSL}`)
         .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvec3 lumpN;\nvec3 lumpP = crownLumps(position, objectNormal, lumpN);\nobjectNormal = lumpN;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed = lumpP;\nvLeafPos = lumpP;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>\ntransformed = lumpP;\nvLeafPos = lumpP;\n${LEAF_VERT}`)
       : shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vLeafPos;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLeafPos = position;');
+        .replace('#include <common>', `#include <common>\n${vary}`)
+        .replace('#include <begin_vertex>', `#include <begin_vertex>\nvLeafPos = position;\n${LEAF_VERT}`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
-        varying vec3 vLeafPos;
+        ${vary}
+        uniform sampler2D leafMap;
+        uniform float leafMean;
         float leafHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
         float leafNoise(vec3 x) {
           vec3 i = floor(x), f = fract(x);
           f = f * f * (3.0 - 2.0 * f);
           return mix(mix(mix(leafHash(i), leafHash(i + vec3(1, 0, 0)), f.x), mix(leafHash(i + vec3(0, 1, 0)), leafHash(i + vec3(1, 1, 0)), f.x), f.y),
                      mix(mix(leafHash(i + vec3(0, 0, 1)), leafHash(i + vec3(1, 0, 1)), f.x), mix(leafHash(i + vec3(0, 1, 1)), leafHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+        }
+        float leafSpray(vec3 p, vec3 n) {
+          vec3 w = pow(abs(n), vec3(6.0));
+          w /= w.x + w.y + w.z + 1e-4;
+          p /= ${LEAF_TILE.toFixed(1)};
+          return texture2D(leafMap, p.zy).r * w.x + texture2D(leafMap, p.xz + 0.37).r * w.y + texture2D(leafMap, p.xy + 0.71).r * w.z;
         }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         float leaf = leafNoise(vLeafPos * 5.0) * 0.55 + leafNoise(vLeafPos * 13.0) * 0.45;
-        diffuseColor.rgb *= (0.72 + leaf * 0.56) * (0.74 + 0.26 * smoothstep(-0.9, 0.6, vLeafPos.y));`)
-      // 樹冠の縁（面が視線と平行に近い所）は葉の塊のすき間から向こうが見える: 3D ノイズで穴をあけ、輪郭をぎざぎざに
+        float spray = leafSpray(vLeafW, vLeafN), clump = leafNoise(vLeafW * 1.7) - 0.5, sprayD = spray - leafMean + clump * 0.45; // 約 60 cm の枝の塊
+        diffuseColor.rgb *= (0.72 + leaf * 0.56) * (0.74 + 0.26 * smoothstep(-0.9, 0.6, vLeafPos.y));
+        // 手前の葉は明るく黄み、奥は暗く青み
+        diffuseColor.rgb *= max(vec3(0.16), vec3(1.0) + sprayD * vec3(1.5, 1.4, 1.1));`)
+      // 樹冠の縁（面が視線と平行に近い所）は葉の塊のすき間から向こうが見える: 3D ノイズ・葉の重なりの低い所で穴をあけ、輪郭をぎざぎざに
       .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
         float facing = abs(dot(normal, normalize(vViewPosition)));
-        float gaps = leafNoise(vLeafPos * 8.0) * 0.6 + leafNoise(vLeafPos * 19.0) * 0.4;
-        if (facing < 0.6 && gaps < (0.6 - facing) * 1.9) discard;
+        float leafNear = 1.0 - smoothstep(18.0, 45.0, length(vViewPosition));
+        float gaps = mix(leafNoise(vLeafPos * 8.0) * 0.6 + leafNoise(vLeafPos * 19.0) * 0.4, spray + 0.5 - leafMean + clump * 0.9, leafNear);
+        if (gaps < (mix(0.6, 0.72, leafNear) - facing) * 1.9) discard;
         // 樹冠の中にも小さなすき間（街路写真帖のプラタナス: 葉の間から空が点々と見える）
-        if (gaps < 0.16) discard;`);
+        if (gaps < mix(0.16, -0.12, leafNear)) discard;`);
   };
-  material.customProgramCacheKey = () => 'leaf-shading-v3';
+  material.customProgramCacheKey = () => 'leaf-shading-v5';
 }
 
 // 樹冠の影の形もこぶに合わせる
@@ -335,10 +372,12 @@ const LEAF = {
   other: ['#5b7034', '#667a3a', '#52682f', '#6d7c3d', '#587036', '#5f7440', '#737c37', '#4f6033'],
   magnolia: ['#46552a', '#4f5e2c', '#5a6630', '#4a5928'], // 写真 #4f5a2a〜#7e784d（日なたの上は黄緑）
   cypress: ['#2f3d24', '#34432a', '#2a3822', '#3a4a2c'], // 糸杉の濃い緑
+  // 川辺の林と低木（写真帖 M09-042・N09-051・K08-008 と航空写真: 暗い緑のポプラ・ハンノキに、灰色がかった柳が交じる）
+  wild: ['#4c5e31', '#566b35', '#61753a', '#445429', '#6d7d49', '#5a6d3c', '#748152'],
 };
 // 幹の色（樹皮の模様に掛ける）: プラタナスはまだらな樹皮をそのまま、ほかの木は暗い灰褐色
 // （プラタナスは街路写真帖の並木の幹: 灰緑とクリーム色のまだらで、白っぽすぎない）
-const BARK_TINT = { plane: '#c8c4b2', other: '#7a6c5e', magnolia: '#85837e', cypress: '#6e6158' };
+const BARK_TINT = { plane: '#c8c4b2', other: '#7a6c5e', magnolia: '#85837e', cypress: '#6e6158', wild: '#6f665a' };
 
 let barkTexture = null;
 const CYPRESS_MAX_R = 4.5; // Terre-Cabade の LiDAR の木の 9 割（数本の糸杉がつながった塊も糸杉に）
@@ -353,21 +392,24 @@ export function buildTrees(points, { isPlane = () => false, isMagnolia = () => f
   const group = new THREE.Group();
   group.name = 'trees';
   group.userData.points = src;
-  group.userData.trunks = trees.map((t) => [t.x, t.z]);
+  group.userData.trunks = trees.filter((t) => !t.shrub).map((t) => [t.x, t.z]);
   if (!n) return group;
 
   if (typeof document !== 'undefined') barkTexture ||= makeBarkTexture(); // Node（テストの自動走行）ではテクスチャなし
   const trunkMat = new THREE.MeshLambertMaterial({ map: barkTexture });
   const crownMat = new THREE.MeshLambertMaterial({ color: '#ffffff' });
   leafShading(crownMat);
-  const trunks = new THREE.InstancedMesh(forkedTrunk(), trunkMat, n);
+  const nTrunks = group.userData.trunks.length;
+  const trunks = new THREE.InstancedMesh(forkedTrunk(), trunkMat, Math.max(1, nTrunks));
+  trunks.count = nTrunks;
   // 墓地の木は糸杉。ただし横に広い木（樹冠の半径 CYPRESS_MAX_R m 超: 写真帖 M08-004・I14-099 の杉・松・葉の落ちた大木）はそのまま
-  const kinds = trees.map((t) => (t.r <= CYPRESS_MAX_R && isCypress(t.x, t.z) ? 'cypress' : isMagnolia(t.x, t.z) ? 'magnolia' : isPlane(t.x, t.z) ? 'plane' : 'other'));
+  const kinds = trees.map((t) => (t.shrub || t.wild ? 'wild' : t.r <= CYPRESS_MAX_R && isCypress(t.x, t.z) ? 'cypress' : isMagnolia(t.x, t.z) ? 'magnolia' : isPlane(t.x, t.z) ? 'plane' : 'other'));
   // プラタナスは樹冠を数個の葉の塊（planeLobes）に分け、太い枝で幹とつなぐ
-  const lobes = trees.map((t, i) => (kinds[i] === 'plane' ? planeLobes(t) : null));
+  // 川辺の木は、上の塊のまわりに低い塊を重ねる（wildLobes）
+  const lobes = trees.map((t, i) => (kinds[i] === 'plane' ? planeLobes(t) : t.wild ? wildLobes(t) : null));
   const nCyp = kinds.filter((k) => k === 'cypress').length; // 糸杉は専用の紡錘形の樹冠
   const nCrowns = lobes.reduce((a, l) => a + (l ? l.length : 1), 0) - nCyp;
-  const nLimbs = lobes.reduce((a, l) => a + (l ? l.length - 1 : 0), 0);
+  const nLimbs = lobes.reduce((a, l, i) => a + (l && kinds[i] === 'plane' ? l.length - 1 : 0), 0);
   const crowns = new THREE.InstancedMesh(lumpyCrown(), crownMat, nCrowns);
   crowns.customDepthMaterial = lumpyDepthMaterial();
   const limbs = nLimbs ? new THREE.InstancedMesh(limbGeometry(), trunkMat, nLimbs) : null;
@@ -386,7 +428,7 @@ export function buildTrees(points, { isPlane = () => false, isMagnolia = () => f
   const Y = new THREE.Vector3(0, 1, 0);
   const dir = new THREE.Vector3();
   const ql = new THREE.Quaternion();
-  let ci = 0, li = 0, yi = 0;
+  let ci = 0, li = 0, yi = 0, ti = 0;
   for (let i = 0; i < n; i++) {
     const t = trees[i];
     const kind = kinds[i];
@@ -410,9 +452,11 @@ export function buildTrees(points, { isPlane = () => false, isMagnolia = () => f
     // 幹は分かれ目が樹冠の中に隠れる高さまで。太さは木ごとに少し変える
     const th = t.trunkH + t.crownH * 0.55;
     const thick = (0.85 + hash01(t.seed, 6) * 0.4) * (kind === 'plane' ? 0.95 : kind === 'magnolia' ? 0.75 : kind === 'cypress' ? 0.3 : 1);
-    m.compose(p.set(t.x, t.y, t.z), q, s.set(th * thick, th, th * thick));
-    trunks.setMatrixAt(i, m);
-    trunks.setColorAt(i, col.set(BARK_TINT[kind]));
+    if (!t.shrub) {
+      m.compose(p.set(t.x, t.y, t.z), q, s.set(th * thick, th, th * thick));
+      trunks.setMatrixAt(ti, m);
+      trunks.setColorAt(ti++, col.set(BARK_TINT[kind]));
+    }
     const greens = LEAF[kind];
     if (lobes[i]) {
       // 葉の塊（色も塊ごとに少し変える）と、幹の分かれ目（幹の高さの 6 割）から横の塊の中ほどへ延びる太い枝
@@ -421,7 +465,7 @@ export function buildTrees(points, { isPlane = () => false, isMagnolia = () => f
         m.compose(p.set(t.x + L.dx, t.y + L.y, t.z + L.dz), q.setFromAxisAngle(Y, L.rot), s.set(L.rx, L.ry, L.rz));
         crowns.setMatrixAt(ci, m);
         crowns.setColorAt(ci++, col.set(greens[Math.floor(hash01(t.seed, 30 + k) * greens.length)]));
-        if (k === 0) return;
+        if (k === 0 || kind !== 'plane') return;
         const to = [t.x + L.dx * 0.8, t.y + L.y - L.ry * 0.15, t.z + L.dz * 0.8];
         dir.set(to[0] - fork[0], to[1] - fork[1], to[2] - fork[2]);
         const len = dir.length();
@@ -461,6 +505,18 @@ export function buildTrees(points, { isPlane = () => false, isMagnolia = () => f
     group.add(cyps);
   }
   return group;
+}
+
+// 川辺の林の木の葉の塊: 真ん中の高い塊と、そのまわりの低い 2〜3 個の塊（下の端は元の樹冠と同じ高さ）。1 つの楕円では風船に見える
+export function wildLobes(t) {
+  const h = (k) => hash01(t.seed, k), n = t.r > 3.2 ? 3 : 2, base = t.crownY - t.crownH;
+  const out = [{ dx: 0, dz: 0, y: base + t.crownH * 1.12, rx: t.r * 0.72, ry: t.crownH * 0.9, rz: t.r * 0.72, rot: h(40) * 6.28 }];
+  const a0 = h(41) * Math.PI * 2;
+  for (let k = 0; k < n; k++) {
+    const a = a0 + ((k + h(42 + k) * 0.5) / n) * Math.PI * 2, r = t.r * (0.5 + h(46 + k) * 0.16), ry = t.crownH * (0.5 + h(50 + k) * 0.24);
+    out.push({ dx: Math.cos(a) * (t.r - r), dz: Math.sin(a) * (t.r - r), y: base + ry, rx: r, ry, rz: r * 0.9, rot: h(54 + k) * 6.28 });
+  }
+  return out;
 }
 
 // プラタナスの樹冠（街路写真帖の並木: 高い幹が 3〜5 本の太い枝に分かれ、枝ごとの葉の塊が不規則に重なって、塊のあいだと下に

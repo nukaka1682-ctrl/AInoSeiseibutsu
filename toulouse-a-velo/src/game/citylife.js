@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { mulberry32, pointInPolygon } from '../geo.js';
 import { historicCoreTest, oldTownTest } from '../config.js';
 import { CAR_ROADS } from '../world/parse.js';
+import { onSlab } from '../world/dykedata.js';
 import { material, partList } from '../metro/streetlife.js';
 import { HIP_X, HIP_Y, SHOULDER_X, SHOULDER_Y, personGeometry, personLook } from '../metro/people.js';
 import { dodge, inBellCone, newPigeon, pigeonStep, respawnPoint, seatHash, terraceSeats } from './lifelogic.js';
@@ -113,6 +114,10 @@ export class CityLife {
     if (w.stream && !w.stream.readyAt(x, z)) return false;
     if (w.roadnet.onRoad(x, z, -0.3, isCar)) return false;
     if (w.collision.resolve(x, z, 0.4).hit) return false;
+    // 堤の 45° の斜面（dykedata.js）と、川岸の茂みの中（riverbank.js。小道の上は歩ける）
+    const T = w.terrain;
+    if (T?.dykeAt && onSlab(T.dykeAt(x, z))) return false;
+    if (T?.wildAt?.(x, z) && !w.roadnet.onRoad(x, z, 0.2)) return false;
     const n = w.roadnet.nearestSegment(x, z, 30);
     if (n && Math.sqrt(n.d2) <= n.seg.road.width / 2 + 7) return true;
     return this.inPlaza(x, z);

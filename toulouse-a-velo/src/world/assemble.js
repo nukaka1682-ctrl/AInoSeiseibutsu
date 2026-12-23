@@ -25,6 +25,8 @@ import { addTombs, buildFurniture } from './furniture.js';
 import { planTombs } from './tombs.js';
 import { pitchKind } from './pitches.js';
 import { manualChains, nearManualQuay, quayChains, snapPathsToQuays, underBridgeLines } from './quays.js';
+import { dykeTrees, dykeWallTest, offDykes, projectDykes } from './dykedata.js';
+import { addThicket, markWild } from './riverbank.js';
 import { extendRailBridges, railWallChains, retainingWallTest } from './railbridges.js';
 let photoQuays = null;
 const PHOTO_QUAYS = (proj) => (photoQuays && photoQuays.proj === proj ? photoQuays.list : (photoQuays = { proj, list: manualChains(proj) }).list);
@@ -57,7 +59,7 @@ export async function assembleWorld(data, bbox, { buildingMats, groundMats, prog
   await pause();
   const parsed = parseOsm(data.osm, proj, rect, data.bdtopo);
   addLiftKiosks(terrain.metroRaw); // メトロのエレベーターの地上の小屋（LiDAR で階段が見つからない駅）
-  if (terrain.quayLines) snapPathsToQuays(parsed.roads, quayChains(terrain.quayLines, proj).filter((c) => !c.pts.every((q) => nearManualQuay(PHOTO_QUAYS(proj), q.x, q.z))).concat(PHOTO_QUAYS(proj), railWallChains(terrain.railRaw, proj))); // 岸壁に沿う小道を壁のどちらか側へ
+  if (terrain.quayLines) snapPathsToQuays(parsed.roads, offDykes(quayChains(terrain.quayLines, proj), projectDykes(proj)).filter((c) => !c.pts.every((q) => nearManualQuay(PHOTO_QUAYS(proj), q.x, q.z))).concat(PHOTO_QUAYS(proj), railWallChains(terrain.railRaw, proj))); // 岸壁に沿う小道を壁のどちらか側へ
   extendRailBridges(parsed.roads, terrain.railRaw, proj, terrain.profiles, { lines: terrain.quayLines ? underBridgeLines(PHOTO_QUAYS(proj)) : [] }); // 線路の切り通しをまたぐ橋の端を壁の外まで（stream.js と同じ）
   const roadnet = new RoadNetwork(parsed.roads);
   const group = new THREE.Group();
@@ -101,7 +103,8 @@ export async function assembleWorld(data, bbox, { buildingMats, groundMats, prog
   await pause();
   // 塀（地籍の敷地の境界と LiDAR から見つけたもの）。歩道は建物の壁・塀まで延ばすので、地面より先に用意する
   const onRetaining = retainingWallTest(terrain.railRaw, proj); // LiDAR は擁壁の段も高い塀に見えるので、擁壁のそばの塀は使わない
-  const walls = gardenWalls(clearNamedAreas(clearEntrances(clearRoads(tameWalls(projectWalls(data.walls || [], proj), parsed.buildings), (x, z) => roadnet.onRoad(x, z, 0.3) || onRetaining(x, z)), projectEntrances(terrain.metroRaw || [], proj).filter((e) => !e.synthetic)), parsed.areas, proj), oldTownTest(proj)).concat(fixedWalls(proj, rect), cemeteryWalls(parsed.areas, proj, rect, (x, z) => roadnet.onRoad(x, z, 0.3))); // 出入口の腰壁は塀にしない（地形の手直しはまだなので緯度経度から）
+  const onDyke = terrain.flat ? () => false : dykeWallTest(projectDykes(proj)); // 堤の斜面と川辺の茂みは塀ではない
+  const walls = gardenWalls(clearNamedAreas(clearEntrances(clearRoads(tameWalls(projectWalls(data.walls || [], proj), parsed.buildings), (x, z) => roadnet.onRoad(x, z, 0.3) || onRetaining(x, z) || onDyke(x, z)), projectEntrances(terrain.metroRaw || [], proj).filter((e) => !e.synthetic)), parsed.areas, proj), oldTownTest(proj)).concat(fixedWalls(proj, rect), cemeteryWalls(parsed.areas, proj, rect, (x, z) => roadnet.onRoad(x, z, 0.3))); // 出入口の腰壁は塀にしない（地形の手直しはまだなので緯度経度から）
   // 地面の覆い（500 m のブロックごと。fetch-data の bakeSite と同じ区切り）。覆いのある所の緑地は覆いにまかせる
   const layout = tileLayout(rect);
   const covers = (data.cover || []).map((c) => ({ c, b: tileBounds(layout, c.i, c.j) }));
@@ -120,7 +123,7 @@ export async function assembleWorld(data, bbox, { buildingMats, groundMats, prog
         const tile = buildTerrainTile(terrain, b, groundMats, { quayCentre, inWater });
         ground.group.add(tile.group);
         const cv = covers.find((cc) => cc.c.i === i && cc.c.j === j);
-        if (cv) ground.group.add(buildCoverMesh(cv.c, b, groundMats.cover, inOldTown, parsed, tile.geometry, quayGroundTest(terrain, inGreySquare, inPavedQuay), steepAt(terrain)));
+        if (cv) ground.group.add(buildCoverMesh(cv.c, b, groundMats.cover, inOldTown, parsed, tile.geometry, quayGroundTest(terrain, inGreySquare, inPavedQuay), steepAt(terrain), terrain));
         ground.far?.setTile(i, j, true);
       }
     }
@@ -132,19 +135,21 @@ export async function assembleWorld(data, bbox, { buildingMats, groundMats, prog
   // 岸壁（垂直のレンガの壁）。手すり壁のない壁（橋面の下の橋台）は当たり判定にしない（上の橋面を走る自転車を止めていた。
   // 下からは崖の段で止まる）
   for (const q of terrain.quayWalls || []) if (!q.noParapet && q.gap == null) collision.addSegment(q.ax, q.az, q.bx, q.bz);
-  for (const q of [...(terrain.abutments || []), ...(terrain.rail?.fenceSegs || []), ...(terrain.floodSegs || []), ...(terrain.passageSegs || [])]) collision.addSegment(q.ax, q.az, q.bx, q.bz); // 高架の下の擁壁・線路の柵・運河の防水壁・台の脇の外階段
+  for (const q of [...(terrain.abutments || []), ...(terrain.rail?.fenceSegs || []), ...(terrain.floodSegs || []), ...(terrain.passageSegs || []), ...(terrain.dykeSegs || [])]) collision.addSegment(q.ax, q.az, q.bx, q.bz); // 高架の下の擁壁・線路の柵・運河の防水壁・台の脇の外階段・堤の手すり壁
   for (const e of terrain.metro || []) for (const s of entranceWalls(e)) collision.addSegment(...s); // メトロの出入口の吹き抜け
   group.add(buildEnclosures(walls, buildingMats, collision, terrain));
 
   progress('木を植えています…', 0.25);
   await pause();
+  const roadGap = (x, z) => roadnet.edgeGap(x, z, 9);
   let treePts;
   if (data.trees?.length) {
     // LiDAR で見つけた木（水の上は除く）
-    const free = (x, z) => !inWater(x, z) && !underDeck(terrain, x, z) && !inEntrance(terrain.metro || [], x, z);
+    const dry = (x, z) => !underDeck(terrain, x, z) && !inEntrance(terrain.metro || [], x, z), free = (x, z) => !inWater(x, z) && dry(x, z);
+    const river = (list) => markWild(list, terrain.shore, { dykeAt: terrain.dykeAt, inWater, waterY: (x, z) => terrain.waterLevel(x, z), roadGap });
     // 車道・小道の上に立つ木（樹冠のてっぺんが道の上）は縁石の外の歩道へ寄せる
     const onRamblas = onRamblasCarriageway(parsed.roads); // ジャン・ジョレス通りの車道の際の古い並木は植えない（ramblas.js）
-    treePts = curbTrees(projectTrees(data.trees, proj).filter((p) => free(p.x, p.z) && !onRamblas(p.x, p.z) && !deckEdgeTree(terrain, p)), roadnet, (x, z) => free(x, z) && !insideBuilding(x, z));
+    treePts = curbTrees(river(dykeTrees(projectTrees(data.trees, proj), terrain.dykes)).filter((p) => (p.wild ? dry(p.x, p.z) : free(p.x, p.z)) && !onRamblas(p.x, p.z) && !deckEdgeTree(terrain, p)), roadnet, (x, z) => free(x, z) && !insideBuilding(x, z));
   } else {
     const m = 30;
     const inRect = ([x, z]) => x > rect.minX - m && x < rect.maxX + m && z > rect.minZ - m && z < rect.maxZ + m;
@@ -155,7 +160,8 @@ export async function assembleWorld(data, bbox, { buildingMats, groundMats, prog
       : [];
     treePts = parsed.trees.filter(inRect).concat(extra, avenue);
   }
-  treePts = treePts.concat((ground.bankTrees || []).filter((t) => !offshore(inWater, t.x, t.z))); // 街の外れの川岸の土手の木
+  // 街の外れの川岸の土手の木と、岸の低木の茂み（riverbank.js）
+  treePts = addThicket(treePts, { bank: (ground.bankTrees || []).filter((t) => !offshore(inWater, t.x, t.z)), shrubs: ground.shrubs || [], free: (x, z) => !underDeck(terrain, x, z) && !insideBuilding(x, z), roadGap, groundH: (x, z) => terrain.top(x, z) });
   treePts = addPhotoTrees(treePts, proj, (x, z) => x >= rect.minX && x < rect.maxX && z >= rect.minZ && z < rect.maxZ); // 写真で決まる並木
   const towers = findTowers(proj, parsed.buildings); // 八角形の鐘楼は専用のモデル
   markBrickSites(proj, parsed.buildings, parsed.areas);

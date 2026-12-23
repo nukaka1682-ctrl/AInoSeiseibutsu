@@ -195,6 +195,7 @@ async function startGame() {
   show('title-screen', false);
   show('error-screen', false);
   show('loading-screen');
+  state.loading = true; // 読み込み画面の間は街を描かない（組み立ては 8 ms ごとにフレームへ譲るので、裏で描くとその分だけ待たされる）
   setLoading('準備中…', 0.02);
   disposeWorld();
   // 広いエリアはタイルを作る範囲（約 1 km）の先が霧に溶けるように
@@ -221,6 +222,7 @@ async function startGame() {
     beginPlay();
   } catch (err) {
     console.error(err);
+    state.loading = false;
     show('loading-screen', false);
     show('error-screen');
     $('error-text').textContent = String(err.message || err);
@@ -358,9 +360,10 @@ function beginPlay() {
   updateAttribution();
   rig.initialized = false;
 
-  show('loading-screen', false);
+  state.loading = false;
   show('hud');
   state.phase = 'play';
+  requestAnimationFrame(() => show('loading-screen', false)); // 最初の 1 枚（シェーダーの準備で止まる）を描いてから読み込み画面を消す
   updateModeHud();
   if (w.stats.fallbackReason) toast('OpenStreetMap のサーバーにつながらなかったため、IGN（フランス国土地理院）の地図で街を作りました', 6);
   const st = w.stats.buildings;
@@ -1033,7 +1036,7 @@ function frame(now) {
   // ポーズ・地図・手帳・写真モードの間は音を小さく（phase が変わったときだけ切り替える）
   const quiet = QUIET_PHASES.has(state.phase);
   if (quiet !== !!audio.paused) audio.setPaused(quiet);
-  if (state.world) {
+  if (state.world && !state.loading && !window.__tavDebug.hold) { // hold: 撮影の間、描かずにタイルの組み立てだけ進める（test/real-mode.mjs）
     fitSunShadow();
     sky.position.copy(camera.position); // 空の箱はカメラと一緒に動かす（5 km のエリアの端でも空が切れないように）
     renderFrame(dt);

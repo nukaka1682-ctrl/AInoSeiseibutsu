@@ -7,6 +7,7 @@
 // （MeshWriter の drape。y は地面からの高さ）。水面は本当の水面の高さ、岸は本当の岸の高さから水面まで（bankY）。
 import * as THREE from 'three';
 import { MeshWriter, triangulate, writeFlatPolygon } from './meshwriter.js';
+import { gridPieces } from './gridpoly.js';
 import { COVER_COLORS, createCoverShared } from './cover.js';
 import { Grid, centroid, clipPolylineToRect, clipRingToRect, closestOnSegment, freeRects, hash01, pointInPolygon, ringBounds, signedArea } from '../geo.js';
 import { ramblasLayout } from './ramblas.js';
@@ -19,6 +20,9 @@ import { CAR_ROADS } from './parse.js';
 import { TRAM_PAVED, catenaryStations, mergeIntervals, slicePolyline, subtract, tramCrossCuts, tramPavedRuns } from './markings.js';
 import { CONCRETE_CAP, PONT_NEUF_HALF, bridgeGroups, buildAbutments, buildBridges, conditionUnderpasses, pontNeufApproaches, raiseBridgeEnds, setupDecks, writeBandedConcrete } from './bridges.js';
 import { buildRailWorks, finishRail, groundTracks, nearRailWall, prepareRail, projectTrenchFences, railHold, railLines, writeRailMasts } from './railbridges.js';
+import { clipDykes, dykeLocator, dykeOpenings, dykeSegs, dykeTest, dykeTin, projectDykes } from './dykedata.js';
+import { bankShrubs, wildShore, wildTest } from './riverbank.js';
+import { buildDykes } from './dykes.js';
 import { writeEdgeRailing } from './decks.js';
 import { wallsUnderDecks } from './deckpatch.js';
 import { buildUnderpasses } from './underpass.js';
@@ -189,6 +193,7 @@ export function createGroundMaterials(tex) {
       galets: flat(tex.galets),
       granite: flat(tex.granite),
       capitole: flat(tex.capitoleSquare),
+      dyke: flat(tex.dyke), // 堤の斜面のコンクリートの板（dykes.js）
       plain: flat(null),
       marks: flat(tex.marks, { alphaTest: 0.5 }), // 路面の絵（自転車・矢印・BUS・30）のアトラス
     },
@@ -646,7 +651,9 @@ export function makeWaterTest(areas) {
 }
 
 // 水の穴の三角形が地面より下に沈んでいないか調べる点（重心座標）
-const MASK_SAMPLES = [[1 / 3, 1 / 3], [0.5, 0], [0, 0.5], [0.5, 0.5], [0.15, 0.15], [0.7, 0.15], [0.15, 0.7], [0.25, 0], [0.75, 0], [0, 0.25], [0, 0.75], [0.25, 0.75], [0.75, 0.25]];
+const MASK_SAMPLES = [[1 / 3, 1 / 3], [0.15, 0.15], [0.7, 0.15], [0.15, 0.7], [0.45, 0.1], [0.1, 0.45], [0.45, 0.45]]; // 三角形の中の点（辺の上は edge で調べる）
+const MASK_EDGE = 0.12; // 水の穴の面を岸の線で浮かせる高さ（m）
+const MASK_MIN = 1.6; // いちばん細かく分けた辺（m）
 
 // 地図から生成する地面（エリア全体をまとめて作る）
 export function buildGround(parsed, rect, mats, opts = {}) {
@@ -663,6 +670,7 @@ export function buildGround(parsed, rect, mats, opts = {}) {
 // 運河は草の斜面か、草の土手の下に低い石積み（高さ約 1 m、笠石 #9c7c56）。橋・閘門の近くだけ高さいっぱいの石の壁
 // 岸壁の範囲の中心（ポン・ヌフの少し西、緯度・経度）。エリアごとに原点が違うので、そのエリアの投影で座標にする
 const QUAY_LATLON = [43.5994, 1.4364], QUAY_RADIUS = 1250;
+const NATURAL_SOUTH = 43.5984; // これより南（上流）で、陸の側に岸壁のない川岸は自然の岸
 const BANK = {
   // 岸壁のレンガ（写真の日なた #b89676〜#bb7d4f）、明るい石の根石（#ccc3b4）と笠石。白っぽいテクスチャに掛けるので少し明るく
   brickA: c3('#b89676', 1.16), brickB: c3('#bb7d4f', 1.16), quayBase: c3('#ccc3b4', 1.16), quayCoping: c3('#c9bfae', 1.16), quayWalk: c3('#d6d0c4', 1.0),
@@ -1039,9 +1047,12 @@ export function buildGroundBase(parsed, rect, mats, terrain = FLAT_TERRAIN, layo
     const onBrienne = (x, z) => brienne.some((p, i) => i + 1 < brienne.length && closestOnSegment(x, z, ...p, ...brienne[i + 1]).d2 < 25 * 25);
     // 焼き込んだ岸壁・擁壁の線（下の setCliffs と同じ線。道が横切る所は切れている）を越えて、道の高さを地面に広げない
     let barrier = [];
+    // ガロンヌ川の堤（dykes.js）。地形モデルからなぞった壁の線は、堤の上では使わない
+    T.dykes = parsed.proj ? clipDykes(projectDykes(parsed.proj, T.datum), rect) : [];
+    const onDyke = dykeTest(T.dykes);
     if (T.quayLines && parsed.proj) {
       const photo0 = manualChains(parsed.proj);
-      barrier = quaySegments(quayChains(T.quayLines, parsed.proj), parsed.roads, { skip: (x, z) => onBrienne(x, z) || inBasin0(x, z) || nearManualQuay(photo0, x, z) })
+      barrier = quaySegments(quayChains(T.quayLines, parsed.proj), parsed.roads, { skip: (x, z) => onBrienne(x, z) || inBasin0(x, z) || onDyke(x, z) || nearManualQuay(photo0, x, z) })
         .concat(quaySegments(photo0, parsed.roads));
     }
     // 鉄道の擁壁と橋（railbridges.js）: 5 m の格子でなまった壁の両側を先に本当の高さへ戻し（道の縦断面が壁の下の段をなぞらない・
@@ -1068,11 +1079,14 @@ export function buildGroundBase(parsed, rect, mats, terrain = FLAT_TERRAIN, layo
       const photo = manualChains(parsed.proj);
       fillManualHeights(T, photo);
       flattenManualQuays(T, photo, inWater, (k) => !(T.roadW && T.roadW[k] > 0.99));
-      const skip = (x, z) => onBrienne(x, z) || inBasin0(x, z) || nearManualQuay(photo, x, z) || manual.some((q) => closestOnSegment(x, z, q.ax, q.az, q.bx, q.bz).d2 < 100);
-      const segs = linkQuayEnds(quaySegments(quayChains(T.quayLines, parsed.proj), parsed.roads, { skip }).concat(quaySegments(photo, parsed.roads)), parsed.roads).concat(rail ? rail.segs : []);
+      const skip = (x, z) => onBrienne(x, z) || inBasin0(x, z) || onDyke(x, z) || nearManualQuay(photo, x, z) || manual.some((q) => closestOnSegment(x, z, q.ax, q.az, q.bx, q.bz).d2 < 100);
+      const tin = T.dykes.length ? dykeTin(T.dykes) : null; // 堤の斜面と天端の面（格子ではなまる）
+      const segs = linkQuayEnds(quaySegments(quayChains(T.quayLines, parsed.proj), parsed.roads, { skip }).concat(quaySegments(photo, parsed.roads)), parsed.roads).concat(rail ? rail.segs : [], tin ? tin.walls : []);
+      if (tin) T.setTin(tin.tris, tin.soft, tin.inner);
       T.setCliffs(segs);
       if (!T.quayMask) T.quayMask = new Uint8Array(T.near.cols * T.near.rows);
       for (const k of T.cliffLevels.keys()) T.quayMask[k] = 1; // despike が段の縁の点を「とげ」として戻さないように
+      for (const k of T.tinNodes()) T.quayMask[k] = 1;
       // 壁の上端・下端は、切れた地面の両側の高さ（端へ向けてすぼむ）。壁の上の歩道の板は要らない（wa = wb = 0）
       T.solveCliffs();
       const cliffs = segs.map((q) => ({
@@ -1102,6 +1116,11 @@ export function buildGroundBase(parsed, rect, mats, terrain = FLAT_TERRAIN, layo
     if (T.rail) finishRail(T.rail, T.rail.walls); // 擁壁の上の柵も、橋の口を横切らないように決め直す
   }
   if (!T.flat && T.quayWalls.length) group.add(buildQuayWalls(T.quayWalls, mats, parsed.proj));
+  if (!T.flat && T.tin && T.dykes?.length) {
+    for (const d of T.dykes) d.open = dykeOpenings(d, parsed.roads, parsed.proj);
+    T.dykeSegs = dykeSegs(T.dykes, parsed.proj); // 手すり壁と柵の当たり判定
+    group.add(buildDykes(T.dykes, mats, parsed.proj));
+  }
   if (!T.flat && T.passages?.length) {
     const u = buildUnderpasses(T.passages, parsed.proj, mats);
     T.passageSegs = u.segs; // 外階段の当たり判定
@@ -1126,6 +1145,7 @@ export function buildGroundBase(parsed, rect, mats, terrain = FLAT_TERRAIN, layo
   T.floodSegs = floodSegments(floods);
   if (floods.length) group.add(buildFloodWalls(floods, mats));
   const bankTrees = []; // 街の外れの土手に植える木 { x, z, y, h, r }
+  const shoreEdges = []; // 自然の川岸の辺（川岸の茂み: riverbank.js）
   {
     // 地形があるとき: 水面は本当の水面の高さ（堰・閘門の段差の所だけ細かく分ける）。岸は、相対の高さ（陸 0、水面 −d）を
     // 本当の岸の高さ（地面）から水面までに引き延ばす（水面より下はそのまま）
@@ -1136,28 +1156,67 @@ export function buildGroundBase(parsed, rect, mats, terrain = FLAT_TERRAIN, layo
     };
     const tf = !T.flat;
     const bankOpts = tf ? { map: bankY, maxEdge: 8 } : {};
-    // 水の穴の形: 地面（川の上は岸から延ばしたなめらかな面）から 0.5 m 浮かせ、辺 15 m 以下に分けて載せる
-    // （地面より下だと穴があかない。辺 30 m では三角形の間で地面が穴の面より上に出て、水面に細い線が見えた。
-    // 地面の格子どおりに切るとガロンヌ川全体で 80 万枚を超える）
-    // 地面が三角形の平面より上に出る所（岸・堰の近く）だけ、辺 4 m まで細かく分ける
-    const bulge = (A, B, C) => {
-      const ha = T.h(A[0], A[2]), hb = T.h(B[0], B[2]), hc = T.h(C[0], C[2]);
-      for (const [a, b] of MASK_SAMPLES) {
-        const c = 1 - a - b;
-        if (T.h(A[0] * c + B[0] * a + C[0] * b, A[2] * c + B[2] * a + C[2] * b) - (ha * c + hb * a + hc * b) > 0.3) return true;
-      }
-      return false;
+    // 水の穴の形: 地面（川の上は岸から延ばしたなめらかな面）から少し浮かせた面。多角形を 15 m の升目で切って（gridpoly.js）、
+    // 地面が面より上に出る所（岸・堰の近く）だけ、辺 MASK_MIN まで細かく分ける。浮かせる高さは岸の線で MASK_EDGE、岸から 4 m で
+    // 0.5 m（岸の線で 0.5 m 浮かせると、低い目の高さから見て面の下をくぐり、水際の地面が見えたまま土手が隠れた。向こう岸では
+    // 岸の道が消えた）
+    const rings = tf ? new Grid(8) : null, ringSegs = [];
+    if (tf) for (const a of water) for (const r of [a.outer, ...a.holes]) for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+      rings.insertSegment(r[j][0], r[j][1], r[i][0], r[i][1], ringSegs.length);
+      ringSegs.push([r[j][0], r[j][1], r[i][0], r[i][1]]);
+    }
+    // 穴の面の高さ。y = -1 は岸の線に立てる縁の下の端（水際を低い目の高さから見ても、面の下をくぐらない）
+    const maskY = (x, y, z) => {
+      if (y < -0.5) return T.h(x, z) - 0.4;
+      let d2 = 16;
+      rings.queryPoint(x, z, 4, (i) => {
+        const g = ringSegs[i], c = closestOnSegment(x, z, g[0], g[1], g[2], g[3]);
+        if (c.d2 < d2) d2 = c.d2;
+      });
+      return T.h(x, z) + MASK_EDGE + ((0.5 - MASK_EDGE) * Math.sqrt(d2)) / 4;
     };
-    const mask = new MeshWriter(tf ? { map: (x, y, z) => T.h(x, z) + 0.5, maxEdge: 4, split: (A, B, C) => bulge(A, B, C) || Math.max((A[0] - B[0]) ** 2 + (A[2] - B[2]) ** 2, (B[0] - C[0]) ** 2 + (B[2] - C[2]) ** 2, (C[0] - A[0]) ** 2 + (C[2] - A[2]) ** 2) > 225 } : {});
-    const surface = new MeshWriter(tf ? {
-      // 堰・閘門の段差の所だけ細かく分ける（下流の流れる区間のゆるい傾きは三角形の平面のままでよい）
-      map: (x, y, z) => T.waterLevel(x, z, cur), maxEdge: 6,
-      split: (A, B, C) => {
-        const a = T.waterLevel(A[0], A[2], cur), b = T.waterLevel(B[0], B[2], cur), c = T.waterLevel(C[0], C[2], cur);
-        const M = T.waterLevel((A[0] + B[0] + C[0]) / 3, (A[2] + B[2] + C[2]) / 3, cur);
-        return Math.max(a, b, c) - Math.min(a, b, c) > 0.5 || Math.abs(M - (a + b + c) / 3) > 0.15;
+    const above = (x, z, y) => T.h(x, z) + 0.03 > y; // 地面が穴の面より上に出る
+    const mask = new MeshWriter(tf ? {
+      map: maskY, maxEdge: MASK_MIN,
+      edge: (p, q) => {
+        const yp = maskY(p[0], 0, p[2]), yq = maskY(q[0], 0, q[2]), n = Math.max(2, Math.ceil(Math.hypot(q[0] - p[0], q[2] - p[2]) / 1.6));
+        for (let k = 1; k < n; k++) if (above(p[0] + ((q[0] - p[0]) * k) / n, p[2] + ((q[2] - p[2]) * k) / n, yp + ((yq - yp) * k) / n)) return true;
+        return false;
+      },
+      face: (A, B, C) => {
+        if (Math.abs((B[0] - A[0]) * (C[2] - A[2]) - (B[2] - A[2]) * (C[0] - A[0])) < 2 * MASK_MIN * MASK_MIN) return false;
+        const ya = maskY(A[0], 0, A[2]), yb = maskY(B[0], 0, B[2]), yc = maskY(C[0], 0, C[2]);
+        return MASK_SAMPLES.some(([u, v]) => above(A[0] * (1 - u - v) + B[0] * u + C[0] * v, A[2] * (1 - u - v) + B[2] * u + C[2] * v, ya * (1 - u - v) + yb * u + yc * v));
       },
     } : {});
+    const surface = new MeshWriter(tf ? {
+      // 60 m の升目で切り、堰・閘門の段差の所だけ細かく分ける（下流の流れる区間のゆるい傾きは三角形の平面のままでよい）
+      map: (x, y, z) => T.waterLevel(x, z, cur), maxEdge: 6,
+      edge: (p, q) => {
+        const a = T.waterLevel(p[0], p[2], cur), b = T.waterLevel(q[0], q[2], cur);
+        if (Math.abs(a - b) > 0.5) return true;
+        for (let k = 1; k < 8; k++) if (Math.abs(T.waterLevel(p[0] + ((q[0] - p[0]) * k) / 8, p[2] + ((q[2] - p[2]) * k) / 8, cur) - a - ((b - a) * k) / 8) > 0.15) return true;
+        return false;
+      },
+    } : {});
+    // 1 つの水域の穴の面と、岸の線に立てる縁（陸の側から見える向き）、水面
+    const writeWater = (a) => {
+      const color = WATER_COLOR[a.kind] || WATER_COLOR.canal, uv = [0, 0];
+      if (!tf) {
+        writeFlatPolygon(mask, a.outer, a.holes, 0, 10);
+        writeFlatPolygon(surface, a.outer, a.holes, -a.depth, WATER_TILE, color);
+        return;
+      }
+      for (const g of gridPieces(a.outer, a.holes, 15)) {
+        writeFlatPolygon(mask, g.outer, g.holes, 0, 10);
+        for (const r of [g.outer, ...g.holes]) for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+          const p = r[j], q = r[i], L = Math.hypot(q[0] - p[0], q[1] - p[1]);
+          if (L < 1e-3 || p[0] === q[0] || p[1] === q[1]) continue; // 升目の境
+          mask.quad([p[0], -1, p[1]], [q[0], -1, q[1]], [q[0], 0, q[1]], [p[0], 0, p[1]], [(q[1] - p[1]) / L, 0, -(q[0] - p[0]) / L], uv, uv, uv, uv);
+        }
+      }
+      for (const g of gridPieces(a.outer, a.holes, 60)) writeFlatPolygon(surface, g.outer, g.holes, -a.depth, WATER_TILE, color);
+    };
     const walls = new MeshWriter(bankOpts);
     const stoneWalls = new MeshWriter(bankOpts);
     const bank = new MeshWriter(bankOpts);
@@ -1203,13 +1262,24 @@ export function buildGroundBase(parsed, rect, mats, terrain = FLAT_TERRAIN, layo
       });
       return hit;
     };
+    // 堤の川の側（足元の道から先）は、岸壁ではなく木の茂る低い自然の岸
+    const dykeNear = T.dykes?.length ? dykeLocator(T.dykes, 110) : () => null;
+    const belowDyke = (x, z) => {
+      const m = dykeNear(x, z);
+      return !!m && m.d < -m.run && m.out < 25;
+    };
+    // Pont Neuf より上流（航空写真: Prairie des Filtres・ラミエ島の西岸・右岸の Halage の堰の下）で、陸の側 45 m に岸壁のない岸も
+    // 自然の岸（旧市街のまわりの円の中なので、レンガの岸壁の細い線が引かれていた）
+    const upstream = parsed.proj ? parsed.proj.project(NATURAL_SOUTH, QUAY_LATLON[1])[1] : Infinity;
+    const wildSide = (x, z, nx, nz) => z > upstream && ![T.quayBelow?.(x - nx * 1.5, z - nz * 1.5, 45), T.quayBelow?.(x + nx * 0.8, z + nz * 0.8, 4)].some((q) => q && q.drop > 1.5);
     // 辺ごとの岸の形
-    const profileOf = (a, mx, mz, chunk, isHole) => {
+    const profileOf = (a, mx, mz, chunk, isHole, nx, nz) => {
       // 中州（穴）の岸は草の土手
       // 橋の下とその両脇（橋の端から 9 m）は、土手ではなく垂直の石の橋台（端のアーチが土手に埋まらないように）
       if (a.kind === 'river' && a.depth >= 9) {
-        if (!isHole && Math.hypot(mx - quayCentre[0], mz - quayCentre[1]) < QUAY_RADIUS) return 'quay';
-        return nearBridge(mx, mz, 9) ? 'wall' : 'natural';
+        const low = belowDyke(mx, mz);
+        if (!isHole && !low && Math.hypot(mx - quayCentre[0], mz - quayCentre[1]) < QUAY_RADIUS && !wildSide(mx, mz, nx, nz)) return 'quay';
+        return !low && nearBridge(mx, mz, 9) ? 'wall' : 'natural';
       }
       // 日本庭園の池は芝と石の自然な岸（利用者の写真 NCM_0122）
       if (a.kind === 'pond' && inJGarden(mx, mz)) return 'slope';
@@ -1259,12 +1329,13 @@ export function buildGroundBase(parsed, rect, mats, terrain = FLAT_TERRAIN, layo
         // 範囲の端・ごく短い辺・隣が同じ深さ以上の水（ポリゴンの継ぎ目）の辺には岸を作らない。隣が浅い水なら段差の壁
         if (!onRectEdge(p, q) && L >= 0.05 && nd < d - 0.01) {
           if (nd > 0) kind = 'drop';
-          else if (!stepOnly) kind = profileOf(a, cx, cz, Math.floor(acc / 500), isHole);
+          else if (!stepOnly) kind = profileOf(a, cx, cz, Math.floor(acc / 500), isHole, nx, nz);
         } else if (stepOnly && L >= 0.05 && nd > d + 0.01) {
           kind = 'rise'; // 運河の口のパッチの、深い川に面した縁: 川の水面まで下りる外向きの壁
         }
         let W = 16;
         if (kind === 'natural') {
+          if (tf && a.kind === 'river') shoreEdges.push([p[0], p[1], q[0], q[1], nx, nz]);
           // 向こう岸（または中州）までの距離の 4 割まで（狭い流れで両岸の土手がぶつからないように）
           for (let t = 4; t <= 40; t += 4) {
             if (!inWater(cx + nx * t, cz + nz * t)) {
@@ -1272,6 +1343,8 @@ export function buildGroundBase(parsed, rect, mats, terrain = FLAT_TERRAIN, layo
               break;
             }
           }
+          // 水面からの高さの低い岸は細く（高さ 1.5 m の岸が、水の中へ 16 m 伸びる平らな芝の帯になっていた）
+          if (tf) W = Math.min(W, Math.max(2.5, 1.6 * (T.h(cx, cz) - T.waterLevel(cx, cz, a)) + 1));
         }
         prof.push(kind);
         wid.push(W);
@@ -1459,8 +1532,7 @@ export function buildGroundBase(parsed, rect, mats, terrain = FLAT_TERRAIN, layo
     };
     for (const a of water) {
       cur = a;
-      writeFlatPolygon(mask, a.outer, a.holes, 0, 10);
-      writeFlatPolygon(surface, a.outer, a.holes, -a.depth, WATER_TILE, WATER_COLOR[a.kind] || WATER_COLOR.canal);
+      writeWater(a);
       // 橋の下を埋めたパッチには岸壁を作らない（隣の浅い水との段差の壁だけ）
       if (a.patch) {
         writeQuai(a.outer, false, a, true);
@@ -1472,7 +1544,9 @@ export function buildGroundBase(parsed, rect, mats, terrain = FLAT_TERRAIN, layo
     if (!mask.empty) {
       // 地形があるときは 500 m ごとに分ける（見えない所の水の穴・水面を描かない）
       const cells = (geo) => (tf ? splitGeometry(geo, 500) : [geo]);
-      for (const geo of cells(mask.toGeometry())) {
+      const hole = mask.toGeometry();
+      for (const k of ['normal', 'uv', 'color']) hole.deleteAttribute(k); // 色を描かない面なので、位置だけでよい
+      for (const geo of cells(hole)) {
         const m = new THREE.Mesh(geo, mats.waterMask);
         m.renderOrder = tf ? TERRAIN_ORDER.mask : ORDER.waterMask; // 地形があるときは地面のあと（terrainmesh.js）
         m.name = 'water-mask';
@@ -1531,7 +1605,12 @@ export function buildGroundBase(parsed, rect, mats, terrain = FLAT_TERRAIN, layo
     far = buildFarTerrain(T, rect, mats, layout, { inWater });
     group.add(far.group);
   }
-  return { group, water, inWater, waterDepthAt, bankTrees, far };
+  // 川岸の茂み（riverbank.js）: 自然の岸の線・植物の茂る所か・低木
+  T.dykeAt = T.dykes?.length ? dykeLocator(T.dykes, 45) : null;
+  T.shore = shoreEdges.length ? wildShore(shoreEdges, parsed.proj) : null;
+  T.wildAt = T.shore ? wildTest(T.shore, T.dykeAt) : null;
+  const shrubs = T.shore ? bankShrubs(T.shore, T.dykeAt) : [];
+  return { group, water, inWater, waterDepthAt, bankTrees, shrubs, far };
 }
 
 // 緑地・広場・駐車場・道路・線路・橋を、範囲 clip の中だけ作る（広いエリアではタイルごとに呼ぶ）。
