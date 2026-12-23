@@ -16,6 +16,7 @@ import { CAR_ROADS } from './parse.js';
 import { PONT_NEUF_HALF, bridgeGroups, pontNeufApproaches } from './bridges.js';
 import { Grid, clipPolylineToRect, clipRingToRect, closestOnSegment, hash01, pointInPolygon, signedArea, strHash } from '../geo.js';
 import { laneLayout, mergeIntervals, writePicture, writeRoadMarkings } from './markings.js';
+import { tracedGround } from './deckshapes.js';
 
 export const CURB_H = 0.13; // 縁石（一段高い歩道）の高さ
 export const CURB_W = 0.2; // 縁石の幅
@@ -25,6 +26,7 @@ const SIDEWALK_DEFAULT = 2.5; // 近くに壁がないときの歩道の幅
 const GUTTER_W = 0.32; // 側溝（2 列の石）の幅
 const STEP = 2.5; // 断面を調べる間隔（m）
 const TOL = 0.3; // 歩道の幅の変化をまとめる許容差（m）
+const CLEAR_MAX = 12; // 横断歩道を、ほかの車道の帯の外まで離す最大の距離（m）
 const OVERSHOOT = 0.3; // 壁の中まで少し延ばして、壁際のすき間を見せない
 const SHARED_EXTRA = 6; // 旧市街の通りの石畳を、車道の外へ延ばす最大の幅
 const SETT_TILE = 2.56; // 小舗石のテクスチャ 1 枚の大きさ（m）
@@ -142,6 +144,19 @@ function alongFrom(pts, i, dir, d) {
   return null;
 }
 
+// 橋がまっすぐ通り抜ける点を、下の道も通っている（IGN の線は上下でも点を共有する。運河の橋の下の自動車道 Port Saint-Sauveur など）:
+// 上と下は交差点ではないので、橋の道の点と下の道の点に分ける（下の道に、橋の幅だけ離れた横断歩道が引かれていた）
+export function* splitLevels(nodes) {
+  for (const n of nodes) {
+    const up = n.arms.filter((a) => a.road.bridge), low = n.arms.filter((a) => !a.road.bridge);
+    if (!low.length || !up.some((a, i) => up.some((b, j) => j > i && a.ux * b.ux + a.uz * b.uz < -0.7))) {
+      yield n;
+      continue;
+    }
+    for (const arms of [up, low]) yield { ...n, arms };
+  }
+}
+
 // エリア全体の計画（parsed ごとに 1 回）: 通りの種類、交差点（同じ点を通る道）、続きの道、横断歩道と停止線
 const plans = new WeakMap();
 const notOld = () => false;
@@ -190,7 +205,7 @@ export function planStreets(parsed, inOld = notOld) {
     }
   }
   const junctions = [];
-  for (const n of nodes.values()) {
+  for (const n of splitLevels(nodes.values())) {
     const roads = new Set(n.arms.map((a) => a.road));
     if (roads.size < 2) continue;
     junctions.push(n);
@@ -208,6 +223,30 @@ export function planStreets(parsed, inOld = notOld) {
   // 高架の車道の下には引かない（利用者の Street View 225619: A620 の下の Avenue de Grande-Bretagne には横断歩道がない）
   const decks = parsed.roads.filter((r) => r.bridge && (CAR_ROADS.has(r.type) || /^motorway/.test(r.type)));
   const underDeck = (x, z) => decks.some((r) => r.pts.some((p, i) => i + 1 < r.pts.length && closestOnSegment(x, z, p[0], p[1], r.pts[i + 1][0], r.pts[i + 1][1]).d2 < (r.width / 2 + 2) ** 2));
+  // 横断歩道の中心 c が、向きの違う（30° 以上）ほかの車道の帯の上か
+  const carSegs = new Grid(20), segList = [];
+  for (const [r, inf] of info) {
+    if (!inf.near || !CAR_ROADS.has(r.type) || r.type === 'service') continue;
+    r.pts.forEach((p, i) => {
+      const q = r.pts[i + 1], m = r.width / 2 + 0.5;
+      if (!q) return;
+      carSegs.insertBounds(Math.min(p[0], q[0]) - m, Math.min(p[1], q[1]) - m, Math.max(p[0], q[0]) + m, Math.max(p[1], q[1]) + m, segList.length);
+      segList.push([r, p, q]);
+    });
+  }
+  const onOther = (road, c) => {
+    let hit = false;
+    carSegs.queryPoint(c.x, c.z, 0, (k) => {
+      const [r, p, q] = segList[k];
+      if (hit || r === road) return;
+      const L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+      if (Math.abs(((q[0] - p[0]) * c.ux + (q[1] - p[1]) * c.uz) / L) > 0.87) return;
+      if (closestOnSegment(c.x, c.z, p[0], p[1], q[0], q[1]).d2 < (r.width / 2 + 0.5) ** 2) hit = true;
+    });
+    return hit;
+  };
+  // 航空写真からなぞった橋（deckshapes.js）のまわりの横断歩道は、橋といっしょに描く（deckpatch.js）
+  const traced = parsed.proj ? tracedGround(parsed.proj) : null;
   const sameStreet = (a, b) => a.road === b.road || info.get(a.road).cont.has(b.road) || (a.road.name && a.road.name === b.road.name);
   for (const n of junctions) {
     if (n.arms.length < 3) continue;
@@ -228,10 +267,18 @@ export function planStreets(parsed, inOld = notOld) {
       for (const b of n.arms) if (b.road !== a.road && !ia.cont.has(b.road)) reach = Math.max(reach, info.get(b.road).band);
       if (!reach) continue;
       const len = MAIN.has(a.road.type) ? 4 : 3;
-      const d = reach + CURB_W + 1.2 + len / 2;
-      if (a.len < d + len / 2 + 4) continue;
-      const c = alongFrom(a.road.pts, a.i, a.dir, d);
-      if (!c || underDeck(c.x, c.z)) continue;
+      let d = reach + CURB_W + 1.2 + len / 2, c = null;
+      // 点がいくつもある広い交差点（中央分離帯のある大通りどうし・浅い角の三叉路）では、ほかの車道の帯の外まで離す。
+      // CLEAR_MAX m 離しても出られなければ引かない（交差点の真ん中に、斜めに重なった横断歩道が並んでいた）
+      for (let k = 0; k <= CLEAR_MAX; k += 2, d += 2) {
+        if (a.len < d + len / 2 + 4) break;
+        const q = alongFrom(a.road.pts, a.i, a.dir, d);
+        if (!q) break;
+        if (onOther(a.road, q)) continue;
+        c = q;
+        break;
+      }
+      if (!c || underDeck(c.x, c.z) || traced?.covers(c.x, c.z)) continue;
       // 停止線は交差点へ向かう車線（右側通行）。一方通行は道の向き（頂点の順）に走る車だけ。
       // 信号のある交差点の腕と、格の高い道（優先道路）に出る腕だけ（優先道路の側には引かない）
       let stop = null;
@@ -300,6 +347,20 @@ export function planStreets(parsed, inOld = notOld) {
     const ext = c.len / 2 + 1.15 + 2 + (c.stop && layout(c.road).bike ? 4.5 : 0);
     addCut(c.road, c.dir > 0 ? c.sNode - 0.5 : c.s - ext, c.dir > 0 ? c.s + ext : c.sNode + 0.5);
   }
+  // なぞった横断歩道（岸の車道の上にあるもの）でも、車道の線を切る
+  if (traced?.zebras.length) {
+    for (const [road, inf] of info) {
+      if (road.bridge || inf.kind !== 'curb') continue;
+      for (const { a, b, len } of traced.zebras) {
+        road.pts.forEach((p, i) => {
+          const q = road.pts[i + 1], c = q && segmentHit(p, q, a, b);
+          if (c == null) return;
+          const s = inf.cum[i] + c * (inf.cum[i + 1] - inf.cum[i]);
+          addCut(road, s - len / 2 - 1.15, s + len / 2 + 1.15);
+        });
+      }
+    }
+  }
   for (const [road, inf] of info) inf.cuts = mergeIntervals(cutList.get(road) || []);
   // 縁石を下げる点（横断歩道の両端の縁石の上）
   const ramps = [];
@@ -310,6 +371,12 @@ export function planStreets(parsed, inOld = notOld) {
       const r = { x: c.x + nx * s * (c.half + CURB_W / 2), z: c.z + nz * s * (c.half + CURB_W / 2), r0: c.len / 2 + 0.3, r1: c.len / 2 + 1.8 };
       rampGrid.insertPoint(r.x, r.z, ramps.length);
       ramps.push(r);
+    }
+  }
+  for (const { a, b, len } of traced?.zebras || []) {
+    for (const [x, z] of [a, b]) {
+      rampGrid.insertPoint(x, z, ramps.length);
+      ramps.push({ x, z, r0: len / 2 + 0.3, r1: len / 2 + 1.8 });
     }
   }
   const curbHeight = (x, z) => {
@@ -338,6 +405,14 @@ export function planStreets(parsed, inOld = notOld) {
   plan = { inOld, info, junctions, crossings, noEntry, ramps, rampGrid, curbHeight, roadsNear, layout };
   plans.set(parsed, plan);
   return plan;
+}
+
+// 線分 p-q が線分 a-b と交わる所の、p からの割合（交わらなければ null）
+function segmentHit(p, q, a, b) {
+  const rx = q[0] - p[0], rz = q[1] - p[1], sx = b[0] - a[0], sz = b[1] - a[1], d = rx * sz - rz * sx;
+  if (!d) return null;
+  const t = ((a[0] - p[0]) * sz - (a[1] - p[1]) * sx) / d, u = ((a[0] - p[0]) * rz - (a[1] - p[1]) * rx) / d;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? t : null;
 }
 
 // ---------------------------------------------------------------- 壁・ほかの道路・水までの距離
@@ -432,9 +507,10 @@ function makeRoadIndex(parsed, plan, clip, pad = INDEX_PAD) {
 
 // 歩道を敷かない平らな面: 広場・緑地・駐車場（地面に描く面。外形の縁で止める）と、線路（軌道の中心から RAIL_HALF m）。
 // どれも深度を書かない y = 0 の面なので、一段高い歩道が上に来ると隠れてしまう
-export function makeSoftObstacles(parsed, clip, pad = INDEX_PAD) {
+// decks: 道の線と幅だけでは決まらない橋面の輪郭（deckpatch.js: なぞった橋・橋どうしの交差点・岸壁まで延ばした端）。歩道はその縁で止める
+export function makeSoftObstacles(parsed, clip, decks = [], pad = INDEX_PAD) {
   const near = (b) => b.maxX > clip.minX - pad && b.minX < clip.maxX + pad && b.maxZ > clip.minZ - pad && b.minZ < clip.maxZ + pad;
-  const polys = (parsed.areas || []).filter((a) => a.type !== 'water' && near(a.bounds));
+  const polys = (parsed.areas || []).filter((a) => a.type !== 'water' && near(a.bounds)).concat(decks.filter((a) => near(a.bounds)));
   const edges = makeObstacles(polys);
   // 点が面の中か（車道・縁石に重なる広場や、縁が遠い・壁の向こうにある面でも、中から始まる歩道を止める）
   const areaGrid = new Grid(50);
@@ -761,13 +837,13 @@ export function writeStreets(...args) {
 }
 
 // writeStreets の本体。道 1 本ごとに yield するので、呼ぶ側は時間を見て描画のフレームに譲れる（タイルの読み込み中）
-export function* streetSteps(parsed, plan, clip, { buildings = [], walls = [], waterDepthAt = () => 0 }, out, raised) {
+export function* streetSteps(parsed, plan, clip, { buildings = [], walls = [], decks = [], waterDepthAt = () => 0 }, out, raised) {
   // 索引づくりも小分けにして譲る（読み込み中のタイルで描画のフレームを長く止めない）
   const obstacles = makeObstacles(buildings, walls);
   yield;
   const roads = makeRoadIndex(parsed, plan, clip);
   yield;
-  const soft = makeSoftObstacles(parsed, clip);
+  const soft = makeSoftObstacles(parsed, clip, decks);
   yield;
   const extent = makeExtent(obstacles, soft, roads, waterDepthAt);
   const inClip = (x, z) => x >= clip.minX && x < clip.maxX && z >= clip.minZ && z < clip.maxZ;

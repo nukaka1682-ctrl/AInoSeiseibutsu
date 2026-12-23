@@ -21,6 +21,8 @@ import { DATUM } from './terrain.js';
 import { cleanProfile, fitDeckEnds, segmentsCross } from './terraincond.js';
 import { laneLayout, writeRoadMarkings } from './markings.js';
 import { deckLook, deckPlan, isLane, writeDeckCatenary, writeDeckLamps, writeDeckMural, writePlannedDeck } from './decks.js';
+import { extMap, inPatch, landMap, patchAreas, planDeckPatches, planShapes, shapeFloor, writeDeckExt, writeDeckZone, writeLandIsles, writeSitePaint, zoneCuts, zoneHeight } from './deckpatch.js';
+import { projectShapes } from './deckshapes.js';
 import { writeSpan } from './spans.js';
 import { ASHLAR } from './textures.js';
 
@@ -541,8 +543,10 @@ function alongLine(pts, p) {
 // （両端の緯度経度で合わせる）があればそれ、なければ両端の地面を結ぶ線に少し山なりを足したもの。両端は 30 m かけて
 // 地面の高さに合わせる（取り付けの道路と段差ができないように）。戻り値: 親の way → 縦断面 { pts, y, step, length, half }
 const deckCache = new WeakMap();
-// rails: 線路（橋の上のトラムの帯を割り付ける）
-export function setupDecks(terrain, roads, proj, waterDepthAt = () => 0, rails = []) {
+// 高架の橋から島・河岸へ下りる坂の分かれる交差点は、角の弧が大きい（航空写真: 欄干の弧の半径 約 12 m）
+const WIDE_CORNER = /^(Pont (Garigliano|Pierre de Coubertin|de la Croix[- ]de[- ]Pierre)|All[ée]e (Michel Viala|Jacques Lacassagne|Fernand Jourdant))$/i;
+// rails: 線路（橋の上のトラムの帯を割り付ける）、traced: 航空写真からなぞった橋面の輪郭（deckshapes.js）
+export function setupDecks(terrain, roads, proj, waterDepthAt = () => 0, rails = [], traced = projectShapes(proj)) {
   if (!terrain || terrain.flat) return new Map();
   const info = bridgeGroups(roads);
   const baked = (terrain.profiles || []).map((b) => ({ ...b, pa: proj.project(...b.a), pb: proj.project(...b.b) }));
@@ -611,7 +615,12 @@ export function setupDecks(terrain, roads, proj, waterDepthAt = () => 0, rails =
   });
   terrain.setDecks([...out.values()]);
   deckCache.set(terrain, out);
-  sinkUnderDecks(terrain);
+  // 橋面のつぎ目（deckpatch.js）: 航空写真からなぞった輪郭の橋・端を岸壁まで延ばす・重なる橋どうしを 1 枚の面に
+  const groups = [...out].map(([root, deck]) => ({ root, deck, plan: groupPlan(info, root, rails), rank: rankOf(root), corner: WIDE_CORNER.test(root.name || '') ? 12 : 0 })).filter((g) => g.plan);
+  const shapes = planShapes(terrain, groups, traced);
+  sinkUnderDecks(terrain, shapes);
+  out.patches = terrain.deckPatches = planDeckPatches(terrain, groups, shapes);
+  terrain.deckAreas = patchAreas(out.patches); // 街の歩道はこの面の縁で止める（streets.js）
   terrain.abutments = abutmentWalls(terrain, roads, waterDepthAt);
   return out;
 }
@@ -619,12 +628,34 @@ export function setupDecks(terrain, roads, proj, waterDepthAt = () => 0, rails =
 // 橋面の下の地面を、橋面より下に抑える（利用者の指摘: 橋と岸のつなぎ目が変。橋の端のまわりの地面は橋面の高さまで
 // 盛り上げてあり（raiseBridgeEnds）、5 m の格子の面が橋面から顔を出して、橋の上に広場や歩道の切れ端が重なっていた）。
 // 橋の幅の中（+ 0.3 m）で、両端から 2 m より内側の格子点を、橋面 − すき間（端の近くは 0.25 m、端から 8 m で 0.9 m）まで
-// 下げる。崖の 2 つの高さ（terrain.js の setCliffs）も同じに下げる。地形ごとに 1 回だけ
-export function sinkUnderDecks(terrain) {
+// 下げる。崖の 2 つの高さ（terrain.js の setCliffs）も同じに下げる。地形ごとに 1 回だけ。
+// shapes: なぞった輪郭の橋（deckpatch.js の planShapes）。輪郭の中も同じに下げる
+export function sinkUnderDecks(terrain, shapes = []) {
   if (!terrain || terrain.flat || terrain.decksSunk || !terrain.near) return 0;
   terrain.decksSunk = true;
   const g = terrain.near, D = g.data, DAT = terrain.datum;
   let n = 0;
+  const cap = (k, lim) => {
+    if (D[k] > lim) {
+      D[k] = lim;
+      n++;
+    }
+    const lv = terrain.cliffLevels?.get(k);
+    if (lv) {
+      lv[0] = Math.min(lv[0], lim);
+      lv[1] = Math.min(lv[1], lim);
+      terrain.levelCaps.set(k, Math.min(terrain.levelCaps.get(k) ?? Infinity, lim));
+    }
+  };
+  for (const q of shapes) {
+    const [x0, z0, x1, z1] = q.box, cs = [x0, x1].map((x) => g.ax * x + g.bx), rs = [z0, z1].map((z) => g.az * z + g.bz);
+    for (let r = Math.max(0, Math.ceil(Math.min(...rs))); r <= Math.min(g.rows - 1, Math.floor(Math.max(...rs))); r++) {
+      for (let c = Math.max(0, Math.ceil(Math.min(...cs))); c <= Math.min(g.cols - 1, Math.floor(Math.max(...cs))); c++) {
+        const y = shapeFloor(q, (c - g.bx) / g.ax, (r - g.bz) / g.az);
+        if (y != null) cap(r * g.cols + c, y + DAT);
+      }
+    }
+  }
   for (const d of terrain.decks) {
     // 格子点 → いちばん近い線分での、橋の始点からの距離 s と横の位置 lat。ほかの線分で見ると、幅の広い橋の途中の折れ目から
     // 橋の幅の半径の中（橋の端より 15 m も先の道）まで橋の下に数えて、たもとの地面が 0.8 m 下がっていた（岸壁の上端が道を横切る
@@ -649,17 +680,7 @@ export function sinkUnderDecks(terrain) {
       if (d.extL != null && (lat > d.extL + 0.3 || lat < -d.extR - 0.3)) continue;
       const e = Math.min(s, d.length - s);
       if (e < 2) continue;
-      const lim = terrain.deckY(d, s) - (0.25 + 0.65 * Math.min(1, (e - 2) / 6)) + DAT;
-      if (D[k] > lim) {
-        D[k] = lim;
-        n++;
-      }
-      const lv = terrain.cliffLevels?.get(k);
-      if (lv) {
-        lv[0] = Math.min(lv[0], lim);
-        lv[1] = Math.min(lv[1], lim);
-        terrain.levelCaps.set(k, Math.min(terrain.levelCaps.get(k) ?? Infinity, lim));
-      }
+      cap(k, terrain.deckY(d, s) - (0.25 + 0.65 * Math.min(1, (e - 2) / 6)) + DAT);
     }
   }
   terrain.solveCliffs?.();
@@ -895,7 +916,8 @@ export function buildAbutments(list, mats) {
 // 橋 root の頂点の高さの置き換え: 蛇腹より上（相対 y ≥ −1.5）は縦断面に載せ、下（アーチ・橋脚）は縦断面の 1.5 m 下から
 // 水面（陸の上なら地面）まで引き延ばす。wet: 水の区間（相対の高さで作った水面の深さ depth。区間の外は最大の深さ）
 // slab: 橋面からこの深さまでは橋面の縦断面に沿わせる（その下は水面・地面まで伸ばす）。陸の上の高架は桁の下面まで
-function deckMap(terrain, prof, wet, waterDepthAt, slab = 1.5) {
+// heightAt(x, z, s): 縦断面の代わりの高さ（橋どうしの重なる所。なければ null）
+function deckMap(terrain, prof, wet, waterDepthAt, slab = 1.5, heightAt = null) {
   const dMax = Math.max(2, ...wet.map((w) => w.depth));
   const fr = polyFrame(prof.pts);
   const sAt = (x, z) => {
@@ -910,7 +932,7 @@ function deckMap(terrain, prof, wet, waterDepthAt, slab = 1.5) {
     return s;
   };
   return (x, y, z) => {
-    const s = sAt(x, z), D = terrain.deckY(prof, s);
+    const s = sAt(x, z), D = heightAt?.(x, z, s) ?? terrain.deckY(prof, s);
     if (y >= -slab) return D + y;
     const dRef = Math.max(2, wet.find((w) => s >= w.s0 - 4 && s <= w.s1 + 4)?.depth ?? dMax);
     const low = waterDepthAt(x, z) > 0 ? terrain.waterLevel(x, z) : terrain.h(x, z);
@@ -941,33 +963,62 @@ export function buildBridges(bridges, allRoads, mats, waterDepthAt, clipRect, te
     const root = info.get(v.root);
     const prof = decks?.get(v.root);
     if (!root.style) root.style = bridgeStyle(v.root, root, waterDepthAt, prof ? (x, z) => terrain.waterLevel(x, z) : null, prof && ((s) => terrain.deckY(prof, s)));
-    if (prof) {
-      const map = deckMap(terrain, prof, root.style.wet, waterDepthAt, root.style.kind === 'overpass' ? OVERPASS_DEPTH + 0.01 : 1.5);
-      for (const w of writers) w.map = map;
-    }
+    // 橋面のつぎ目（deckpatch.js）: この橋がかかる重なり
+    const joints = prof ? decks.patches : null, zones = joints ? joints.zones.filter((q) => q.parts.some((p) => p.g.root === v.root)) : [];
+    const map = prof ? deckMap(terrain, prof, root.style.wet, waterDepthAt, root.style.kind === 'overpass' ? OVERPASS_DEPTH + 0.01 : 1.5, zones.length ? zoneHeight(zones, v.root) : null) : null;
+    const mapWith = (m) => {
+      for (const w of writers) w.map = m;
+    };
+    mapWith(map);
     const plan = groupPlan(info, v.root, rails);
     withPalette(PALE_NAME.test(v.root.name || '') ? PALE : null, () => {
       if (plan) {
-        if (isLane(road)) writeDeckMarks(marks, road, 0.09, clipRect);
+        if (isLane(road)) writeDeckMarks(marks, road, 0.09, clipRect, zoneCuts(zones, v.root, road));
         if (v.root === road) {
-          const look = deckLook(road, root.style.kind), own = new Set(root.members), open = (x, z) => info.onDeck(x, z, own);
-          writePlannedDeck({ deck, pave, body, marks }, plan, look, { cornice: look.cornice ?? CORNICE, open });
+          const look = deckLook(road, root.style.kind), own = new Set(root.members), cornice = look.cornice ?? CORNICE;
+          const open = (x, z, s) => info.onDeck(x, z, own) || (prof && s != null && inPatch(terrain, x, z, terrain.deckY(prof, s)));
+          writePlannedDeck({ deck, pave, body, marks }, plan, look, { cornice, open, skip: joints?.skip.get(road) });
+          for (const x of joints?.ext.get(road) || []) {
+            if (!x) continue;
+            mapWith(extMap(x));
+            writeDeckExt({ deck, pave, body }, plan, x, look, { cornice, bottom: LAND_BOTTOM, soffit: COL.soffit });
+          }
+          for (const q of zones) {
+            if (q.owner !== road) continue;
+            mapWith((x, y, z) => q.H(x, z) + y);
+            const kindOf = (r) => info.get(r).style?.kind ?? root.style.kind, lookOf = (r) => deckLook(r, kindOf(r));
+            // なぞった橋は側面も下面もこの 1 枚の面で（桁の下面と同じ深さまで）
+            const bottom = q.shape ? (q.parts.some((p) => kindOf(p.g.root) === 'modern') ? SLAB_BOTTOM : LAND_BOTTOM) : CORNICE;
+            writeDeckZone({ deck, pave, body }, q, lookOf, { cornice: CORNICE, bottom, soffit: COL.soffit, open: (x, z, y) => onLevel(terrain, x, z, y) });
+            if (q.shape) {
+              // 路面の絵（塗った自転車レーン・横断歩道）と車道の中の島は、岸の車道の上へも続く
+              writeSitePaint(marks, q);
+              mapWith(landMap(terrain, q));
+              writeSitePaint(marks, q, true);
+              writeLandIsles(pave, q);
+            }
+          }
+          mapWith(map);
           if (look.mural) writeDeckMural(mural, marks, plan);
           const poles = writeDeckCatenary(body, plan);
-          if (look.lamps && !poles.length) writeDeckLamps(body, plan, { open });
-        } else for (const pts of plan.outside(road.pts)) writeDeck({ deck, body, walk, marks: null }, { ...road, pts }, v.half, root.style.kind, info, clipRect);
+          if (look.lamps && !poles.length) writeDeckLamps(body, plan, { open: (x, z, s) => open(x, z, s) || !!prof?.hide?.some(([a, b]) => s >= a && s <= b) });
+        } else for (const pts of plan.outside(road.pts)) {
+          const m = pts[pts.length >> 1];
+          if (joints && inPatch(terrain, m[0], m[1], terrain.deck(m[0], m[1]) ?? 0)) continue; // 延ばした橋面が代わりになる
+          writeDeck({ deck, body, walk, marks: null }, { ...road, pts }, v.half, root.style.kind, info, clipRect);
+        }
       } else writeDeck({ deck, body, walk, marks }, road, v.half, root.style.kind, info, clipRect);
       // 陸の上の高架は way ごとの桁（並んだ上下線の桁のあいだにすき間。利用者の Street View 225619: A620 の下から、上下線の
       // 桁のあいだに空が細く見える）。川の橋は親の way がまとまりの幅の本体を作る（間の水にすき間ができないように）
       if (root.style.kind === 'overpass') writeStructure(body, road, { ...root, extL: v.half, extR: v.half }, walk);
       else if (v.root === road && road.span && road.span.spec.form !== 'masonry') writeSpan(frame, road, root, road.span, spanLevels(road, root, prof, terrain, waterDepthAt));
-      else if (v.root === road) {
-        writeStructure(body, road, root, walk);
+      else if (v.root === road && !zones.some((q) => q.shape && q.parts.some((p) => p.g.root === road && p.full))) {
+        writeStructure(body, road, prof?.hide ? { ...root, hide: prof.hide } : root, walk);
         // 陸の上の高架（A620 の Grande-Bretagne 通りの上。利用者のストリートビュー）は橋台から橋台まで 1 径間で、通りの中に橋脚はない
         if (prof && root.style.kind !== 'overpass') writeLandPiers(body, road, root, prof, terrain, waterDepthAt, Math.max(2, ...root.style.wet.map((w) => w.depth)));
       }
     });
-    for (const w of writers) w.map = null;
+    mapWith(null);
   }
   const g = new THREE.Group();
   g.name = 'bridges';
@@ -987,6 +1038,16 @@ export function buildBridges(bridges, allRoads, mats, waterDepthAt, clipRect, te
     g.add(m);
   }
   return g;
+}
+
+// 点 (x, z) に、高さ y と同じ高さの橋面・地面が続くか（続けば橋の縁を立てない）
+function onLevel(terrain, x, z, y) {
+  let hit = inPatch(terrain, x, z, y);
+  if (!hit) terrain.eachDeck(x, z, (d, s) => {
+    if (Math.abs(terrain.deckY(d, s) - y) < 1) hit = true;
+  });
+  const g = terrain.top(x, z);
+  return hit || (g > y - 0.45 && g < y + 2);
 }
 
 // 測った橋の本体（spans.js）に渡す高さ: deck(s) 橋面の縦断面、level(s) 橋脚の足元の水面（岸の上の橋脚は、いちばん近い
@@ -1120,13 +1181,13 @@ export function pontNeufApproaches(roads) {
   return out;
 }
 
-// 車道の標示（中央線・バスレーン・自転車レーン。ポン・ヌフは写真 10・11）。橋の両端 4 m はあける
-function writeDeckMarks(marks, road, y, clipRect) {
+// 車道の標示（中央線・バスレーン・自転車レーン。ポン・ヌフは写真 10・11）。橋の両端 4 m と、cuts（橋どうしの交差点）はあける
+function writeDeckMarks(marks, road, y, clipRect, cuts = []) {
   const cum = [0];
   for (let i = 1; i < road.pts.length; i++) cum.push(cum[i - 1] + Math.hypot(road.pts[i][0] - road.pts[i - 1][0], road.pts[i][1] - road.pts[i - 1][1]));
   const total = cum[cum.length - 1];
   const clip = { minX: clipRect[0], minZ: clipRect[1], maxX: clipRect[2], maxZ: clipRect[3] };
-  writeRoadMarkings(road, cum, laneLayout(road), [[-1, 4], [total - 4, total + 1]], clip, marks, marks, { y, solid: true });
+  writeRoadMarkings(road, cum, laneLayout(road), [[-1, 4], ...cuts, [total - 4, total + 1]], clip, marks, marks, { y, solid: true });
 }
 
 // 橋面と欄干（way ごと）。並んだ橋の橋面の上には欄干を立てない
@@ -1313,10 +1374,12 @@ function writeStructure(w, road, v, stone = w) {
   };
   const fl = fr.length;
   const plainSides = (bottom, color, panel = false, under = color) => {
-    // 平らな側面（bottom〜蛇腹）と底面
-    const ss = [...fr.cum];
-    for (const sd of [1, -1]) for (let i = 0; i + 1 < ss.length; i++) fq(sd, [ss[i], bottom], [ss[i + 1], bottom], [ss[i + 1], CORNICE], [ss[i], CORNICE], color, panel && 'panel');
+    // 平らな側面（bottom〜蛇腹）と底面（v.hide: なぞった輪郭の 1 枚の面が代わりになる区間は作らない）
+    const hide = v.hide || [], ss = [...new Set([...fr.cum, ...hide.flat().filter((s) => s > 0 && s < fr.length)])].sort((a, b) => a - b);
+    const off = (i) => hide.some(([a, b]) => (ss[i] + ss[i + 1]) / 2 > a && (ss[i] + ss[i + 1]) / 2 < b);
+    for (const sd of [1, -1]) for (let i = 0; i + 1 < ss.length; i++) if (!off(i)) fq(sd, [ss[i], bottom], [ss[i + 1], bottom], [ss[i + 1], CORNICE], [ss[i], CORNICE], color, panel && 'panel');
     for (let i = 0; i + 1 < ss.length; i++) {
+      if (off(i)) continue;
       const a = P(1, ss[i], bottom), b = P(-1, ss[i], bottom), c = P(-1, ss[i + 1], bottom), d = P(1, ss[i + 1], bottom);
       // 打ち放しの下面: 法線を上向きにして、空の明るさ（青みの灰色）で照らす（下向きの面は地面の照り返しの茶色だけになり、
       // 写真の灰色の下面より暗く茶色い）。桁の上面の影の中なので日は当たらない。面は下から見えるように並べる

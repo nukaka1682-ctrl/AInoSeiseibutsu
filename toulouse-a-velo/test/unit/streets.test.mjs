@@ -69,6 +69,20 @@ test('通りの計画: 交差点・続きの道・横断歩道と停止線、横
   assert.equal(planStreets({ roads }, () => false) === plan, false, '別の parsed なら作り直す');
 });
 
+test('横断歩道は、向きの違うほかの車道の帯の上には引かず、その外まで離す', () => {
+  // 中央分離帯のある大通り（12 m 離れた 2 本の一方通行）を横切る通り: 点が 2 つある。2 つの点のあいだの短い区間には引かない
+  const w = (id, pts, o = {}) => road(id, 'secondary', 9, pts, o);
+  const roads = [w(1, [[-90, 0], [0, 0]], { name: 'A' }), w(2, [[0, 0], [90, 0]], { name: 'A' }), w(3, [[0, -80], [0, 0]], { name: 'B' }), w(4, [[0, 0], [0, 80]], { name: 'B' }), w(5, [[6, -80], [10, -6], [11, 6], [30, 80]], { name: 'C' })];
+  const free = (c) => Math.abs(c.x - (c.z > 6 ? 11 + ((c.z - 6) * 19) / 74 : 10 + (c.z + 6) / 12)) > 4.5;
+  const plan = planStreets({ roads }, () => false), east = plan.crossings.filter((c) => c.road === roads[1]);
+  assert.equal(east.length, 1);
+  assert.ok(east[0].x > 15 && free(east[0]), `東の腕の横断歩道 ${east[0].x}`);
+  assert.ok(plan.crossings.filter((c) => c.road === roads[0]).every((c) => Math.abs(c.x) < 9), '西の腕は今までどおり');
+  // どこまで離しても空かなければ引かない
+  const deep = planStreets({ roads: [...roads.slice(0, 4), { ...roads[4], id: 6, width: 40 }] }, () => false);
+  assert.equal(deep.crossings.filter((c) => c.road.id === 2).length, 0);
+});
+
 test('通りの断面: 歩道は建物の壁まで延び、交差点で切れ、自転車は歩道の高さに上がる', () => {
   const { roads, buildings } = crossroads();
   const parsed = { roads };

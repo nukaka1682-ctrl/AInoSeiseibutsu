@@ -564,6 +564,21 @@ export function underDeck(terrain, x, z) {
   return !!(terrain && !terrain.flat && ((terrain.deckGrid && terrain.deck(x, z) != null) || terrain.rail?.inDeck(x, z)));
 }
 
+// 橋の縁に並ぶ偽の木か。事前取得の木は「表面の高さ − 地面の高さ」の山から見つけるので、道の線の幅より広い橋では、橋の縁（欄干・街灯）が
+// 高さ 5〜15 m の木に見えていた（3 km 以内に約 250 本。Pont Neuf の南の縁・Pont Pompidou・運河の橋）。橋面から r m 以内に
+// 立ち、根元が橋面より 2 m 以上低く、てっぺんが橋面の高さ（−1〜+3 m）のものを除く
+export function deckEdgeTree(terrain, { x, z, h }, r = 4) {
+  if (!terrain || terrain.flat || !terrain.deckGrid || !(h < 25)) return false;
+  const g = terrain.top(x, z);
+  for (const f of [0.4, 1]) {
+    for (let k = 0; k < 8; k++) {
+      const a = (k * Math.PI) / 4, y = terrain.deck(x + Math.cos(a) * r * f, z + Math.sin(a) * r * f);
+      if (y != null && g < y - 2 && g + h > y - 1 && g + h < y + 3) return true;
+    }
+  }
+  return false;
+}
+
 // 写真で決まる木（LiDAR で見つからなかった並木）。[緯度, 経度]、h: 高さ m、r: 樹冠の半径 m。
 // Place Intérieure Saint-Cyprien の南北の広場のプラタナス（航空写真 2024・利用者の Street View 210226）
 const PHOTO_TREES = [

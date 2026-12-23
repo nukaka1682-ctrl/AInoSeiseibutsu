@@ -304,7 +304,7 @@ export function catenaryStations(total, cuts, step, margin = 3) {
 
 const UP = [0, 1, 0];
 const WHITE = [0.9, 0.9, 0.88];
-const cellUV = (k, u, v) => [(k + 0.02 + u * 0.96) / CELLS, v];
+export const cellUV = (k, u, v) => [(k + 0.02 + u * 0.96) / CELLS, v];
 
 // 道 road の標示を書く。cum: 頂点ごとの累積の長さ、lay: laneLayout、cuts: 線を止める区間（mergeIntervals 済み）、
 // clip: 書く範囲（中心がこの中の物だけ）。entries: 「30」を書く入口（planStreets）。lineW: 線の書き込み先、picW: 絵（アトラスの材質）の書き込み先。

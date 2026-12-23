@@ -23,7 +23,7 @@ const c3 = (hex, k = 1) => {
 };
 export const ROAD_Y = 0.08; // 車道の面（橋の縦断面から。terrain.js の DECK_TOP と同じ）
 export const DECK_LIFT = { lane: 0, tram: 0.05, walk: 0.17, cycle: 0.1 }; // 車道の面からの高さ（歩道・トラムの帯・自転車の帯。橋ごとの値は spandata.js の lift）
-const KERB = 0.28; // 縁石の幅
+export const KERB = 0.28; // 縁石の幅
 const GAP = 0.6; // これより狭い車道どうしのすき間はつなぐ
 const OVER = 8; // 途中で終わる way を延ばして数える長さ（m）
 const STEP = 4; // 横断面の間隔（m）
@@ -193,14 +193,48 @@ export function deckLook(road, kind) {
 }
 
 const PAVE = { pale: [1.9, 1.74, 1.5], red: c3('#e2b6a0'), grey: c3('#e6e2dc', 1.05), cycle: c3('#d9c3b0', 1.12) };
-const CURB_TOP = [2.35, 2.25, 2.05], CURB_FACE = [1.25, 1.2, 1.1];
+export const CURB_TOP = [2.35, 2.25, 2.05], CURB_FACE = [1.25, 1.2, 1.1];
 const PLATFORM = [1.72, 1.57, 1.36], RAIL = [0.16, 0.165, 0.175], DRAIN = [0.035, 0.035, 0.036];
 const IRON = { dark: c3('#2c3835'), green: c3('#8fa295'), white: c3('#e4e2da'), grey: c3('#56697c', 1.16), teal: c3('#79b3a9'), tealbars: c3('#72ada3'), pale: c3('#bdb6a8', 1.1), rosette: c3('#5f8271') };
 const CONCRETE = c3('#b7b3ab', 1.16), BRICK = c3('#b0785a', 1.16), COPING = c3('#cdc3b2', 1.16), MAST = c3('#7f8783'), WIRE = c3('#2a2c2e');
 
+// 歩道の色と、橋の縁（側面・低い縁・手すり）の形: lip 縁の高さ、edge 側面の色、cap 上の色、flat レンガの模様なし
+export const paveColor = (look, type = 'walk') => PAVE[type === 'cycle' ? 'cycle' : look.pave];
+export const edgeLook = (look) => {
+  const brick = look.rail === 'brick';
+  return { lip: { concrete: 0.2, brick: 0.75, white: 0.1 }[look.rail] ?? 0.06, edge: look.edge ? c3(look.edge, 1.16) : brick ? BRICK : CONCRETE, cap: brick ? COPING : CONCRETE, flat: !brick };
+};
+// 帯（deckPlan の pairs の 1 つ）の面・縁石・レールを塗る。quad(w, a0, b0, a1, b1, y, 色): 横 a〜b の上の面、
+// face(w, t0, t1, y0, y1, sg, 色): 横 t の縦の面（sg +1 = 左を向く）。h: 色のむら（0〜1）
+export function paintStrips(strips, lift, look, { deck, pave }, { quad, face }, h = 0.5) {
+  const tone = (c) => c.map((v) => v * (0.95 + h * 0.1));
+  strips.forEach((q, i) => {
+    const y = ROAD_Y + lift[q.type], low = (o) => o && lift[o.type] < lift[q.type];
+    if (q.type === 'lane') return quad(deck, q.a0, q.b0, q.a1, q.b1, y, roadStyle(q.m).color);
+    const ra = low(strips[i - 1]) ? KERB : 0, rb = low(strips[i + 1]) ? KERB : 0;
+    if (ra) face(pave, q.a0, q.a1, ROAD_Y + lift[strips[i - 1].type] - 0.02, y, -1, CURB_FACE);
+    if (rb) face(pave, q.b0, q.b1, ROAD_Y + lift[strips[i + 1].type] - 0.02, y, 1, CURB_FACE);
+    if (Math.min(q.b0 - q.a0, q.b1 - q.a1) < ra + rb + 0.15) return quad(pave, q.a0, q.b0, q.a1, q.b1, y, CURB_TOP);
+    if (ra) quad(pave, q.a0, q.a0 + ra, q.a1, q.a1 + ra, y, CURB_TOP);
+    if (rb) quad(pave, q.b0 - rb, q.b0, q.b1 - rb, q.b1, y, CURB_TOP);
+    let p0 = q.a0 + ra, p1 = q.a1 + ra;
+    const e0 = q.b0 - rb, e1 = q.b1 - rb;
+    if (q.type !== 'tram') return quad(pave, p0, e0, p1, e1, y, tone(paveColor(look, q.type)));
+    // レールの所で帯を切る（重ねて描くと遠くでちらつく）
+    for (const [r0, r1] of q.rails.flatMap(([a, b]) => [[a - GAUGE, b - GAUGE], [a + GAUGE, b + GAUGE]]).sort((a, b) => a[0] - b[0])) {
+      if (r0 - 0.045 < p0 || r0 + 0.045 > e0 || r1 - 0.045 < p1 || r1 + 0.045 > e1) continue;
+      quad(pave, p0, r0 - 0.045, p1, r1 - 0.045, y, tone(PLATFORM));
+      quad(pave, r0 - 0.045, r0 + 0.045, r1 - 0.045, r1 + 0.045, y, RAIL);
+      [p0, p1] = [r0 + 0.045, r1 + 0.045];
+    }
+    quad(pave, p0, e0, p1, e1, y, tone(PLATFORM));
+  });
+}
+
 // 橋面を書く。w: { deck（車道のアスファルト）, pave（歩道・縁石・トラムの帯）, body（手すり・縁・柱）, marks（排水の蓋） }。
-// look: deckLook の値。open(x, z): その点の外にほかの橋面が続くか（続けば縁を立てない）
-export function writePlannedDeck({ deck, pave, body, marks }, plan, look, { cornice = -0.9, open = () => false } = {}) {
+// look: deckLook の値。open(x, z, s): その点の外にほかの橋面が続くか（続けば縁を立てない。s: 橋の始点からの距離）。
+// skip: 描かない横断面のあいだの番号（橋どうしの重なる所。deckpatch.js が 1 枚の面にする）
+export function writePlannedDeck({ deck, pave, body, marks }, plan, look, { cornice = -0.9, open = () => false, skip = null } = {}) {
   const { S, pairs, at, extL, extR, lift } = plan;
   const uv = (p) => [p[0] / 4, -p[2] / 4];
   const quad = (w, k, a0, b0, a1, b1, y, color) => {
@@ -219,33 +253,16 @@ export function writePlannedDeck({ deck, pave, body, marks }, plan, look, { corn
     const q = (p, y) => (flat ? FLAT_UV : [(p[0] + p[1]) / 4, y / 4]);
     w.quad([A[0], y0, A[1]], [B[0], y0, B[1]], [B[0], y1, B[1]], [A[0], y1, A[1]], [n[0] * sg, 0, n[1] * sg], q(A, y0), q(B, y0), q(B, y1), q(A, y1), color);
   };
-  const tone = (c, h) => c.map((v) => v * (0.95 + h * 0.1));
   pairs.forEach((strips, k) => {
-    strips.forEach((q, i) => {
-      const y = ROAD_Y + lift[q.type], low = (o) => o && lift[o.type] < lift[q.type];
-      if (q.type === 'lane') return quad(deck, k, q.a0, q.b0, q.a1, q.b1, y, roadStyle(q.m).color);
-      const ra = low(strips[i - 1]) ? KERB : 0, rb = low(strips[i + 1]) ? KERB : 0, h = hash01(k, 71);
-      if (ra) face(pave, k, q.a0, q.a1, ROAD_Y + lift[strips[i - 1].type] - 0.02, y, -1, CURB_FACE);
-      if (rb) face(pave, k, q.b0, q.b1, ROAD_Y + lift[strips[i + 1].type] - 0.02, y, 1, CURB_FACE);
-      if (Math.min(q.b0 - q.a0, q.b1 - q.a1) < ra + rb + 0.15) return quad(pave, k, q.a0, q.b0, q.a1, q.b1, y, CURB_TOP);
-      if (ra) quad(pave, k, q.a0, q.a0 + ra, q.a1, q.a1 + ra, y, CURB_TOP);
-      if (rb) quad(pave, k, q.b0 - rb, q.b0, q.b1 - rb, q.b1, y, CURB_TOP);
-      let p0 = q.a0 + ra, p1 = q.a1 + ra;
-      const e0 = q.b0 - rb, e1 = q.b1 - rb;
-      if (q.type === 'tram') {
-        // レールの所で帯を切る（重ねて描くと遠くでちらつく）
-        for (const [r0, r1] of q.rails.flatMap(([a, b]) => [[a - GAUGE, b - GAUGE], [a + GAUGE, b + GAUGE]]).sort((a, b) => a[0] - b[0])) {
-          if (r0 - 0.045 < p0 || r0 + 0.045 > e0 || r1 - 0.045 < p1 || r1 + 0.045 > e1) continue;
-          quad(pave, k, p0, r0 - 0.045, p1, r1 - 0.045, y, tone(PLATFORM, h));
-          quad(pave, k, r0 - 0.045, r0 + 0.045, r1 - 0.045, r1 + 0.045, y, RAIL);
-          [p0, p1] = [r0 + 0.045, r1 + 0.045];
-        }
-        quad(pave, k, p0, e0, p1, e1, y, tone(PLATFORM, h));
-      } else quad(pave, k, p0, e0, p1, e1, y, tone(PAVE[q.type === 'cycle' ? 'cycle' : look.pave], h));
-    });
+    if (skip?.has(k)) return;
+    paintStrips(strips, lift, look, { deck, pave }, {
+      quad: (w, a0, b0, a1, b1, y, color) => quad(w, k, a0, b0, a1, b1, y, color),
+      face: (w, t0, t1, y0, y1, sg, color) => face(w, k, t0, t1, y0, y1, sg, color),
+    }, hash01(k, 71));
   });
   // 橋の両端の歩道の切り口
   for (const [k, e, sg] of [[0, 0, -1], [pairs.length - 1, 1, 1]]) {
+    if (skip?.has(k)) continue;
     const s = S[k + e], n = across(s), u = [n[1] * sg, 0, -n[0] * sg]; // 左が (−uz, ux) なので、進む向きは (n[1], −n[0])
     for (const q of pairs[k]) {
       if (q.type === 'lane') continue;
@@ -258,6 +275,7 @@ export function writePlannedDeck({ deck, pave, body, marks }, plan, look, { corn
     const m = [(CELL.solid + 0.5) / CELLS, 0.5];
     for (let s = 3, n = 0; s < plan.length - 3; s += 6, n++) {
       const k = Math.max(0, S.findIndex((v) => v > s) - 1), f = (s - S[k]) / (S[k + 1] - S[k]), strips = pairs[k];
+      if (skip?.has(k)) continue;
       strips.forEach((q, i) => {
         if (q.type !== 'walk') return;
         const a = q.a0 + (q.a1 - q.a0) * f, b = q.b0 + (q.b1 - q.b0) * f, y = ROAD_Y + lift.walk + 0.01;
@@ -271,8 +289,7 @@ export function writePlannedDeck({ deck, pave, body, marks }, plan, look, { corn
     }
   }
   // 橋の縁: 側面の上の部分（蛇腹から歩道まで）と手すり
-  const top = ROAD_Y + lift.walk, lip = { concrete: 0.2, brick: 0.75, white: 0.1 }[look.rail] ?? 0.06;
-  const edge = look.edge ? c3(look.edge, 1.16) : look.rail === 'brick' ? BRICK : CONCRETE, cap = look.rail === 'brick' ? COPING : CONCRETE;
+  const top = ROAD_Y + lift.walk, { lip, edge, cap, flat } = edgeLook(look);
   for (const sg of [1, -1]) {
     const e = sg > 0 ? extL : extR;
     let run = [];
@@ -284,14 +301,14 @@ export function writePlannedDeck({ deck, pave, body, marks }, plan, look, { corn
       run = [];
     };
     for (let k = 0; k + 1 < S.length; k++) {
-      const [ox, oz] = at((S[k] + S[k + 1]) / 2, sg * (e + 0.8));
-      if (open(ox, oz)) {
+      const sm = (S[k] + S[k + 1]) / 2, [ox, oz] = at(sm, sg * (e + 0.8));
+      if (skip?.has(k) || open(ox, oz, sm)) {
         flush();
         continue;
       }
       const t = sg * e, i = sg * (e - 0.32);
-      face(body, k, t, t, cornice, top + lip, sg, edge, look.rail !== 'brick');
-      face(body, k, i, i, top, top + lip, -sg, edge, look.rail !== 'brick');
+      face(body, k, t, t, cornice, top + lip, sg, edge, flat);
+      face(body, k, i, i, top, top + lip, -sg, edge, flat);
       const A = at(S[k], Math.min(t, i)), B = at(S[k], Math.max(t, i)), C = at(S[k + 1], Math.max(t, i)), D = at(S[k + 1], Math.min(t, i));
       body.quad(...[A, B, C, D].map((p) => [p[0], top + lip, p[1]]), UP, FLAT_UV, FLAT_UV, FLAT_UV, FLAT_UV, cap);
       if (!run.length) run.push(S[k]);
@@ -491,7 +508,7 @@ export function writeDeckLamps(w, plan, { step = 30, open = () => false } = {}) 
     const e = sg > 0 ? plan.extL : plan.extR;
     for (let i = 0; i < n; i++) {
       const s = (plan.length * (i + (sg > 0 ? 0.3 : 0.75))) / n, p = plan.at(s, sg * (e - 0.6)), q = plan.at(s, sg * (e - 1.6));
-      if (open(...plan.at(s, sg * (e + 0.8)))) continue;
+      if (open(...plan.at(s, sg * (e + 0.8)), s)) continue;
       const l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, ix = (q[0] - p[0]) / l, iz = (q[1] - p[1]) / l, pole = { x: p[0], z: p[1], ux: iz, uz: -ix };
       upright(w, pole, 0.09, 0.09, y0, y0 + 1.2, col);
       upright(w, pole, 0.06, 0.06, y0 + 1.2, y0 + 8.8, col);

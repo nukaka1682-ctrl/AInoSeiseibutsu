@@ -17,7 +17,7 @@ const PATH_SEG = (s) => s.bike && !CAR_ROADS.has(s.road.type) && s.road.type !==
 import { loadTileData, tileAt, tileBounds, tileLayout } from '../data/tiles.js';
 import { buildBuildings } from './buildings.js';
 import { onRamblasCarriageway } from './ramblas.js';
-import { buildTrees, fillParkTrees, planeTreeTest, streetTrees, treelessTest, magnoliaTest, cemeteryTest, liftQuayTrees, underDeck, addPhotoTrees, curbTrees } from './trees.js';
+import { buildTrees, fillParkTrees, planeTreeTest, streetTrees, treelessTest, magnoliaTest, cemeteryTest, liftQuayTrees, underDeck, deckEdgeTree, addPhotoTrees, curbTrees } from './trees.js';
 import { buildEnclosures, cemeteryWalls, clearNamedAreas, clearRoads, fixedWalls, gardenWalls, projectTrees, projectWalls, tameWalls } from './enclosures.js';
 import { frontWalls } from './frontwalls.js';
 import { clearEntrances, entranceWalls, inEntrance } from './metro.js';
@@ -28,7 +28,7 @@ import { areaFrame, makeSurfaceAt } from './assemble.js';
 import { buildGroundBase, buildGroundDetailAsync, makeWaterTest } from './ground.js';
 import { POST_HIT, planStreets } from './streets.js';
 import { greySquareTest, historicCoreTest, oldTownTest, pavedQuayTest } from '../config.js';
-import { buildAbutments, makeDeckTest, setupDecks } from './bridges.js';
+import { buildAbutments, makeDeckTest } from './bridges.js';
 import { buildRailWorks, extendRailBridges, railWallChains, retainingWallTest } from './railbridges.js';
 import { FLAT_TERRAIN, surfaceFns, waterPass } from './terrain.js';
 import { buildTerrainTile } from './terrainmesh.js';
@@ -65,7 +65,6 @@ export async function assembleStreamWorld({ base, bbox, presetId, buildingMats, 
   group.name = 'stream-city';
   const ground = buildGroundBase(parsed, rect, groundMats, terrain, layout);
   group.add(ground.group);
-  setupDecks(terrain, parsed.roads, proj, ground.waterDepthAt, parsed.rails); // 橋の縦断面
   if (terrain.abutments?.length) group.add(buildAbutments(terrain.abutments, groundMats)); // 高架の下の擁壁
   if (terrain.rail) group.add(buildRailWorks(terrain, groundMats, (x, z) => ground.waterDepthAt(x, z) > 0)); // 鉄道の擁壁・橋・柵
   const inWater = makeWaterTest(parsed.areas);
@@ -333,7 +332,7 @@ class TileStreamer {
       const free = (x, z) => !this.inWater(x, z) && !underDeck(this.terrain, x, z) && !inEntrance(this.terrain.metro || [], x, z);
       // 車道・小道の上に立つ木（樹冠のてっぺんが道の上）は縁石の外の歩道へ寄せる（assemble.js と同じ）
       const onRamblas = onRamblasCarriageway(this.parsed.roads); // ジャン・ジョレス通りの車道の際の古い並木は植えない（ramblas.js）
-      treePts = curbTrees(projectTrees(data.trees, this.proj).filter((p) => free(p.x, p.z) && !onRamblas(p.x, p.z)), this.roadnet, (x, z) => free(x, z) && !insideBuilding(x, z) && !insideContext(x, z));
+      treePts = curbTrees(projectTrees(data.trees, this.proj).filter((p) => free(p.x, p.z) && !onRamblas(p.x, p.z) && !deckEdgeTree(this.terrain, p)), this.roadnet, (x, z) => free(x, z) && !insideBuilding(x, z) && !insideContext(x, z));
     } else {
       const free = (x, z) => inB(x, z) && !this.roadnet.onRoad(x, z, 1.5) && !this.inWater(x, z) && !insideBuilding(x, z);
       const parks = this.parsed.areas.filter((a) => a.bounds.maxX > B.minX && a.bounds.minX < B.maxX && a.bounds.maxZ > B.minZ && a.bounds.minZ < B.maxZ);

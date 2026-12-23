@@ -304,6 +304,18 @@ test('旧市街の壁付けの角灯（夜の明かり）: 壁のある側だけ
   assert.deepEqual(fs.lampHeads[1].slice(0, 5), [10, 11.6, 0, 5, 11.6 - 5]);
 });
 
+test('橋の縁の欄干や街灯を木と取り違えた点は植えない（deckEdgeTree）', async () => {
+  const { deckEdgeTree } = await import('../../src/world/trees.js');
+  // 川底 −14 m、橋面 0 m（|z| < 6）、岸（x > 50）は 0 m
+  const T = { deckGrid: {}, top: (x) => (x > 50 ? 0 : -14), deck: (x, z) => (Math.abs(z) < 6 && x < 50 ? 0 : null) };
+  assert.equal(deckEdgeTree(T, { x: 0, z: 8, h: 15 }), true, 'てっぺんが欄干の高さ');
+  assert.equal(deckEdgeTree(T, { x: 0, z: 8, h: 21 }), false, '橋より高い川岸の木は残す');
+  assert.equal(deckEdgeTree(T, { x: 0, z: 8, h: 9 }), false, '橋面より低い木は残す');
+  assert.equal(deckEdgeTree(T, { x: 0, z: 12, h: 15 }), false, '橋から離れた木は残す');
+  assert.equal(deckEdgeTree(T, { x: 53, z: 0, h: 2 }), false, '岸の上の木は残す');
+  assert.equal(deckEdgeTree({ flat: true }, { x: 0, z: 8, h: 15 }), false);
+});
+
 test('車道の上に立つ木は縁石の外へ寄せる（curbTrees）', async () => {
   const { curbTrees } = await import('../../src/world/trees.js');
   const { RoadNetwork } = await import('../../src/game/roadnet.js');

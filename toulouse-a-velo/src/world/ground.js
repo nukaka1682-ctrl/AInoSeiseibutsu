@@ -20,6 +20,7 @@ import { TRAM_PAVED, catenaryStations, mergeIntervals, slicePolyline, subtract, 
 import { CONCRETE_CAP, PONT_NEUF_HALF, bridgeGroups, buildAbutments, buildBridges, conditionUnderpasses, pontNeufApproaches, raiseBridgeEnds, setupDecks, writeBandedConcrete } from './bridges.js';
 import { buildRailWorks, finishRail, groundTracks, nearRailWall, prepareRail, projectTrenchFences, railHold, railLines, writeRailMasts } from './railbridges.js';
 import { writeEdgeRailing } from './decks.js';
+import { wallsUnderDecks } from './deckpatch.js';
 import { buildUnderpasses } from './underpass.js';
 import { projectUnderpasses } from './underpassdata.js';
 import { buildFloodWalls, findFloodWalls, floodSegments, onFloodWall } from './floodwalls.js';
@@ -650,7 +651,6 @@ const MASK_SAMPLES = [[1 / 3, 1 / 3], [0.5, 0], [0, 0.5], [0.5, 0.5], [0.15, 0.1
 // 地図から生成する地面（エリア全体をまとめて作る）
 export function buildGround(parsed, rect, mats, opts = {}) {
   const base = buildGroundBase(parsed, rect, mats, opts.terrain, opts.layout);
-  if (opts.terrain && !opts.terrain.flat) setupDecks(opts.terrain, parsed.roads, opts.proj, base.waterDepthAt, parsed.rails); // 橋の縦断面
   if (opts.terrain?.abutments?.length) base.group.add(buildAbutments(opts.terrain.abutments, mats)); // 高架の下の擁壁
   if (opts.terrain?.rail) base.group.add(buildRailWorks(opts.terrain, mats, (x, z) => base.waterDepthAt(x, z) > 0)); // 鉄道の擁壁・橋・柵
   const pad = 120;
@@ -1095,6 +1095,10 @@ export function buildGroundBase(parsed, rect, mats, terrain = FLAT_TERRAIN, layo
     // 水の中の、岸から延ばした地面の尾根（水面に芝の細い三角形が見えた）を水面のすぐ上まで下げる。噴水の水盤は小さいので触らない
     sinkRiverBeds(T, water.filter((a) => a.kind !== 'fountain'));
     T.solveCliffs(); // 崖の通るマスの地面（区画ごとの高さ）を、直し終わった格子から決める
+  }
+  if (!T.flat) {
+    setupDecks(T, parsed.roads, parsed.proj || T.proj, waterDepthAt, parsed.rails); // 橋の縦断面・橋面のつぎ目
+    wallsUnderDecks(T); // 橋面の下に隠れる岸壁の手すり壁を外す
   }
   if (!T.flat && T.quayWalls.length) group.add(buildQuayWalls(T.quayWalls, mats, parsed.proj));
   if (!T.flat && T.passages?.length) {
@@ -1758,6 +1762,12 @@ function* groundDetailSteps(parsed, clip, mats, waterDepthAt, opts) {
       if (!(trim && trim[1] && pts[pts.length - 1] === line[line.length - 1])) writeDisc(w, pts[pts.length - 1], half, 0, st.color);
     }
   }
+  // なぞった橋のたもとの車道の面（deckshapes.js の aprons。道の線の幅だけでは埋まらない交差点）
+  for (const a of terrain.deckAreas || []) {
+    if (!a.apron || !overlaps(a.bounds)) continue;
+    const st = roadStyle({ type: 'secondary' }), outer = clipRingToRect(a.outer, clip.minX, clip.minZ, clip.maxX, clip.maxZ);
+    if (outer.length >= 3) writeFlatPolygon(W(st.order - 0.05, st.tex), outer, [], 0, 4, st.color);
+  }
   // 縁石・一段高い歩道（建物の壁まで）・旧市街の石畳・側溝・横断歩道と停止線
   const raised = new RaisedIndex();
   const OUT = {
@@ -1777,7 +1787,7 @@ function* groundDetailSteps(parsed, clip, mats, waterDepthAt, opts) {
     post: () => W(ORDER.raised + 0.2, 'post', 'raised'),
   };
   yield;
-  const streetStats = yield* streetSteps(parsed, plan, clip, { buildings: opts.buildings || [], walls: (opts.walls || []).concat(terrain?.rail ? railLines(terrain.rail, clip) : []), waterDepthAt }, (k, r) => OUT[k](r), raised);
+  const streetStats = yield* streetSteps(parsed, plan, clip, { buildings: opts.buildings || [], walls: (opts.walls || []).concat(terrain?.rail ? railLines(terrain.rail, clip) : []), decks: terrain?.deckAreas, waterDepthAt }, (k, r) => OUT[k](r), raised);
 
   // ---- 線路（トラム・鉄道） ----
   // トラム（ユーザーの写真 4・5・31・32、Avenue de Grande-Bretagne）: 芝の軌道（線路の間と両側の 3.5 m の帯。複線では

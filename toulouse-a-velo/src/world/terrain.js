@@ -181,7 +181,6 @@ function cutFamily(polys, key, out) {
   return out;
 }
 
-const NEAR = []; // Terrain.deck の作業用（呼ぶたびに配列を作らない）
 export class Terrain {
   // data: { near, far, level, bridges }（decodeTerrain の結果）、proj: エリアの投影（LocalProjection）
   constructor(data, proj) {
@@ -500,6 +499,7 @@ export class Terrain {
   // 橋の縦断面を登録する（bridges.js の setupDecks）。list: [{ pts: [[x, z]…], y: [5 m ごとの y], step, half }]
   setDecks(list) {
     this.decks = list;
+    this.setPatches([]);
     this.deckGrid = new Grid(40);
     this.deckSegs = [];
     this.maxHalf = 0;
@@ -517,6 +517,14 @@ export class Terrain {
     });
   }
 
+  // 橋面のつぎ目（deckpatch.js の planDeckPatches）: 重なる橋をまとめた 1 枚の面と、橋の端から岸壁まで延ばした面。
+  // list: [{ box: [x0, z0, x1, z1], y(x, z): 橋面の高さ（面の外なら null）, up(x, z): 一段高い歩道の高さ, decks: 代わりになる橋の Set（なければ null）, d: 橋 }…]
+  setPatches(list) {
+    this.patches = list;
+    this.patchGrid = list.length ? new Grid(20) : null;
+    list.forEach((p, i) => this.patchGrid.insertBounds(...p.box, i));
+  }
+
   // 橋の縦断面 d の、橋の始点からの距離 s での高さ
   deckY(d, s) {
     const f = Math.min(Math.max(s / d.step, 0), d.y.length - 1);
@@ -524,53 +532,74 @@ export class Terrain {
     return i < 0 ? d.y[0] : d.y[i] + (d.y[i + 1] - d.y[i]) * (f - i);
   }
 
-  // (x, z) の上の橋の面の高さ（y、車道の面は + DECK_TOP）。yHint: これより 1.2 m 以上高い橋は無視する（橋の下を走るとき）。なければ null
-  // hit を渡すと、その橋の縦断面 d・始点からの距離 s・横の位置 t（左が正）を入れる
-  deck(x, z, yHint = Infinity, hit = null) {
-    // 橋ごとに、いちばん近い線分を選ぶ（NEAR に [橋の番号, 線分の番号, 距離², t] を並べる）
-    let n = 0;
+  // (x, z) を幅の中に含む橋ごとに fn(橋, 始点からの距離 s, 横の位置 t〔左が正〕)
+  eachDeck(x, z, fn) {
+    // 橋ごとに、いちばん近い線分を選ぶ（near に [橋の番号, 線分の番号, 距離², t] を並べる）
+    let near = null; // 橋のない所では作らない
     this.deckGrid.queryPoint(x, z, Math.max(25, this.maxHalf + 1), (i) => { // 幅の広い橋（並んだ way をまとめた橋）も
       const sg = this.deckSegs[i], half = this.decks[sg.k].half;
       const c = closestOnSegment(x, z, sg.ax, sg.az, sg.bx, sg.bz);
       if (c.d2 > half * half) return;
+      near ||= [];
       let j = 0;
-      while (j < n && NEAR[j] !== sg.k) j += 4;
-      if (j < n && c.d2 >= NEAR[j + 2]) return;
-      NEAR[j] = sg.k;
-      NEAR[j + 1] = i;
-      NEAR[j + 2] = c.d2;
-      NEAR[j + 3] = c.t;
-      if (j === n) n += 4;
+      while (j < near.length && near[j] !== sg.k) j += 4;
+      if (j < near.length && c.d2 >= near[j + 2]) return;
+      near[j] = sg.k;
+      near[j + 1] = i;
+      near[j + 2] = c.d2;
+      near[j + 3] = c.t;
     });
-    let best = null;
-    for (let j = 0; j < n; j += 4) {
-      const d = this.decks[NEAR[j]], sg = this.deckSegs[NEAR[j + 1]], u = NEAR[j + 3];
+    if (near) for (let j = 0; j < near.length; j += 4) {
+      const d = this.decks[near[j]], sg = this.deckSegs[near[j + 1]], u = near[j + 3];
       // 橋の両端より外（線の端の先）は橋ではない。いちばん近い線分で見る（ほかの線分も見ると、幅の広い橋の端の先の丸い範囲が
       // 橋の上になり、たもとの道で高さが 0.5〜1 m 跳んでいた）
       if ((u <= 0 && sg.s0 === 0) || (u >= 1 && sg.s0 + sg.len >= d.length - 1e-6)) continue;
       // 親の way の左右で橋の幅が違う（extL・extR）
       const t = (-(x - sg.ax) * (sg.bz - sg.az) + (z - sg.az) * (sg.bx - sg.ax)) / (sg.len || 1);
-      // yHint があるとき（自転車の高さ）は、歩道の内側の手すりまで（rideL・rideR）
-      const ride = yHint < Infinity && d.rideL != null;
-      if (d.extL != null && (t > (ride ? d.rideL : d.extL) || t < -(ride ? d.rideR : d.extR))) continue;
-      const y = this.deckY(d, sg.s0 + u * sg.len);
-      if (y > yHint + 1.2) continue;
-      if (best == null || y > best) {
-        best = y;
-        if (hit) {
-          hit.d = d;
-          hit.s = sg.s0 + u * sg.len;
-          hit.t = t;
-        }
-      }
+      if (d.extL != null && (t > d.extL || t < -d.extR)) continue;
+      const s = sg.s0 + u * sg.len;
+      if (d.hide?.some(([a, b]) => s >= a && s <= b)) continue; // なぞった輪郭の橋面が代わりになる区間（deckpatch.js）
+      fn(d, s, t);
     }
+  }
+
+  // (x, z) の上の橋の面の高さ（y、車道の面は + DECK_TOP）。yHint: これより 1.2 m 以上高い橋は無視する（橋の下を走るとき）。なければ null
+  // hit を渡すと、その橋の縦断面 d・始点からの距離 s・横の位置 t（左が正）を入れる（つぎ目の面なら patch も）
+  deck(x, z, yHint = Infinity, hit = null) {
+    let best = null, bd = null;
+    this.eachDeck(x, z, (d, s, t) => {
+      // yHint があるとき（自転車の高さ）は、歩道の内側の手すりまで（rideL・rideR）
+      if (yHint < Infinity && d.rideL != null && (t > d.rideL || t < -d.rideR)) return;
+      const y = this.deckY(d, s);
+      if (y > yHint + 1.2 || (best != null && y <= best)) return;
+      [best, bd] = [y, d];
+      if (hit) {
+        hit.d = d;
+        hit.s = s;
+        hit.t = t;
+        hit.patch = null;
+      }
+    });
+    this.patchGrid?.queryPoint(x, z, 0, (i) => {
+      const p = this.patches[i], y = p.y(x, z);
+      if (y == null || y > yHint + 1.2 || (best != null && y <= best && !p.decks?.has(bd))) return;
+      [best, bd] = [y, p.d];
+      if (hit) {
+        hit.d = p.d;
+        hit.patch = p;
+      }
+    });
     return best;
   }
 
-  // 橋の上の一段高い歩道・トラムの帯の、橋の車道の面からの高さ（decks.js。車道・橋のない所は 0）
+  // 橋の上の一段高い歩道・トラムの帯の、橋の車道の面からの高さ（decks.js。車道・橋のない所は 0）。hit: deck に渡したもの
+  liftOf(hit, x, z) {
+    return (hit.patch ? hit.patch.up(x, z) : hit.d?.lift?.(hit.s, hit.t)) || 0;
+  }
+
   deckLift(x, z, yHint = Infinity) {
     const hit = {};
-    return this.deck(x, z, yHint, hit) == null ? 0 : hit.d.lift?.(hit.s, hit.t) || 0;
+    return this.deck(x, z, yHint, hit) == null ? 0 : this.liftOf(hit, x, z);
   }
 
   // 三角形 A, B, C（頂点 [x, y, z, ...]）の 3 頂点の地面の高さを結んだ平面と、三角形の中の地面との差の最大が tol 以下か。
@@ -716,7 +745,9 @@ export function deckEdgeBlocked(dHere, dAhead, S, Sa, step = 0.5) {
 // 道へ出る所なので止めない（橋の端と道の間に 0.5 m 以上の段が残っている所が 100 か所ほどあり、そこで進めなくなる）
 export function offDeck(terrain, x, z, ux, uz, y, S, Sa, END = 2) {
   if (!terrain?.deck || terrain.flat) return false;
-  const a = {}, b = {}, here = terrain.deck(x, z, y, a), end = (h) => !!h.d && (h.s < END || h.s > h.d.length - END);
+  const a = {}, b = {}, here = terrain.deck(x, z, y, a);
+  // shut: 端から先も橋面が続く（deckpatch.js のつぎ目。面の先が落ちていれば、そこは橋の縁）
+  const end = (h) => !!h.d && !h.patch && ((h.s < END && !h.d.shut?.[0]) || (h.s > h.d.length - END && !h.d.shut?.[1]));
   if (here == null || end(a)) return false;
   const ahead = terrain.deck(x + ux, z + uz, y, b);
   return !end(b) && deckEdgeBlocked(here, ahead, S, Sa);
@@ -732,7 +763,7 @@ export function surfaceFns(terrain, liftAt) {
     if (u != null) return u;
     const g = top(x, z) + liftAt(x, z);
     const hit = {}, d = terrain.deck(x, z, yHint, hit);
-    return d == null ? g : Math.max(g, d + DECK_TOP + (hit.d?.lift?.(hit.s, hit.t) || 0));
+    return d == null ? g : Math.max(g, d + DECK_TOP + (terrain.liftOf?.(hit, x, z) || 0));
   };
   // 歩道の段を除いた面（勾配・崖の判定に使う）
   const rideY = (x, z, yHint = Infinity) => {
