@@ -626,6 +626,10 @@ export function sinkUnderDecks(terrain) {
   const g = terrain.near, D = g.data, DAT = terrain.datum;
   let n = 0;
   for (const d of terrain.decks) {
+    // 格子点 → いちばん近い線分での、橋の始点からの距離 s と横の位置 lat。ほかの線分で見ると、幅の広い橋の途中の折れ目から
+    // 橋の幅の半径の中（橋の端より 15 m も先の道）まで橋の下に数えて、たもとの地面が 0.8 m 下がっていた（岸壁の上端が道を横切る
+    // 白い帯に見えた: Pont Mendès-France・Avenue Jacques Chirac・Pont Garigliano）
+    const under = new Map();
     let s0 = 0;
     for (let i = 0; i + 1 < d.pts.length; i++) {
       const [ax, az] = d.pts[i], [bx, bz] = d.pts[i + 1], len = Math.hypot(bx - ax, bz - az), R = d.half + 0.3;
@@ -634,26 +638,28 @@ export function sinkUnderDecks(terrain) {
       for (let r = r0; r <= r1; r++) {
         const z = (r - g.bz) / g.az;
         for (let c = c0; c <= c1; c++) {
-          const x = (c - g.bx) / g.ax, cs = closestOnSegment(x, z, ax, az, bx, bz);
-          if (cs.d2 > R * R) continue;
-          const lat = (-(x - ax) * (bz - az) + (z - az) * (bx - ax)) / (len || 1); // 左が正
-          if (d.extL != null && (lat > d.extL + 0.3 || lat < -d.extR - 0.3)) continue;
-          const s = s0 + cs.t * len, e = Math.min(s, d.length - s);
-          if (e < 2) continue;
-          const lim = terrain.deckY(d, s) - (0.25 + 0.65 * Math.min(1, (e - 2) / 6)) + DAT, k = r * g.cols + c;
-          if (D[k] > lim) {
-            D[k] = lim;
-            n++;
-          }
-          const lv = terrain.cliffLevels?.get(k);
-          if (lv) {
-            lv[0] = Math.min(lv[0], lim);
-            lv[1] = Math.min(lv[1], lim);
-            terrain.levelCaps.set(k, Math.min(terrain.levelCaps.get(k) ?? Infinity, lim));
-          }
+          const x = (c - g.bx) / g.ax, cs = closestOnSegment(x, z, ax, az, bx, bz), k = r * g.cols + c, b = under.get(k);
+          if (cs.d2 > R * R || (b && b.d2 <= cs.d2)) continue;
+          under.set(k, { d2: cs.d2, s: s0 + cs.t * len, lat: (-(x - ax) * (bz - az) + (z - az) * (bx - ax)) / (len || 1) }); // 左が正
         }
       }
       s0 += len;
+    }
+    for (const [k, { s, lat }] of under) {
+      if (d.extL != null && (lat > d.extL + 0.3 || lat < -d.extR - 0.3)) continue;
+      const e = Math.min(s, d.length - s);
+      if (e < 2) continue;
+      const lim = terrain.deckY(d, s) - (0.25 + 0.65 * Math.min(1, (e - 2) / 6)) + DAT;
+      if (D[k] > lim) {
+        D[k] = lim;
+        n++;
+      }
+      const lv = terrain.cliffLevels?.get(k);
+      if (lv) {
+        lv[0] = Math.min(lv[0], lim);
+        lv[1] = Math.min(lv[1], lim);
+        terrain.levelCaps.set(k, Math.min(terrain.levelCaps.get(k) ?? Infinity, lim));
+      }
     }
   }
   terrain.solveCliffs?.();

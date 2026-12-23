@@ -77,6 +77,20 @@ test('橋の端: どの陸の端も、取り付ける地面の高さに合う（
   assert.ok(T.deck(0, 0, y) > -5, '川の上は橋の面');
 });
 
+test('橋の下の地面を下げるのは橋の幅の中だけ: 幅の広い橋の端から先の道は下げない（途中の折れ目からの半径で見ない）', () => {
+  // 40 m の運河（|x| < 15 が 6 m 低い）を、折れ目の多い幅 30 m の橋が越える。岸の地面は橋の端と同じ高さ
+  const T = synth((x) => DATUM - (Math.abs(x) < 15 ? 6 : 0));
+  const pts = [-20, -14, -8, 0, 8, 14, 20].map((x) => [x, 0]);
+  const road = (id, line, bridge, width) => ({ id, type: 'secondary', name: 'Pont', width, pts: line, bridge, tunnel: false, layer: bridge ? 1 : 0, oneway: false });
+  const roads = [road(1, pts, true, 26), road(2, [[-90, 0], [-20, 0]], false, 12), road(3, [[20, 0], [90, 0]], false, 12)];
+  setupDecks(T, roads, P, (x) => (Math.abs(x) < 15 ? 5 : 0));
+  assert.ok(T.decks[0].half > 14, `橋の幅の半分 ${T.decks[0].half}`);
+  // 端から 1〜14 m 先の、橋の幅の中の地面はそのまま（橋の面と同じ高さ）
+  for (const sg of [-1, 1]) for (const k of [1, 4, 8, 14]) for (const t of [-12, 0, 12]) assert.ok(Math.abs(T.h(sg * (20 + k), t)) < 0.02, `端の ${k} m 先 ${t}: ${T.h(sg * (20 + k), t)}`);
+  // 橋の下（端から 2 m より内側の格子点）は橋の面より低い
+  assert.ok(T.h(-15.5, 0) < T.deck(-15.5, 0) - 0.1);
+});
+
 test('車道の縦断面: 道の横は水平、地形モデルのでこぼこはならす', () => {
   // 川へ下る横の傾き（z が増えると下がる）と、道に沿った 18 m 周期のでこぼこ
   const T = synth((x, z) => DATUM - 0.15 * z + Math.sin(x / 3));
