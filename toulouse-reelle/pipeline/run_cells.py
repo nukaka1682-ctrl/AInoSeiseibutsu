@@ -26,7 +26,7 @@ def pre(n, cx, cy, R):
     if q: print('trees', len(q), sh('trees', 0, 0, 'trees.py', n, *q), flush=True)
     print('PRE DONE', round(time.time() - t), 's', flush=True)
 
-def tidy(limit=9e9):
+def tidy(limit=6e9):
     """大きい写真の置き場がいっぱいになったら、長く使っていないものから消す（要るときは取り直す）"""
     L = []
     for f in glob.glob(RAW + '/pano/hd/*/*.jpg'):
@@ -47,6 +47,9 @@ def step(tag, X, Y, out):
     """1 升の 1 段。戻り値: うまくいったか, 秒"""
     f = goal(tag, X, Y, out); a = {'ground': ('ground.py', 1), 'props': ('props.py', 1), 'fac': ('facades_run.py', 1), 'pack': ('pack.py', 1, out)}[tag]; c, t = sh(tag, X, Y, *a, f'{X},{Y}')
     if tag == 'fac' and c == 0: open(f, 'w').write('ok')
+    if tag == 'pack' and c == 0:                                                              # 壁の表は 1 升 10 MB 前後。書き出しが済んだら消す（要るときは作り直す）
+        try: os.remove(f'{OUT}/charts/{X}_{Y}.pkl')
+        except OSError: pass
     ok = c == 0 and os.path.exists(f)
     if not ok: open(f'{LG}/fail.txt', 'a').write(f'{tag} {X} {Y} {c}\n')
     return ok, round(t)

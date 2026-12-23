@@ -23,7 +23,7 @@ def load_cells(X, Y, m=1, fen=True):
             p = f'{OUT}/fen/{X + 250 * i}_{Y + 250 * j}.pkl'                      # 敷地の塀・柵（fences.py）
             if fen and os.path.exists(p):
                 for k, r in enumerate(pickle.load(open(p, 'rb'))['rec']): r['key'] = (X + 250 * i, Y + 250 * j, 'f', k); r['own'] = (i == 0 and j == 0); R.append(r)
-    import ruin as RU, decks as DK; return [r for r in R if not RU.hit(r) and not DK.hit(r)]
+    import ruin as RU, decks as DK, ghosts as GH; return [r for r in R if not RU.hit(r) and not DK.hit(r) and not GH.hit(r)]
 
 def rail(b):
     """向こうが透ける柵か（写真を貼らず、棒で描く）"""
@@ -67,10 +67,13 @@ def build(X, Y):
                 T.append(tri(q))
         B.append(dict(rec=r, poly=p, roofs=roofs, own=r['own'], T=np.concatenate(T) if T else np.zeros((0, 3, 3))))
     # 壁を (s, z) の多角形にする
+    import porches as PO
     for w in walls:
         n = w['n']; d = np.array([-n[1], n[0]]); w['d'] = d; q = w['q'][0]; w['c'] = float(q[:, :2].mean(0) @ n)
         w['sz'] = sg.Polygon(np.c_[q[:, :2] @ d, q[:, 2]], [np.c_[h[:, :2] @ d, h[:, 2]] for h in w['q'][1:]]).buffer(0)
         a = q[:, :2]; w['bb'] = (a[:, 0].min(), a[:, 1].min(), a[:, 0].max(), a[:, 1].max())
+        if w['own'] and B[w['b']]['rec'].get('attr', {}).get('src') not in ('civ', 'fen'):                    # 下を通り抜ける道の口
+            for h in PO.hole(q, d): w['sz'] = w['sz'].difference(h)
     tr = STRtree([sg.box(*w['bb']).buffer(.45) for w in walls])
     # 隣と接して隠れる部分を引く
     for i, w in enumerate(walls):

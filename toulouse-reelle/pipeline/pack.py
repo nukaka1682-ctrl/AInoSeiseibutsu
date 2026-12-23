@@ -345,6 +345,8 @@ def outlines(t, B):
     O = np.array([t[0] * TS, t[1] * TS]); bx = sg.box(O[0] - .5, O[1] - .5, O[0] + TS + .5, O[1] + TS + .5); R = []
     U = shapely.union_all([b['poly'].buffer(.05, join_style='mitre') for b in B if b['poly'].intersects(bx)]) if B else None
     if U is None or U.is_empty: return R
+    import porches as PO; Q = PO.near(*bx.bounds)                                                             # 下を通り抜ける道は、当たりからも抜く
+    if Q: U = U.difference(shapely.union_all([r['q'] for r in Q]))
     for p in polys(U.buffer(-.05, join_style='mitre').simplify(.12).intersection(bx)):
         for r in [p.exterior] + list(p.interiors): c = np.array(r.coords)[:-1]; R.append(M.delta(C100(c - O)))
     return R
@@ -465,7 +467,7 @@ def civil(t, gen):
     for V, I in CV.water(bx): w.add(np.c_[C100(V[:, :2] - O), C100(V[:, 2:])], I)
     sd, gd = CV.sides(bx); gd = [[int(round(v * 100)) for v in (a - O[0], b - O[1], c - O[0], e - O[1], z)] for a, b, c, e, z in gd]
     for V, s, h, k in sd:
-        uv = np.array([[s[0], h[0]], [s[1], h[0]], [s[1], h[1]], [s[0], h[1]]]) if s else np.c_[V[:, 0], V[:, 1]] - np.r_[O]; gen.add(np.c_[C100(V[:, :2] - O), C100(V[:, 2:]), C100(uv), np.full(len(V), k)], [[0, 1, 2], [0, 2, 3]] if s else [[0, 1, 2]])
+        uv = np.array([[s[0], h[0]], [s[1], h[0]], [s[1], h[1]], [s[0], h[1]]]) if s else np.c_[V[:, 0], V[:, 1]] - np.r_[O]; gen.add(np.c_[C100(V[:, :2] - O), C100(V[:, 2:]), C100(uv), np.broadcast_to(k, len(V))], [[0, 1, 2], [0, 2, 3]] if s else [[0, 1, 2]])
     return d.out(dict(p=3)), w.out(dict(p=3)), gd
 
 def write_cell(a):

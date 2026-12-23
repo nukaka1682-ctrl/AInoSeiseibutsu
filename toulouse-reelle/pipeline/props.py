@@ -113,7 +113,7 @@ def rect(q):
     return cx, cy, w, h, a % np.pi
 
 def cell(X, Y, V=None):
-    m = 8; P = TR.points(X, Y, m); w_ = (X - m - 2, Y - m - 2, X + 252 + m, Y + 252 + m); g = F.fill_nan(ras_window('gnd', *w_)).astype(np.float32); bg = np.nan_to_num(ras_window('brg', *w_), nan=0.).astype(np.float32)
+    import ghosts as GH; m = 8; TE = GH.terraces(X, Y, m); P = TR.points(X, Y, m, TE); w_ = (X - m - 2, Y - m - 2, X + 252 + m, Y + 252 + m); g = F.fill_nan(ras_window('gnd', *w_)).astype(np.float32); bg = np.nan_to_num(ras_window('brg', *w_), nan=0.).astype(np.float32)
     if bg.max() > 0:                                                                         # 橋の上では、床の高さを地面とする（欄干に惑わされないように、まわりの低い所を取る）
         q = np.where(bg > 0, bg, 1e4); q = np.minimum(np.minimum(q[::2, ::2], q[1::2, ::2]), np.minimum(q[::2, 1::2], q[1::2, 1::2])); q = cv2.erode(q.astype(np.float32), np.ones((5, 5), np.uint8)); on = (bg > 0).reshape(g.shape[0], 2, g.shape[1], 2).any((1, 3)); g = np.where(on & (q < 1e3) & (q > g + 1.2), q, g)
     gz = lambda x, y: map_coordinates(g, [np.atleast_1d((Y + 252 + m - np.asarray(y, float)) / .5 - .5), np.atleast_1d((np.asarray(x, float) - X + m + 2) / .5 - .5)], order=1, mode='nearest'); gz1 = lambda x, y: float(gz(x, y)[0])
@@ -149,7 +149,7 @@ def cell(X, Y, V=None):
                 q = (np.floor((u + l / 2) / su).clip(0, nu - 1) == i) & (np.floor((v + w / 2) / sv).clip(0, nv - 1) == k); A = len(np.unique(np.floor(np.c_[u[q], v[q]] / .25), axis=0)) * .0625 / (su * sv)
                 if A < .34: continue
                 uu, vv = -l / 2 + (i + .5) * su, -w / 2 + (k + .5) * sv; px, py = x + uu * np.cos(a) - vv * np.sin(a), y + uu * np.sin(a) + vv * np.cos(a); used[c[q]] = True
-                if CF is None or CF.query((px, py))[0] > 16: continue
+                if (CF is None or CF.query((px, py))[0] > 16) and not any(shapely.contains_xy(g, px, py) for g in TE): continue
                 j = np.array(T.query_ball_point((px, py), min(su, sv) / 2)); low = (h[j] < 1.6).mean() if len(j) else 0
                 if low < .6: out['para'].append([px, py, su, sv, a, np.median(h[c[q]]), col(px, py, a, su * .7, sv * .7), low])
     LOT = [q for q in lots() if q.distance(shapely.geometry.Point(X + 125, Y + 125)) < 180]

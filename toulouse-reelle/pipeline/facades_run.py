@@ -6,6 +6,7 @@ import json, pickle, time, glob, numpy as np, cv2, threading
 from concurrent.futures import ThreadPoolExecutor
 from multiprocessing import Pool
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import zlib
 from common import *
 import panolib as PL, charts as CH, facades as F
 FD = OUT + '/fac'; LOW, UP, HL = 64., 32., 4.6                                              # 足元の帯と上の帯の細かさ（px/m）、足元の帯の高さ
@@ -13,8 +14,8 @@ G = {}
 
 def charts_of(X, Y):
     p = f'{OUT}/charts/{X}_{Y}.pkl'; os.makedirs(OUT + '/charts', exist_ok=True)
-    if not os.path.exists(p): r = CH.build(X, Y); t = f'{p}.{os.getpid()}'; pickle.dump(r, open(t, 'wb')); os.replace(t, p)
-    return pickle.load(open(p, 'rb'))
+    if not os.path.exists(p): r = CH.build(X, Y); t = f'{p}.{os.getpid()}'; open(t, 'wb').write(zlib.compress(pickle.dumps(r, 4), 1)); os.replace(t, p)
+    b = open(p, 'rb').read(); return pickle.loads(zlib.decompress(b) if b[:1] == b'x' else b)
 
 def bands_of(c, zg):
     if c.get('opt'): return [(c['z1'], c['z0'], c['opt']['D'])]

@@ -39,8 +39,8 @@ def known():
         A = np.float64(R); A[:, 0], A[:, 1] = to_l93(A[:, 0], A[:, 1]); d, _ = cKDTree(A[:n, :2]).query(A[n:, :2]); A = np.r_[A[:n], A[n:][d > 2.0]]; np.save(p + '.tmp.npy', A); os.replace(p + '.tmp.npy', p)
     _K = np.load(p); return _K
 
-def points(X, Y, m):
-    """窓の中の LiDAR の点（植物と未分類）"""
+def points(X, Y, m, ter=()):
+    """窓の中の LiDAR の点（植物と未分類）。ter: この多角形の中は、「建物」の点も未分類として入れる（テラスの日よけ）"""
     from laspy import CopcReader, Bounds
     P = []; x0, y0, x1, y1 = X - m, Y - m, X + 250 + m, Y + 250 + m
     for kx in range(int(x0 // 1000), int(x1 // 1000) + 1):
@@ -49,6 +49,7 @@ def points(X, Y, m):
             if not os.path.exists(f): continue
             a, b = np.maximum([x0, y0], [kx * 1000, ky * 1000]), np.minimum([x1, y1], [kx * 1000 + 1000, ky * 1000 + 1000])
             q = CopcReader.open(f).query(Bounds(mins=a.astype(float), maxs=b.astype(float))); k = np.asarray(q.classification); s = (k == 1) | ((k >= 3) & (k <= 5)); P.append(np.c_[np.asarray(q.x)[s], np.asarray(q.y)[s], np.asarray(q.z)[s], k[s]])
+            if len(ter): import shapely; i = np.nonzero(k == 6)[0]; i = i[np.any([shapely.contains_xy(g.buffer(.2), np.asarray(q.x)[i], np.asarray(q.y)[i]) for g in ter], 0)]; P.append(np.c_[np.asarray(q.x)[i], np.asarray(q.y)[i], np.asarray(q.z)[i], np.ones(len(i))])
     return np.concatenate(P) if P else np.zeros((0, 4))
 
 def vint(a):
