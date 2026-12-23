@@ -7,7 +7,7 @@ for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '
 import json, time, math, pickle, numpy as np, cv2, shapely, shapely.wkb, shapely.geometry as sg, shapely.affinity, shapely.ops
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
-cv2.setNumThreads(1); FD = OUT + '/fen'; O = np.array([E0, N0], float); TH = .18; _D = {}
+cv2.setNumThreads(1); FD = OUT + '/fen'; O = np.array([E0, N0], float); _D = {}
 
 def tree(name, fn):
     """L93 の形の一覧と索引（1 度だけ読み込む）"""
@@ -176,6 +176,31 @@ class Stereo:
             elif k - t >= 2: break
         return dict(o=float(OF[b]), h=t * BH, s=float(p[1:5].mean()), top=top, g=g[:int(3.1 * DP)], p=p, q=q, lo=lo, n=len(I))
 
+LGT = np.log(np.arange(256, dtype=np.float32) + 10); BD = 64
+class Bars:
+    """たての棒のくり返し（9〜20 cm おき）の強さを、15 cm の帯ごとに測る。棒の柵なら .3 以上、壁なら .1 前後"""
+    def __init__(s, V): s.V = V; s.C = np.array(V.C) if V.on else None; s.g = {}
+    def load(s, j):
+        if j not in s.g:
+            import posts as PT
+            if len(s.g) > 70: s.g.pop(next(iter(s.g)))
+            I = PT.load(s.V, j); s.g[j] = None if I is None else LGT[I]
+        return s.g[j]
+    def piece(s, A, B, z0, z1, top=3.6):
+        L = float(np.hypot(*(B - A)))
+        if s.C is None or L < 1.: return None
+        e = (B - A) / L; n = np.array([e[1], -e[0]]); m = (A + B) / 2; d = (s.C[:, :2] - m) @ n; a = (s.C[:, :2] - m) @ e; q = np.flatnonzero((d > 1.6) & (d < 11) & (np.abs(a) < 1.4 * d)); q = q[np.argsort(np.hypot(d[q], a[q]))][:4]; w, h = int(L * BD), int(top * BD); u = (np.arange(w) + .5) / BD; v = top - (np.arange(h) + .5) / BD; uu, vv = np.meshgrid(u, v); T = []; b = int(.15 * BD); nb = int(top / .15)
+        for j in q:
+            I = s.load(j)
+            if I is None: continue
+            P = np.stack([A[0] + e[0] * uu, A[1] + e[1] * uu, z0 + (z1 - z0) * uu / L + vv], -1) - s.C[j]; r = P @ s.V.R[j]; l = np.linalg.norm(r, axis=-1); H, W = I.shape; g = cv2.remap(I, ((np.arctan2(r[..., 0], r[..., 1]) / (2 * np.pi) + .5) * W - .5).astype(np.float32), ((.5 - np.arcsin(r[..., 2] / l) / np.pi) * H - .5).astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP); o = []
+            for k in range(nb):
+                x = g[h - (k + 1) * b:h - k * b].mean(0); x = x - cv2.blur(x[None], (17, 1), borderType=cv2.BORDER_REFLECT)[0]; vr = float((x * x).mean())
+                if vr < 2e-4: o.append(0.); continue
+                x = np.clip(x / math.sqrt(vr), -2.5, 2.5); p = float((x * x).mean()); c = np.array([(x[t:] * x[:-t]).mean() for t in range(1, 14)]) / p; t = 5 + int(c[5:13].argmax()); o.append(float(c[t] - max(0, c[(t + 1) // 2 - 1])))
+            T.append(o)
+        return (np.percentile(np.array(T), 65, axis=0), len(T)) if T else None
+
 def lines(X, Y, m=6, dbg=False):
     import facades as F, buildings as BL, civil as CV, votes, charts as CH
     P = points(X, Y, m); w = (X - m - 4, Y - m - 4, X + 254 + m, Y + 254 + m); g = F.fill_nan(ras_window('gnd', *w)).astype(np.float32); gz = lambda x, y: g[np.clip(((w[3] - np.asarray(y)) / .5).astype(int), 0, g.shape[0] - 1), np.clip(((np.asarray(x) - w[0]) / .5).astype(int), 0, g.shape[1] - 1)]
@@ -183,17 +208,33 @@ def lines(X, Y, m=6, dbg=False):
     def idx(lo, hi):
         a, b = np.maximum(((lo - w[:2]) / gs).astype(int), 0), np.minimum(((hi - w[:2]) / gs).astype(int), nx - 1); r = [od[st[y * nx + a[0]]:st[y * nx + b[0] + 1]] for y in range(a[1], b[1] + 1)]; return np.concatenate(r) if r else np.zeros(0, int)
     FP = BL._fp(); ft = [shapely.union_all([FP['p'][i] for i in FP['tree'].query(sg.box(X - 12, Y - 12, X + 262, Y + 262))]).buffer(.7)] + [sg.LineString(v['P'] + O).buffer(1.6) for v in CV.near_walls(X - E0, Y - N0, X + 250 - E0, Y + 250 - N0)]
-    B = [dict(T=np.concatenate([CH.tri([np.asarray(k, float) for k in q]) for m in r['meshes'] for q in m] or [np.zeros((0, 3, 3))])) for r in CH.load_cells(X, Y, fen=False) if r['meshes']]; V = votes.Votes(X, Y, B); S = Stereo(X, Y, V); R = []
+    B = [dict(T=np.concatenate([CH.tri([np.asarray(k, float) for k in q]) for m in r['meshes'] for q in m] or [np.zeros((0, 3, 3))])) for r in CH.load_cells(X, Y, fen=False) if r['meshes']]; V = votes.Votes(X, Y, B); S = Stereo(X, Y, V); BR = Bars(V); R = []
     for src, osm, v in cands(X, Y, shapely.union_all(ft)):
         Q = trace(v, P, h, idx); pc = []; s0 = 0.
         for i in range(len(v) - 1):
             a, b = v[i], v[i + 1]; l = np.hypot(*(b - a)); n = max(1, int(round(l / 2.6))); e = (b - a) / max(l, 1e-9); nr = np.array([e[1], -e[0]])
             for j in range(n):
                 A, Bb = a + (b - a) * j / n, a + (b - a) * (j + 1) / n; z = [float(np.min([gz(*(q + nr * d)) for d in (.8, 1.3)])) - H0 for q in (A, Bb)]; q = Q[(Q[:, 0] >= s0 + l * j / n) & (Q[:, 0] < s0 + l * (j + 1) / n)]
-                f = feat(V, S, A - O, Bb - O, z[0], z[1], q); f.update(A=A - O, B=Bb - O, z=z, seg=i); f['score'], f['kind'] = judge(f); f['U'] = unary(f); pc.append(f)
+                f = feat(V, S, A - O, Bb - O, z[0], z[1], q); f['bar'] = BR.piece(A - O, Bb - O, *z) if f['L'] > 1. and (f['lf'] > .2 or f['n']) else None; f.update(A=A - O, B=Bb - O, z=z, seg=i); f['score'], f['kind'] = judge(f); f['U'] = unary(f); pc.append(f)
             s0 += l
         R.append(dict(src=src, osm=osm, v=v - O, pc=pc))
     return (R, V, S) if dbg else R
+
+def split(pc, H):
+    """まっすぐな一続きの塀について、下の壁と上の柵の境目の高さを、領域の割合から決める。戻り値: 境目の高さ（inf = 全部が壁、0 = 全部が柵）、None = 写真がない"""
+    q = [(f, h) for f, h in zip(pc, H) if f['n'] or f['bar']]
+    if not q: return None, None
+    lw = np.array([f['L'] for f, _ in q]); w = np.array([f['L'] * min(1, f['n'] / 2) * max(f['o'], .05) if f['n'] else 0. for f, _ in q]); K = max(1, min(len(HS), int(round(np.average([h for _, h in q], weights=lw) / .15)))); m = lambda k: np.nansum(np.stack([np.nan_to_num(f[k]) if f['n'] else np.zeros(len(HS)) for f, _ in q]) * w[:, None], 0) / max(w.sum(), 1e-6)
+    S, U, F, G, V = m('w'), m('b'), m('f'), m('s'), m('v'); bw = np.array([f['L'] * min(1, f['bar'][1] / 2) if f['bar'] else 0. for f, _ in q]); B = np.sum(np.stack([f['bar'][0][:len(HS)] if f['bar'] else np.zeros(len(HS)) for f, _ in q]) * bw[:, None], 0) / max(bw.sum(), 1e-6); B = np.convolve(np.r_[B[0], B, B[-1]], (.25, .5, .25), 'valid') if bw.sum() else np.full(len(HS), .16)
+    lo, up = S + .55 * U - 1.5 * F - 2.4 * (B - .16), 2.6 * F + .35 * G - .5 * S - .15 * U - .1 * V + 2.4 * (B - .16);      # 「建物」は柵の向こうに見える建物かもしれないので、弱めに数える
+    c = np.array([lo[:k].sum() + up[k:K].sum() for k in range(K + 1)]); k = int(c.argmax())
+    if k == K or (F[k:K].mean() < .15 or bw.sum() and B[k:K].max() < .12) and B[k:K].mean() < .21 or (K - k) * .15 < .3 or c[k] - c[K] < .5: return np.inf, None
+    t = None                                                                                 # 棒の上の端が、点群の高さよりはっきり低ければ、そちらを使う（木の枝などの点）
+    if B[k:].max() > .3:
+        t = k + int(B[k:].argmax())
+        while t + 1 < len(HS) and B[t + 1] > .45 * B[k:].max(): t += 1
+        t = (t + 1) * .15 + .03; t = t if t < K * .15 - .2 else None
+    return (0. if k < 2 else k * .15), t
 
 def solve(R):
     """区間ごとの判定を、線に沿ってなめらかにつなぐ → 塀の一覧（折れ線と、区間ごとの高さ）"""
@@ -237,14 +278,20 @@ def solve(R):
                 if q == len(ln): P.append(ln[-1][1] + nr[-1] * ln[-1][2]); continue
                 a, b_ = ln[q - 1], ln[q]; na, nb = nr[q - 1], nr[q]; M = np.array([na, nb]); d = np.linalg.det(M); v = np.linalg.solve(M, [na @ a[1] + a[2], nb @ b_[0] + b_[2]]) if abs(d) > .12 else (a[1] + na * a[2] + b_[0] + nb * b_[2]) / 2
                 P.append(v if np.hypot(*(v - a[1])) < 1.6 else a[1] + (na * a[2] + nb * b_[2]) / 2)
-            f = pc[g[0]]; z = [[pc[i]['z'][0], pc[i]['z'][1]] for i in g]; out.append(dict(P=np.array(P), H=H, z=np.array(z), src=r['src'], osm=r['osm'], kind=int(np.bincount([pc[i]['kind'] for i in g], minlength=3)[1:].argmax()) + 1 if any(pc[i]['kind'] for i in g) else 0, s=float(L[g].sum()), sc=float(np.average([pc[i]['score'] for i in g], weights=L[g])), seen=int(sum(pc[i]['n'] > 0 for i in g))))
+            P = np.array(P); z = np.array([[pc[i]['z'][0], pc[i]['z'][1]] for i in g]); kd = int(np.bincount([pc[i]['kind'] for i in g], minlength=3)[1:].argmax()) + 1 if any(pc[i]['kind'] for i in g) else 0; md = {t: split([pc[i] for i in g[sg_ == t]], H[sg_ == t]) for t in np.unique(sg_)}; tp = {t: v[1] for t, v in md.items()}; md = np.array([(np.inf if kd < 2 else .5) if md[t][0] is None else md[t][0] for t in sg_]); H = np.array([min(h, tp[t]) if tp[t] else h for h, t in zip(H, sg_)])
+            for a in np.split(np.arange(len(g)), np.flatnonzero(np.diff(np.where(np.isinf(md), 99, md)) != 0) + 1):          # 壁だけ・柵だけ・壁の上に柵、で分ける
+                hl = md[a[0]]; d = dict(P=P[a[0]:a[-1] + 2], z=z[a], src=r['src'], osm=r['osm'], s=float(L[g[a]].sum()), sc=float(np.average([pc[i]['score'] for i in g[a]], weights=L[g[a]])), seen=int(sum(pc[i]['n'] > 0 for i in g[a])))
+                if np.isinf(hl): out.append(dict(d, H=H[a], kind=min(kd, 1))); continue
+                if hl > .1: out.append(dict(d, H=np.minimum(H[a], hl), kind=1))
+                if (H[a] - hl).max() > .25: out.append(dict(d, H=np.maximum(H[a] - hl, .05), kind=2, zb=hl))
     return out
 
 def record(w):
     """塀 1 本 → 建物と同じ形の記録（道の面・敷地の面・天端・段の小口）。40 m ごとに切る"""
-    P = w['P']; n = len(P) - 1; e = np.diff(P, axis=0); l = np.hypot(*e.T); e = e / np.maximum(l, 1e-9)[:, None]; nn = np.c_[-e[:, 1], e[:, 0]]; M = np.zeros_like(P); z = w['z']; H = w['H']; out = []; v = lambda p, q: [p[0], p[1], q]
+    P = w['P']; n = len(P) - 1; zb = w.get('zb'); TH = .03 if zb is not None else .18                 # zb: 柵の足元（下の壁の上の端）の高さ
+    e = np.diff(P, axis=0); l = np.hypot(*e.T); e = e / np.maximum(l, 1e-9)[:, None]; nn = np.c_[-e[:, 1], e[:, 0]]; M = np.zeros_like(P); z = w['z']; H = w['H']; out = []; v = lambda p, q: [p[0], p[1], q]
     for i in range(n + 1): a = nn[max(i - 1, 0)]; b = nn[min(i, n - 1)]; c = a + b; c = c / max(np.hypot(*c), 1e-6); M[i] = P[i] + c * min(TH / max(c @ a, .35), .5)
-    zn = np.array([np.median([z[max(i - 1, 0), 1 if i else 0], z[min(i, n - 1), 0 if i < n else 1]]) for i in range(n + 1)]); top = np.stack([zn[:-1] + H, zn[1:] + H], 1)
+    zn = np.array([np.median([z[max(i - 1, 0), 1 if i else 0], z[min(i, n - 1), 0 if i < n else 1]]) for i in range(n + 1)]); zn = zn + (zb or 0.); lo_ = .7 if zb is None else 0. if zb else .05; top = np.stack([zn[:-1] + H, zn[1:] + H], 1)
     for i in range(1, n):                                                                        # 高さがほぼ同じ隣どうしは、上の線をつなげる
         if abs(H[i] - H[i - 1]) < .22: top[i - 1, 1] = top[i, 0] = (top[i - 1, 1] + top[i, 0]) / 2
     k0 = 0
@@ -252,13 +299,13 @@ def record(w):
         k1 = k0 + 1
         while k1 < n and l[k0:k1 + 1].sum() <= 42: k1 += 1
         F = []; pg = sg.Polygon(np.r_[P[k0:k1 + 1], M[k0:k1 + 1][::-1]]); pg = pg if pg.is_valid else pg.buffer(0)
-        if pg.area > .1 and pg.geom_type in ('Polygon', 'MultiPolygon'):
+        if pg.area > (.1 if zb is None else .015) and pg.geom_type in ('Polygon', 'MultiPolygon'):
             for i in range(k0, k1):
-                j = i + 1; a, b = zn[i] - .7, zn[j] - .7; F.append([np.array([v(P[i], a), v(P[j], b), v(P[j], top[i, 1]), v(P[i], top[i, 0])])]); F.append([np.array([v(M[j], b), v(M[i], a), v(M[i], top[i, 0]), v(M[j], top[i, 1])])]); F.append([np.array([v(P[i], top[i, 0]), v(P[j], top[i, 1]), v(M[j], top[i, 1]), v(M[i], top[i, 0])])])
+                j = i + 1; a, b = zn[i] - lo_, zn[j] - lo_; F.append([np.array([v(P[i], a), v(P[j], b), v(P[j], top[i, 1]), v(P[i], top[i, 0])])]); F.append([np.array([v(M[j], b), v(M[i], a), v(M[i], top[i, 0]), v(M[j], top[i, 1])])]); F.append([np.array([v(P[i], top[i, 0]), v(P[j], top[i, 1]), v(M[j], top[i, 1]), v(M[i], top[i, 0])])])
                 if j < k1 and abs(top[i, 1] - top[j, 0]) > .01:
                     lo, hi = sorted((top[i, 1], top[j, 0])); F.append([np.array([v(P[j], lo), v(M[j], lo), v(M[j], hi), v(P[j], hi)] if top[i, 1] > top[j, 0] else [v(M[j], lo), v(P[j], lo), v(P[j], hi), v(M[j], hi)])])
-            F.append([np.array([v(M[k0], zn[k0] - .7), v(P[k0], zn[k0] - .7), v(P[k0], top[k0, 0]), v(M[k0], top[k0, 0])])]); F.append([np.array([v(P[k1], zn[k1] - .7), v(M[k1], zn[k1] - .7), v(M[k1], top[k1 - 1, 1]), v(P[k1], top[k1 - 1, 1])])])
-            out.append(dict(id=-4, attr=dict(src='fen', kind=w.get('kind', 0)), poly=shapely.wkb.dumps(shapely.affinity.translate(pg, E0, N0)), zg=float(np.median(zn[k0:k1 + 1])), zmin=float(zn[k0:k1 + 1].min()), cov=1., meshes=[F], h=float(H[k0:k1].max())))
+            F.append([np.array([v(M[k0], zn[k0] - lo_), v(P[k0], zn[k0] - lo_), v(P[k0], top[k0, 0]), v(M[k0], top[k0, 0])])]); F.append([np.array([v(P[k1], zn[k1] - lo_), v(M[k1], zn[k1] - lo_), v(M[k1], top[k1 - 1, 1]), v(P[k1], top[k1 - 1, 1])])])
+            out.append(dict(id=-4, attr=dict(src='fen', kind=w.get('kind', 0), zb=zb), poly=shapely.wkb.dumps(shapely.affinity.translate(pg, E0, N0)), zg=float(np.median(zn[k0:k1 + 1])), zmin=float(zn[k0:k1 + 1].min()), cov=1., meshes=[F], h=float(H[k0:k1].max())))
         k0 = k1
     return out
 

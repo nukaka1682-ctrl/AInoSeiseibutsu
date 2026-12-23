@@ -5,7 +5,7 @@ import sys, os, json, numpy as np, cv2, time, math, warnings
 from collections import OrderedDict
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
-import panolib as PL, civil
+import panolib as PL, civil, charts as CH
 from embreex import rtcore_scene as rtcs
 from embreex.mesh_construction import TriangleMesh
 import maxflow
@@ -45,7 +45,7 @@ def fill_nan(g):
 class Scene:
     """見通しの判定用: 建物 + 地面"""
     def __init__(s, B, X, Y, m=80, T0=250, st=2):
-        s.a = (B, X, Y); s._far = None; T = [b['T'] for b in B if len(b['T'])]; x0, y0, x1, y1 = X - m, Y - m, X + T0 + m, Y + T0 + m
+        s.a = (B, X, Y); s._far = None; T = [b['T'] for b in B if len(b['T']) and not CH.rail(b)]; x0, y0, x1, y1 = X - m, Y - m, X + T0 + m, Y + T0 + m
         g = fill_nan(ras_window('gnd', x0, y0, x1, y1)[::st, ::st]); n, k = g.shape; s.g = g - H0; s.x0, s.y1, s.k = x0 - E0, y1 - N0, st * .5
         xs = s.x0 + .25 + np.arange(k) * s.k; ys = s.y1 - .25 - np.arange(n) * s.k; XX, YY = np.meshgrid(xs, ys); s.g = civil.shape_ground(XX, YY, s.g.astype(np.float32), cut=1.2)[0]; V = np.stack([XX, YY, s.g], -1).astype(np.float32)
         a, b, c, d = V[:-1, :-1], V[:-1, 1:], V[1:, :-1], V[1:, 1:]; T += [np.stack([a, c, b], -2).reshape(-1, 3, 3), np.stack([b, c, d], -2).reshape(-1, 3, 3)]

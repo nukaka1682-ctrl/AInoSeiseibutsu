@@ -5,7 +5,7 @@ for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '
 import json, pickle, time, math, base64, numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
-import facades as F, facades_run as FR, tone as T, mesh as M, civil as CV, fmt as FM
+import facades as F, facades_run as FR, charts as CH, tone as T, mesh as M, civil as CV, fmt as FM
 import shapely, shapely.affinity, shapely.geometry as sg, mapbox_earcut as ec
 from scipy.ndimage import distance_transform_edt
 cv2.setNumThreads(1)
@@ -135,8 +135,8 @@ def cell_walls(X, Y, dens=(48., 28.)):
     for i in LQ:
         for k in C[i]['walls']: W[k]['lq'] = True
     for i, c in enumerate(C):
-        m, _ = F.chart_points(c, np.array([c['len'] / 2]), np.array([0.])); t = own_t(m[0]); r = tarp(R.get(i)) if i not in LQ else None; r = r if r and 'b' in r and r['miss'] < .55 and r['q'] > .12 else None; tiles.setdefault(t, []).append((i, c, r))
-    nr = {}
+        m, _ = F.chart_points(c, np.array([c['len'] / 2]), np.array([0.])); t = own_t(m[0]); r = tarp(R.get(i)) if i not in LQ and not CH.rail(B[c['b']]) else None; r = r if r and 'b' in r and r['miss'] < .55 and r['q'] > .12 else None; tiles.setdefault(t, []).append((i, c, r))
+    RL = {i for i, c in enumerate(C) if CH.rail(B[c['b']])}; nr = {}                                     # 透ける柵: 写真を貼らず、棒で描く
     for i, w in enumerate(W):                                               # どのチャートにも入らない小さな壁
         if w['own'] and not w['vis'].is_empty and w['vis'].area > .02 and w.get('ring', -1) == -1: q = w['q'][0][:, :2].mean(0); nr.setdefault(own_t(q), []).append(w)
     # 写真のない壁に貸す、本物の壁の候補（升目全体）。同じ建物・似た高さ・近い所を優先する
@@ -145,7 +145,7 @@ def cell_walls(X, Y, dens=(48., 28.)):
     for t, L in tiles.items():
         for i, c, r in L:
             ht = c['z1'] - c['z0']
-            if r is not None or not c['base'] or ht <= 3.2 or c['len'] <= 1.2 or i in LQ: continue
+            if r is not None or not c['base'] or ht <= 3.2 or c['len'] <= 1.2 or i in LQ or i in RL: continue
             best = None
             for d in don:
                 e = abs(math.log(max(d[2], 1) / ht)); same = d[3]['b'] == c['b']; far = d[0] != t
@@ -193,7 +193,8 @@ def cell_walls(X, Y, dens=(48., 28.)):
             zg = c['z0']; ht = c['z1'] - zg; m = mid[i]; best = bor.get(i)
             if best is None or best[1] not in own:
                 for wi in c['walls']: generic(gen, W[wi], O, B, c['base'])
-                fr_.append((t, c, FL.STYLE(bkey(B, c['b'])))); continue
+                if i not in RL: fr_.append((t, c, FL.STYLE(bkey(B, c['b']))))
+                continue
             q, hd = own[best[1]], best[2]; Ld = q['c']['len'] - .1; kz = hd / ht; rnd = np.random.default_rng(int(abs(m[0] * 7 + m[1] * 13)) % 9999); o0 = rnd.uniform(0, max(0, Ld - c['len'])) if c['len'] < Ld else 0.; nk = int(math.ceil((c['len'] + o0) / Ld)); fr_.append((t, c, FL.lend(q['fim'], Ld, o0, c['len'], q['zg'], zg, kz)))
             for wi in c['walls']:
                 wl = W[wi]; g = shapely.affinity.translate(wl['vis'], to_local(wl), 0)
@@ -217,12 +218,12 @@ BR = sg.LineString([(-272, 10), (60, 87)])                                  # �
 bkey = lambda B, i: int(abs(hash((round(float(B[i]['poly'].centroid.x)), round(float(B[i]['poly'].centroid.y)))))) % 97
 def generic(gen, w, O, B, base):
     """写真のない壁: 位置 + (横 m, 高さ m) + 種類"""
-    b = B[w['b']]; zg = b['rec']['zg']; k = bkey(B, w['b']); at = b['rec'].get('attr') or {}; rail = at.get('src') == 'fen' and at.get('kind') == 2      # rail: 柵（低い土台と、たての棒）
+    b = B[w['b']]; zg = b['rec']['zg']; k = bkey(B, w['b']); at = b['rec'].get('attr') or {}; rail = CH.rail(b); zb = at.get('zb')      # rail: 柵。zb = 足元の高さ（下が壁の時）。None なら低い土台を付ける
     if w.get('lq') or lowq(b, [w]): k = 105 if BR.distance(sg.Point(w['q'][0][:, :2].mean(0))) < 14 else 101; zg = w['vis'].bounds[3] - .95 if not w['vis'].is_empty else zg        # ポン・ヌフのたもとの胸壁は石
     for q in polys(w['vis']):
         if q.area < .02: continue
         if rail:                                                                               # 上の線からの深さを渡す
-            e = np.array(q.exterior.coords); a, c = e[:, 0].min(), e[:, 0].max(); f = lambda s_: e[np.abs(e[:, 0] - s_) < .02 + .02 * (c - a), 1].max(); za, zc = f(a), f(c); V, I = earcut(q.simplify(.01)); xy = np.outer(V[:, 0], w['d']) + w['n'] * float(w['q'][0][:, :2].mean(0) @ w['n']) - O; gen.add(np.c_[C100(xy), C100(V[:, 1:]), C100(V[:, :1] - w['sz'].bounds[0]), C100((za + (zc - za) * (V[:, 0] - a) / max(c - a, .01) - V[:, 1])[:, None]), np.full(len(V), 110)], I); continue
+            e = np.array(q.exterior.coords); a, c = e[:, 0].min(), e[:, 0].max(); f = lambda s_: e[np.abs(e[:, 0] - s_) < .02 + .02 * (c - a), 1].max(); za, zc = f(a), f(c); V, I = earcut(q.simplify(.01)); xy = np.outer(V[:, 0], w['d']) + w['n'] * float(w['q'][0][:, :2].mean(0) @ w['n']) - O; gen.add(np.c_[C100(xy), C100(V[:, 1:]), C100(V[:, :1] - w['sz'].bounds[0]), C100((za + (zc - za) * (V[:, 0] - a) / max(c - a, .01) - V[:, 1])[:, None]), np.full(len(V), 110 if zb is None else 112)], I); continue
         V, I = earcut(q.simplify(.01)); xy = np.outer(V[:, 0], w['d']) + w['n'] * float(w['q'][0][:, :2].mean(0) @ w['n']) - O; gen.add(np.c_[C100(xy), C100(V[:, 1:]), C100(V[:, :1] - w['sz'].bounds[0]), C100(V[:, 1:] - zg), np.full(len(V), k)], I)
 
 # ---------------------------------------------------------------- 屋根・軒
@@ -455,7 +456,7 @@ def props(t):
     X = int((t[0] * TS + E0) // 250 * 250); Y = int((t[1] * TS + N0) // 250 * 250); p = f'{OUT}/prop/{X}_{Y}.json'; x0, y0 = t[0] * TS + E0, t[1] * TS + N0
     if not os.path.exists(p): return None
     J = json.load(open(p)); J['item'] = curb(X, Y, J['item']); inn = lambda x, y: x0 <= x < x0 + TS and y0 <= y < y0 + TS; c = lambda x, y, z: [round((x - x0) * 100), round((y - y0) * 100), round((z - H0) * 100)]; r = lambda v, k=100: round(v * k)
-    return dict(c=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5]), r(q[6]), *q[7]] for q in J['car'] if inn(*q[:2]) and not q[8]], l=[c(*q[:3]) + [r(q[3]), r(q[4]), r(q[5]), q[6], round(q[7])] + ([q[8]] if len(q) > 8 else []) for q in J['lamp'] if inn(*q[:2])], m=[c(*q[:3]) + [r(q[3]), q[4]] for q in J.get('mast', []) if inn(*q[:2])], b=[c(*q[:3]) + [r(q[3])] + ([r(q[4])] if len(q) > 4 else []) for q in J['post'] if inn(*q[:2])], p=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5]), r(q[6]), *q[7]] for q in J['para'] if inn(*q[:2])], i=[[q[0]] + c(*q[1:4]) + [q[4]] for q in J['item'] if inn(*q[1:3])])
+    return dict(c=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5]), r(q[6]), *q[7]] for q in J['car'] if inn(*q[:2]) and not q[8]], l=[c(*q[:3]) + [r(q[3]), r(q[4]), r(q[5]), q[6], round(q[7])] + ([q[8]] if len(q) > 8 else []) for q in J['lamp'] if inn(*q[:2])], m=[c(*q[:3]) + [r(q[3]), q[4]] for q in J.get('mast', []) if inn(*q[:2])], b=[c(*q[:3]) + [r(q[3])] + ([r(q[4])] if len(q) > 4 else []) for q in J['post'] if inn(*q[:2])], x=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5])] for q in J.get('barr', []) if inn(*q[:2])], p=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5]), r(q[6]), *q[7]] for q in J['para'] if inn(*q[:2])], i=[[q[0]] + c(*q[1:4]) + [q[4]] for q in J['item'] if inn(*q[1:3])])
 
 def civil(t, gen):
     """橋・護岸の床（d）、水面（wa）。橋の側面は写真のない壁（gen）に足す"""

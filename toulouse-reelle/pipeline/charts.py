@@ -23,7 +23,11 @@ def load_cells(X, Y, m=1, fen=True):
             p = f'{OUT}/fen/{X + 250 * i}_{Y + 250 * j}.pkl'                      # 敷地の塀・柵（fences.py）
             if fen and os.path.exists(p):
                 for k, r in enumerate(pickle.load(open(p, 'rb'))['rec']): r['key'] = (X + 250 * i, Y + 250 * j, 'f', k); r['own'] = (i == 0 and j == 0); R.append(r)
-    import ruin as RU; return [r for r in R if not RU.hit(r)]
+    import ruin as RU, decks as DK; return [r for r in R if not RU.hit(r) and not DK.hit(r)]
+
+def rail(b):
+    """向こうが透ける柵か（写真を貼らず、棒で描く）"""
+    a = (b.get('rec') or {}).get('attr') or {}; return a.get('src') == 'fen' and a.get('kind') == 2
 
 def normal(r):
     q = np.roll(r, -1, 0); c = np.cross(r - r[0], q - r[0]).sum(0); a = np.linalg.norm(c); return c / max(a, 1e-9), a / 2

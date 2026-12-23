@@ -246,8 +246,13 @@ def cell(X, Y, V=None):
         if e > .42 or not .35 < hm < 1.35 or CT.query((x, y))[0] < 2.4 or wall(x, y) < .4: continue
         if (h[np.array(T.query_ball_point((x, y), .4))] > 1.45).any(): continue
         C.append((x, y, hm))
+    # ---- 歩道の端の柵（barriers.py）。となりの升の分も、足を車止めと数えないために見る
+    out['barr'] = []; BR = []; import barriers as BA
+    for q in BA.load_all(X, Y):
+        a, b = np.array(q[:2]) + (E0, N0), np.array(q[2:4]) + (E0, N0); m_ = (a + b) / 2; BR += [(*(a + (b - a) * v), .30) for v in (0, .33, .67, 1)]
+        if inn(*m_): out['barr'].append([round(float(m_[0]), 2), round(float(m_[1]), 2), round(gz1(*m_), 2), round(float(np.degrees(np.arctan2(*(b - a)[::-1]))), 1), round(float(np.hypot(*(b - a))), 2), q[6]])
     if PH:
-        import kerbs as KB; near = [(q['x'] + E0, q['y'] + N0, .55) for q in Q_] + [(q[0], q[1], .6) for q in out['lamp']]
+        import kerbs as KB; near = [(q['x'] + E0, q['y'] + N0, .55) for q in Q_] + [(q[0], q[1], .6) for q in out['lamp']] + BR
         for x, y, hh, tn in PS.pick(X, Y, KB.classes(X, Y), near, [(c[0], c[1], c[3], c[4], c[5]) for c in out['car']], C): out['post'].append([round(x, 2), round(y, 2), round(gz1(x, y), 2), hh, tn])
     if len(C) > 4:
         A = np.float64(C); t = cKDTree(A[:, :2]); good = {}
@@ -305,7 +310,7 @@ def cell(X, Y, V=None):
 def run(a):
     X, Y = a; p = f'{OUT}/prop/{X}_{Y}.json'
     if os.path.exists(p): return a, 0
-    import votes, facades_run as FR, kerbs as KB; t = time.time(); V = votes.Votes(X, Y, FR.charts_of(X, Y)[0]); V = V if V.on else None; o = cell(X, Y, V); o = votes.check(X, Y, o, KB.classes(X, Y)); json.dump(o, open(p + '.tmp', 'w'), separators=(',', ':')); os.replace(p + '.tmp', p); return a, {k: len(v) for k, v in o.items()}, round(time.time() - t, 1)
+    import votes, facades_run as FR, kerbs as KB, barriers as BA; t = time.time(); BA.safe((X, Y)); V = votes.Votes(X, Y, FR.charts_of(X, Y)[0]); V = V if V.on else None; o = cell(X, Y, V); o = votes.check(X, Y, o, KB.classes(X, Y)); json.dump(o, open(p + '.tmp', 'w'), separators=(',', ':')); os.replace(p + '.tmp', p); return a, {k: len(v) for k, v in o.items()}, round(time.time() - t, 1)
 
 if __name__ == '__main__':
     from multiprocessing import Pool

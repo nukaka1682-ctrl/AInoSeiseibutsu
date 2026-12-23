@@ -1,6 +1,6 @@
 """写真の姿勢補正の 2 回目: 撮影の列ごとに補正量を滑らかにつなぎ、外れたものは前後から直して、もう一度合わせる。
 使い方: python3 poses_smooth.py <並列数>      入力 $OUT/pose/raw.jsonl → 出力 $OUT/pose/final.json {id: [Cx,Cy,Cz, heading,pitch,roll の回転行列 9, 質, 種類]}"""
-import sys, os, json, numpy as np
+import sys, os, json, time, numpy as np
 from multiprocessing import Pool
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
@@ -71,7 +71,7 @@ def two(r):
         S, W, _ = PO.sky_sdf(PO.level_labels(sg, R0)); fl = (.05, .05, .02, .1, .08, .08) if r['kind'] == 'X' else (.4, .4, .06, 1.2, .8, .8)
         sig = np.minimum(np.maximum(np.array(r['us']) * 1.5, fl), PRG); u = np.array(r['u'])
         q, inf = PO.refine(dsm, S, W, C0, sig, scales=(1.2, .8, .5, .4, .4), p0=u)
-        return dict(id=r['id'], q2=q.tolist(), inf=inf)
+        return dict(id=r['id'], q2=np.round(q, 5).tolist(), inf=inf, u=np.round(u, 4).tolist(), us=np.round(r['us'], 4).tolist())
     except Exception as e: return dict(id=r['id'], err=repr(e)[:200])
 
 if __name__ == '__main__':
@@ -84,12 +84,22 @@ if __name__ == '__main__':
     # 自分の値と列の滑らかな値がよく合っている写真は、2 回目を省く
     fl = np.array((.10, .10, .04, .15, .10, .10)); todo = [r for r in R if not (quality(r) and (np.abs(np.array(r['q']) - np.array(r['u'])) < (fl if r['kind'] == 'X' else fl * 2.5)).all())]; print('2nd', len(todo), flush=True)
     for r in R: r['q1'] = r['q']; r['inf1'] = r['inf']
-    with Pool(int(sys.argv[1])) as pool:
-        for z in pool.imap_unordered(two, todo, chunksize=8):
-            r = D[z['id']]
+    # 2 回目の結果は 1 枚ごとに書きためる（止まっても続きから。出発の値がほぼ同じなら、前の結果を使う）
+    f2 = PR.PD + '/second.jsonl'; S2 = {}; t0 = time.time()
+    if os.path.exists(f2):
+        for l in open(f2):
+            if l.endswith('}\n'): z = json.loads(l); S2[z['id']] = z
+    same = lambda r: r['id'] in S2 and (np.abs(np.array(S2[r['id']]['u']) - r['u']) < (.03, .03, .01, .08, .05, .05)).all() and (np.abs(np.log((np.array(S2[r['id']]['us']) + .02) / (np.array(r['us']) + .02))) < .3).all()
+    def put(z):
+        r = D[z['id']]; r['q'] = z['q2']; r['inf'] = z['inf']
+        if r.pop('rt', 0): r['rt2'] = 1
+    old = [r for r in todo if same(r)]; todo = [r for r in todo if not same(r)]; print('kept', len(old), 'to do', len(todo), flush=True)
+    for r in old: put(S2[r['id']])
+    with Pool(int(sys.argv[1])) as pool, open(f2, 'a') as fw:
+        for k, z in enumerate(pool.imap_unordered(two, todo, chunksize=8)):
             if 'err' in z: print(z); continue
-            r['q'] = z['q2']; r['inf'] = z['inf']
-            if r.pop('rt', 0): r['rt2'] = 1
+            put(z); fw.write(json.dumps(z) + '\n')
+            if k % 200 == 0: fw.flush(); print(k, len(todo), round(time.time() - t0), 's', flush=True)
     print('good after 2nd', sum(map(quality, R)), flush=True); smooth_all(R, 'q')
     for r in R:
         g = quality(r); u = np.array(r['u']); q = np.array(r['q'])
@@ -98,4 +108,5 @@ if __name__ == '__main__':
         e = (u if r['kind'] == 'X' else q) if g else u
         C = np.array(r['C0']) + e[:3]; Rm = PO.small_rot(*e[3:]) @ rot_pano(*r['hpr']); i = r['inf']
         F[r['id']] = dict(C=C.round(4).tolist(), R=Rm.round(7).ravel().tolist(), good=bool(g), med=round(i['med'], 3), fr=round(i['fr'], 3), us=np.round(r['us'], 3).tolist(), e=np.round(e, 3).tolist(), dif=np.round(q - u, 3).tolist(), kind=r['kind'])
-    json.dump(F, open(OUT + '/pose/final.json', 'w')); print('saved', len(F))
+    json.dump(F, open(fo + '.tmp', 'w')); os.replace(fo + '.tmp', fo); print('saved', len(F))
+    if len(sys.argv) > 4: open(PR.PD + '/radius.txt', 'w').write(sys.argv[4])                      # ここまでの姿勢が決まった、という印（run_cells.py が見る）

@@ -257,6 +257,7 @@ def bridges(R=2900.):
     for X in range(x0, x1, 250):
         for Y in range(y0, y1, 250):
             q = ras_window('brg', X, Y, X + 250, Y + 250); q = np.fmax(np.fmax(q[::2, ::2], q[1::2, ::2]), np.fmax(q[::2, 1::2], q[1::2, 1::2])); i, j = int((y1 - Y - 250) / r), int((X - x0) / r); b[i:i + 500, j:j + 500] = q
+    import decks as DK; DK.fill(b, x0, y1, r, ras_window)
     M = cv2.morphologyEx(np.isfinite(b).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8)); M = cv2.morphologyEx(M, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)); k, lab, st, cen = cv2.connectedComponentsWithStats(M, connectivity=4); out = []
     rd = [(sg.shape(f['geometry']), f['properties']) for f in vec('BDTOPO_V3_troncon_de_route')]; rl = [(sg.shape(f['geometry']), dict(rail=True, **f['properties'])) for f in vec('BDTOPO_V3_troncon_de_voie_ferree')]; ln = [(shapely.force_2d(g), p) for g, p in rd + rl]; tr = STRtree([g for g, _ in ln])
     for c in range(1, k):
@@ -295,7 +296,7 @@ def bridges(R=2900.):
 
 if __name__ == '__main__' and sys.argv[1] == 'bridges':
     t = time.time(); B = bridges(float(sys.argv[2]) if len(sys.argv) > 2 else 2900.); print(len(B), round(time.time() - t), 's')
-    for b in sorted(B, key=lambda b: b['dist'])[:70]: print(round(b['dist']), b['type'], round(b['poly'].area), 'clear', round(b['clear'], 1), b['name'], [round(v) for v in b['c']])
+    for b in sorted(B, key=lambda b: b['dist'])[:int(sys.argv[3]) if len(sys.argv) > 3 else 70]: print(round(b['dist']), b['type'], round(b['poly'].area), 'clear', round(b['clear'], 1), b['name'], [round(v) for v in b['c']])
 
 _BR = None
 def all_bridges():
@@ -307,6 +308,7 @@ def all_bridges():
             if (b['name'] or '').upper().startswith('PONT NEUF') and math.hypot(b['c'][0] - PONT_NEUF[0], b['c'][1] - PONT_NEUF[1]) < 200:
                 a = b['a']; n, m = b['z'].shape; x = a[0] + (np.arange(m) + .5) * .5; y = a[3] - (np.arange(n) + .5) * .5; xx, yy = np.meshgrid(x, y); A = (xx - PN.C0[0]) * PN.D[0] + (yy - PN.C0[1]) * PN.D[1]; V = (xx - PN.C0[0]) * PN.N[0] + (yy - PN.C0[1]) * PN.N[1]
                 b['special'] = True; b['z'] = (PN.deck(A) - H0).astype(np.float32); b['poly'] = PN.floor(); b['m'] = ((A > PN.CUT[0]) & (A < PN.CUT[-1]) & (V < PN.sec('N', 1, A)) & (-V < PN.sec('S', 1, A))).astype(np.uint8)
+        import arches as AR; AR.fit(_BR)
     return _BR
 
 def clip(w, bx):
@@ -345,11 +347,23 @@ def meet(W, bs):
         n = max(2, int(math.ceil(s.length))); t = (np.arange(n) + .5) / n * s.length; q = np.sort([o.project(s.interpolate(v)) for v in t]); R.append(dict(w, P=np.array(P), s=s.length, t=t, zu=np.interp(q, w['t'], w['zu']), zl=np.interp(q, w['t'], w['zl'])))
     return R
 
+def open_up(W, C):
+    """通り抜けの口 C にかかる壁を切り取る"""
+    R = []
+    for w in W:
+        s = sg.LineString(w['P']); h = [c for c in C if s.intersects(c)]
+        if not h: R.append(w); continue
+        g = s.difference(shapely.union_all(h))
+        for p in (g.geoms if hasattr(g, 'geoms') else [g]):
+            if p.length < 1.: continue
+            n = max(2, int(math.ceil(p.length))); t = (np.arange(n) + .5) / n * p.length; q = np.array([s.project(p.interpolate(v)) for v in t]); R.append(dict(w, P=np.array(p.coords), s=p.length, t=t, zu=np.interp(q, w['t'], w['zu']), zl=np.interp(q, w['t'], w['zl'])))
+    return R
+
 def cell(a):
     """升目 1 つ分の壁を作って保存"""
     import buildings as BL
     X, Y = a; f = f'{CD}/{X}_{Y}.pkl'; t0 = time.time(); os.makedirs(CD, exist_ok=True); FP = BL._fp(); ft = [FP['p'][k].buffer(.4) for k in FP['tree'].query(sg.box(X - 40, Y - 40, X + 290, Y + 290))]; W = meet(dedupe(walls(X, Y, ft)), [b['poly'] for b in all_bridges() if b['clear'] >= .8 and b['poly'].intersects(sg.box(X - 40, Y - 40, X + 290, Y + 290))]); bx = sg.box(X - E0, Y - N0, X - E0 + 250, Y - N0 + 250); W = [q for w in W for q in clip(w, bx)]; bs = [b['poly'] for b in all_bridges() if b['poly'].intersects(sg.box(X, Y, X + 250, Y + 250))]
-    W = [w for w in W if not any(sg.LineString(w['P'] + O).within(b.buffer(-.8)) for b in bs)]; import pontneuf as PN; pickle.dump(dict(walls=W, rec=[r for w in W for r in record(w)] + PN.records().get((X, Y), [])), open(f, 'wb')); return X, Y, len(W), round(sum(w['s'] for w in W)), 'm', round(time.time() - t0, 1), 's'
+    W = [w for w in W if not any(sg.LineString(w['P'] + O).within(b.buffer(-.8)) for b in bs)]; import pontneuf as PN, arches as AR; W = open_up(W, AR.cuts()); pickle.dump(dict(walls=W, rec=[r for w in W for r in record(w)] + PN.records().get((X, Y), []) + AR.records().get((X, Y), [])), open(f, 'wb')); return X, Y, len(W), round(sum(w['s'] for w in W)), 'm', round(time.time() - t0, 1), 's'
 
 _CC = {}
 def load(X, Y):
@@ -460,10 +474,10 @@ def water(bx):
 def sides(bx):
     """橋の側面・欄干・底 → [(V (4,3), 横 m, 高さ m, 種類)], 落ちないための線 [(x0, y0, x1, y1, z)]。
     種類 100 コンクリート 101 石の胸壁 102 柵 103 鉄の桁 105 切り石 106 れんがの天井 107 抜き穴の中（奥ほど暗い）"""
-    import pontneuf as PN; import ruin as RU; R = PN.solid(bx) + RU.faces(bx); GD = PN.guards(bx); X0 = sg.box(*bx)
+    import pontneuf as PN; import ruin as RU; import arches as AR; R = PN.solid(bx) + RU.faces(bx); GD = PN.guards(bx); X0 = sg.box(*bx); a_, g_ = AR.solid(bx); R += a_; GD += g_
     for b in all_bridges():
         if b['clear'] < 1.2 or b.get('special'): continue
-        g = local(b)
+        g = local(b); ar = AR.table(b)
         if not g.intersects(X0.buffer(5)): continue
         th = dict(road=.95, rail=1.05, foot=.45)[b['type']]; st = any((b['name'] or '').startswith(q) for q in STONE); a = b['a']; G = nn_fill(ras_window('gnd', *a)); wz, wm = water_level(*a); G = np.where(wm > 0, wz, G) if wm is not None else G; G = G - H0
         for r in [g.exterior] + list(g.interiors):
@@ -474,7 +488,15 @@ def sides(bx):
                     u, v = p + (q - p) * j / k, p + (q - p) * (j + 1) / k; m = (u + v) / 2; s0 = s + l * j / k; s1 = s + l * (j + 1) / k
                     if not (bx[0] <= m[0] < bx[2] and bx[1] <= m[1] < bx[3]): continue
                     zu, zv, zm = _bil(b, [u[0], v[0], m[0]], [u[1], v[1], m[1]]); h = min(zm - samp(G, *(m + n * d + O), a, .5) for d in (.9, 1.5))
-                    if h < .75: continue
+                    if h < .75:                                                    # 橋のたもと: 床の下の土どめの壁（内側の面）
+                        lo, lv = _bil(b, [u[0] - n[0] * .7, v[0] - n[0] * .7], [u[1] - n[1] * .7, v[1] - n[1] * .7], 'under')
+                        if ar is None and min(zu - lo, zv - lv) > 1.2: i = n * -.12; R.append((np.array([[*(v + i), lv - .4], [*(u + i), lo - .4], [*(u + i), zu - .02], [*(v + i), zv - .02]]), [s0, s1], [0, zm - lo], 100))
+                        continue
+                    if ar is not None and AR.covered(ar, m):                       # 穴のある壁（arches.py）が、床のふちも胸壁も受け持つ
+                        if h > .9: GD.append((*u, *v, float(zm)))
+                        f_ = min(ar['face'], key=lambda f: abs((m - f['a']) @ f['n']))
+                        if f_.get('rail'): R.append((np.array([[*u, zu + .1], [*v, zv + .1], [*v, zv + 1.12], [*u, zu + 1.12]]), [s0, s1], [0, 1.02], 102))
+                        continue
                     t = min(th, h); R.append((np.array([[*u, zu - t], [*v, zv - t], [*v, zv + .16], [*u, zu + .16]]), [s0, s1], [0, t + .16], 100))
                     if h > .9: GD.append((*u, *v, float(zm)))
                     if h > 1.0:

@@ -57,13 +57,20 @@ def first(n, L):
         q = [f'{x},{y}' for x, y in L if not os.path.exists(f'{OUT}/{d}/{x}_{y}.{ext}')]
         if q: print(tag, len(q), sh(tag, 0, 0, tag + '.py', n, *q), flush=True)
 
-def main(n, cx, cy, R, out, rings=(700, 1250, 1800)):
+def posed(need, t0):
+    """写真の向きが、この半径まで決まるのを待つ（poses_smooth.py が radius.txt に書く）"""
+    f = OUT + '/pose/radius.txt'; said = False
+    while os.path.exists(f) and float(open(f).read() or 0) < need:
+        if not said: print('wait poses', need, round(time.time() - t0), 's', flush=True); said = True
+        time.sleep(20)
+
+def main(n, cx, cy, R, out, rings=(700, 1180, 1640)):
     """中心から輪を広げながら作る。小物と書き出しは、となりの升の下ごしらえと地面（縁石の続き）ができてから"""
     os.makedirs(out, exist_ok=True); t0 = time.time()
     for r in [q for q in rings if q < R - 200] + [R]:
         L = FO.cells(cx, cy, r); A = set(L); W = [c for c in FO.cells(cx, cy, min(r + 380, R)) if any((c[0] + a, c[1] + b) in A for a in (-250, 0, 250) for b in (-250, 0, 250))]
         if all(os.path.exists(goal('pack', *c, out)) for c in L): continue
-        print('RING', r, len(L), 'cells, with border', len(W), round(time.time() - t0), 's', flush=True); first(n, W); ring(n, cx, cy, L, W, out, t0)
+        posed(min(r + 420, R), t0); print('RING', r, len(L), 'cells, with border', len(W), round(time.time() - t0), 's', flush=True); first(n, W); ring(n, cx, cy, L, W, out, t0)
     print('MAIN DONE', round(time.time() - t0), 's', flush=True)
 
 def ring(n, cx, cy, L, W, out, t0):

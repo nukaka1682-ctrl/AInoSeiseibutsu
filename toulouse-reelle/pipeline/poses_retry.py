@@ -62,7 +62,10 @@ if __name__ == '__main__':
         sys.exit()
     dn = {json.loads(l)['id'] for l in open(F2) if l.endswith('}\n')} if os.path.exists(F2) else set(); T = [r for r in Q.values() if r['kind'] != 'X' and not PS.quality(r) and r['id'] not in dn]
     if len(sys.argv) > 4: cx, cy, rr = map(float, sys.argv[2:5]); T = [r for r in T if math.hypot(r['C0'][0] - cx, r['C0'][1] - cy) < rr]
-    T.sort(key=lambda r: (int(r['C0'][0] // 250), int(r['C0'][1] // 250))); print('todo', len(T), flush=True); t0 = time.time(); g = 0
+    if len(sys.argv) > 5:                                                                # 9 m 以内に良い写真がない所だけ
+        from scipy.spatial import cKDTree
+        g = np.array([r['C0'][:2] for r in Q.values() if r['kind'] == 'X' or PS.quality(r)]); T = [r for r in T if cKDTree(g).query(r['C0'][:2])[0] > float(sys.argv[5])] if len(T) < 50 else [r for r, d in zip(T, cKDTree(g).query(np.array([r['C0'][:2] for r in T]))[0]) if d > float(sys.argv[5])]
+    c0 = tuple(map(float, sys.argv[2:4])) if len(sys.argv) > 4 else PONT_NEUF; T.sort(key=lambda r: (int(math.hypot(r['C0'][0] - c0[0], r['C0'][1] - c0[1]) // 400), int(r['C0'][0] // 250), int(r['C0'][1] // 250))); print('todo', len(T), flush=True); t0 = time.time(); g = 0
     with Pool(int(sys.argv[1])) as pool, open(F2, 'a') as f:
         for j, r in enumerate(pool.imap(one, T, chunksize=4)):
             f.write(json.dumps(r) + '\n'); g += 'q' in r and PS.quality(r)
