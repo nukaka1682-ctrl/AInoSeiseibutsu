@@ -82,6 +82,10 @@ def one(V, img, q, RT, RD):
         if cl < .16 and not side and (col[ok, 0] < .16).all() and q['sign'] < .5: break         # どこから見ても灰色 = 裏だけ
         if side and cl < .30: break
         r = cut(V, img, q, az, m, i, d, ph, f)
+        if r and r['nc'] < .5 and r['nv']:                                                     # ほかの写真と合わない時は、向きを少しずつ変えてみる
+            for da in (-20, 20, -40, 40):
+                r2 = cut(V, img, q, az + da * DR, m, i, d, ph, f & (np.cos(ph - az - da * DR) > .3))
+                if r2 and r2['nc'] >= .5 and r2['nc'] > r['nc']: r = r2
         if r: out.append(r)
     return out
 
@@ -102,8 +106,27 @@ def cut(V, img, q, az, m, i, d, ph, f):
         v = sum(a * np.ptp(p[:, 0]) * np.ptp(p[:, 1]) for a, k, p in S) * w[n]
         if best is None or v > best[0]: best = (v, S, im, j, n, z)
     if best is None: return None
-    _, S, im, j, n, z = best; A = np.concatenate([p for *_, p in S]); x0, y0 = np.floor(A.min(0) - 2).astype(int).clip(0); x1, y1 = np.ceil(A.max(0) + 3).astype(int); x1, y1 = min(x1, im.shape[1]), min(y1, im.shape[0]); t = im[y0:y1, x0:x1]
-    return dict(x=q['x'], y=q['y'], z=q['z'], az=round(float(z / DR), 1), ppm=ppm, s0=float(s[0] + x0 / ppm), z1=float(h[0] - y0 / ppm), im=cv2.imencode('.png', t)[1].tobytes(), poly=[[(float(s[0] + a / ppm), float(h[0] - b / ppm)) for a, b in p] for *_, p in S], kd=''.join(k for _, k, _ in S), src=V.id[j], sc=round(float(np.mean([a for a, *_ in S])), 2))
+    _, S, im, j, n, z = best; A = np.concatenate([p for *_, p in S]); x0, y0 = np.floor(A.min(0) - 2).astype(int).clip(0); x1, y1 = np.ceil(A.max(0) + 3).astype(int); x1, y1 = min(x1, im.shape[1]), min(y1, im.shape[0]); t, C = im[y0:y1, x0:x1], V.C[j]
+    # 奥行きの確かめ: 元の写真の視線に沿って板を前後に動かし、ほかの写真といちばんよく合う所に置く（背景の看板や、隣の柱の板を取りちがえない）
+    s_, h_ = float(s[0]) + x0 / ppm, float(h[0]) - y0 / ppm; a, b = max(8, int(round((x1 - x0) / 3))), max(8, int(round((y1 - y0) / 3))); T = cv2.resize(t, (a, b), interpolation=cv2.INTER_AREA); m2 = 4; g = 3 / ppm; P = plane(q, z, s_ + (np.arange(-m2, a + m2) + .5) * g, h_ - (np.arange(-m2, b + m2) + .5) * g) - C; K = np.arange(.68, 1.46, .03); R = []
+    for k in np.argsort(-w):
+        if len(R) > 6: break
+        o = V.C[i[k]]; Dk = np.hypot(*(o[:2] - C[:2]))
+        if k == n or Dk < 1.2 or c[k] < .25: continue
+        I = img.get(V.id[i[k]], 'sd')
+        if I is None: continue
+        v = np.zeros(len(K))
+        for e, f_ in enumerate(K):
+            G = P * f_ + C; u = G[b // 2 + m2, a // 2 + m2] - o; l = np.hypot(*u[:2])
+            if l < 2 or l > 17 or -(u[0] * np.sin(z) + u[1] * np.cos(z)) < .2 * l: continue
+            v[e] = cv2.matchTemplate(cv2.GaussianBlur(grab(I[0], 0, o, V.R[i[k]], G), (0, 0), .6), T, cv2.TM_CCOEFF_NORMED).max()
+        R.append(v)
+    fz, nc = 1., 0.
+    if R:
+        R = np.sort(np.stack(R), 0)[::-1]; v = R[0] * .7 + (R[1] if len(R) > 1 else R[0]) * .3; e = int(np.argmax(v - .04 * np.abs(K - 1))); nc = float(R[0][e])
+        if nc >= .5: fz = float(K[e])
+    up = lambda e: (C[2] + (q['z'] + e - C[2]) * fz) - q['z']; xy = C[:2] + (np.array([q['x'], q['y']]) - C[:2]) * fz
+    return dict(x=round(float(xy[0]), 2), y=round(float(xy[1]), 2), px=q['x'], py=q['y'], z=q['z'], az=round(float(z / DR), 1), ppm=ppm / fz, s0=float(s_ * fz), z1=float(up(h_)), im=cv2.imencode('.png', t)[1].tobytes(), poly=[[(float((s[0] + a / ppm) * fz), float(up(h[0] - b / ppm))) for a, b in p] for *_, p in S], kd=''.join(k for _, k, _ in S), nc=round(nc, 3), nv=len(R), fz=round(fz, 2), src=V.id[j], sc=round(float(np.mean([a for a, *_ in S])), 2))
 
 def cell(X, Y):
     import facades_run as FR
@@ -115,6 +138,10 @@ def cell(X, Y):
     for q in sorted(J, key=lambda q: (int(q['x'] // 25), q['y'])): o += one(V, img, q, RT, RD)
     return o
 
+def moved(X, Y):
+    """標識の奥行きを直した時の、柱の新しい位置 {(元の x, y): (x, y)}"""
+    f = f'{OUT}/sign/{X}_{Y}.pkl'; return {(q['px'], q['py']): (q['x'], q['y']) for q in sorted(pickle.load(open(f, 'rb')), key=lambda q: q['nc']) if q['nc'] >= .5 and q['fz'] != 1} if os.path.exists(f) else {}
+
 def load(X, Y):
     """pack.py で使う: 暗い・灰色だけの板と、隣の柱から二重に取れた板を除き、明るさをそろえる"""
     f = f'{OUT}/sign/{X}_{Y}.pkl'; R = []
@@ -125,14 +152,18 @@ def load(X, Y):
             a = np.float64([[(s - q['s0']) * q['ppm'], (q['z1'] - h) * q['ppm']] for s, h in p]); z = np.zeros(im.shape[:2], np.uint8); cv2.fillPoly(z, [np.round(a * 8).astype(np.int32)], 1, shift=3); c = im[z > 0].astype(np.float32)
             if len(c) < 60: continue
             mx, mn = c.max(1), c.min(1); sat = float(np.percentile((mx - mn) / (mx + 20), 75)); l = c.mean(1); hi = float(np.percentile(l, 95))
-            if hi < 62 or sat < .13 and l.std() < 26: continue
+            wd, hg = np.ptp([e[0] for e in p]), np.ptp([e[1] for e in p])
+            if hi < 62 or l.mean() < 75 and sat < .42 or hg > 1.55 * wd and l.mean() < 100 or sat < .13 and l.std() < 26 or q['nc'] < .5 and (q['sc'] < .6 or sat < .32 and l.std() < 40): continue
             keep.append((p, hi, sat)); S += float(z.sum()) / q['ppm'] ** 2 * (.4 + min(sat, .6))
         if not keep: continue
         g = float(np.clip(212 / max(k[1] for k in keep), .72, 1.9)); im = np.clip(im.astype(np.float32) * g, 0, 255).astype(np.uint8); n = np.array([np.sin(q['az'] * DR), np.cos(q['az'] * DR)]); r = np.array([-n[1], n[0]]); C = [np.r_[np.array([q['x'], q['y']]) + r * np.mean([a for a, _ in p]), q['z'] + np.mean([b for _, b in p])] for p, *_ in keep]
-        R.append(dict(q, im=im, poly=[k[0] for k in keep], C=C, v=q['sc'] * S))
+        R.append(dict(q, im=im, poly=[k[0] for k in keep], C=C, v=q['sc'] * S * (1 if q['nc'] >= .5 else .4)))
     R.sort(key=lambda q: -q['v']); K = []
     for q in R:                                                                                # 同じ板（近い位置・同じ向き）は、良い方だけ
         dup = lambda c: any(abs((q['az'] - k['az'] + 180) % 360 - 180) < 75 and np.hypot(*(c - e)[:2]) < 1.5 and abs(c[2] - e[2]) < .45 for k in K for e in k['C'])
+        if q['nc'] < .5:                                                                       # 位置の確かめられない板が、近くの板と同じ絵なら捨てる
+            t = lambda e: cv2.resize(e['im'], (36, 36), interpolation=cv2.INTER_AREA)
+            if any(np.hypot(q['x'] - k['x'], q['y'] - k['y']) < 14 and cv2.matchTemplate(t(q), t(k)[4:32, 4:32], cv2.TM_CCOEFF_NORMED).max() > .5 for k in K): continue
         i = [n for n, c in enumerate(q['C']) if not dup(c)]
         if i: q['poly'] = [q['poly'][n] for n in i]; q['C'] = [q['C'][n] for n in i]; K.append(q)
     return K

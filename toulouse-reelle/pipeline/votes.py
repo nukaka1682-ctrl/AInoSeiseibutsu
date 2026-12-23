@@ -134,9 +134,10 @@ def check(X, Y, out, cl, dbg=None):
     out['tree'] = T; K = []; Q = []
     for c in out['car']:
         x, y, z, a, l, w, hm = c[:7]; e = np.radians(a); u, v, k = [g.ravel() for g in np.meshgrid(np.linspace(-.42, .42, 7) * l, np.linspace(-.42, .42, 4) * w, [.35, .75, 1.15])]; P = np.stack([x + u * np.cos(e) - v * np.sin(e), y + u * np.sin(e) + v * np.cos(e), z + k], -1); r_ = V.ask(P - O, rmax=22., rmin=2.); s = [t[2][CAR].sum() for t in r_ if t[2][11:13].sum() < .4]; dy = {}
-        for t in r_:
-            if t[2][11:13].sum() < .4: dy[t[0]] = max(dy.get(t[0], 0), t[2][CAR].sum())
-        seen, has = len(dy), sum(t > .45 for t in dy.values()); pv = np.mean([at(x + f * l * np.cos(e) - g * w * np.sin(e), y + f * l * np.sin(e) + g * w * np.cos(e)) == 2 for f in (-.4, 0, .4) for g in (-.4, 0, .4)]); ok = 2 if has > 0 else 1 if seen == 0 and pv < .6 or seen == 1 and pv < .3 and (len(s) < 3 or max(s) > .2) else 0; Q.append((c, ok, pv))
+        for t in r_:                                                                           # 日ごとに、近い写真を重く見て平均する（遠い写真では、うしろの車が重なって見える）
+            oc = float(t[2][11:13].sum() + t[2][5:8].sum() + t[2][VEG].sum()); g_ = float(np.exp(-(np.mean(t[1]) if np.ndim(t[1]) else t[1]) / 5.5)) * max(0., 1 - oc)
+            if oc < .6: e_ = dy.setdefault(t[0], [0., 0.]); e_[0] += g_ * float(t[2][CAR].sum()) / max(.25, 1 - oc); e_[1] += g_
+        sure = any(v_[1] > .22 and v_[0] < .15 * v_[1] for v_ in dy.values()); dy = {k_: v_[0] / max(v_[1], 1e-9) for k_, v_ in dy.items()}; seen, has = len(dy), sum(t > .40 for t in dy.values()); pv = np.mean([at(x + f * l * np.cos(e) - g * w * np.sin(e), y + f * l * np.sin(e) + g * w * np.cos(e)) == 2 for f in (-.4, 0, .4) for g in (-.4, 0, .4)]); ok = 2 if has > 0 else 1 if seen == 0 and pv < .6 or seen == 1 and pv < .3 and not sure and (len(s) < 3 or max(s) > .2) else 0; Q.append((c, ok, pv))
         if dbg is not None: dbg.append(('car', x, y, round(l, 1), round(pv, 2), seen, has, [round(t, 2) for t in s], ok))
     G = [q[0] for q in Q if q[1] == 2]                                                       # 写真の日にたまたま空いていた駐車の列: すぐ近くに確かな車があれば残す
     for c, ok, pv in Q:

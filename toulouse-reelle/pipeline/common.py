@@ -111,3 +111,16 @@ def ras_window(k, x0, y0, x1, y1):
             if sx0 < sx1 and sy0 < sy1: A[sy0 + ay:sy1 + ay, sx0 + ax:sx1 + ax] = T[sy0:sy1, sx0:sx1]
     F = A.astype(np.float32) / 100 + ZB; F[A == 0] = np.nan
     return F
+
+def ground_at(E, N, r=1.5):
+    """点ごとの地面の高さ (m, NGF)。まわり r m の中央の値。測れていない所は NaN"""
+    E, N = np.atleast_1d(np.asarray(E, float)), np.atleast_1d(np.asarray(N, float)); o = np.arange(-r, r + .01, .5); V = np.full((len(E), len(o) ** 2), np.nan); k = 0
+    for dx in o:
+        for dy in o:
+            x, y = E + dx, N + dy; X, Y = (x // 1000).astype(int), (y // 1000).astype(int)
+            for c in set(zip(X.tolist(), Y.tolist())):
+                m = (X == c[0]) & (Y == c[1]); a = _ras_tile(c[0], c[1] + 1, 'gnd')
+                if a is not None: s = a.shape[0] / 1000; v = a[np.clip((((c[1] + 1) * 1000 - y[m]) * s).astype(int), 0, a.shape[0] - 1), np.clip(((x[m] - c[0] * 1000) * s).astype(int), 0, a.shape[1] - 1)].astype(float); V[m, k] = np.where(v > 0, v / 100 + ZB, np.nan)
+            k += 1
+    import warnings
+    with warnings.catch_warnings(): warnings.simplefilter('ignore'); return np.nanmedian(V, 1)

@@ -34,6 +34,19 @@ def osm():
             lon, lat = (e['lon'], e['lat']) if 'lon' in e else e['geometry']['coordinates'][:2]; d = t.get('direction', ''); R.append((lon, lat, KIND.index(k), float(d) if str(d).replace('.', '').isdigit() else -1))
         return R
     return pts('osm', rd)
+def kiosks():
+    """市の公衆トイレ（x, y, 種類 0 = だ円の箱、1 = 広告柱と一体、2 = 古い小便所）と、OSM の広告柱（3）"""
+    def rd():
+        R = []
+        for f in feats('city_sanisettes'):
+            t = f['properties'].get('type') or ''; k = 1 if 'colonne' in t else 2 if 'espasienne' in t else 0
+            for c in f['geometry']['coordinates']: R.append((c[0], c[1], k))
+        J = json.load(open(RAW + '/vec/osm_poi.json')); J = J['elements'] if 'elements' in J else J['features']
+        for e in J:
+            t = e.get('tags') or e.get('properties') or {}; k = 3 if t.get('advertising') == 'column' else 0 if t.get('amenity') == 'toilets' else None
+            if k is not None and ('lon' in e or e.get('geometry')): c = (e['lon'], e['lat']) if 'lon' in e else e['geometry']['coordinates'][:2]; R.append((c[0], c[1], k))
+        return R
+    return pts('kiosk', rd)
 # 歴史地区（大通りの環の内側とポン・ヌフ）。ここの街灯は、つり下げの古い形・壁のランタン・細い柱が多い
 OLD = shapely.union_all([shapely.Polygon([to_l93(b, a) for a, b in ((43.6092, 1.4405), (43.6087, 1.4461), (43.6058, 1.4492), (43.6004, 1.4528), (43.5947, 1.4527), (43.5922, 1.4440), (43.5985, 1.4395), (43.6043, 1.4350), (43.6077, 1.4338))]), shapely.Point(*PONT_NEUF).buffer(230)])
 # 壁のランタンだけは、サン・シプリアンの古い通り（川とシャルル・ド・フィット大通りの間）にもある
@@ -104,7 +117,7 @@ def cell(X, Y, V=None):
     if bg.max() > 0:                                                                         # 橋の上では、床の高さを地面とする（欄干に惑わされないように、まわりの低い所を取る）
         q = np.where(bg > 0, bg, 1e4); q = np.minimum(np.minimum(q[::2, ::2], q[1::2, ::2]), np.minimum(q[::2, 1::2], q[1::2, 1::2])); q = cv2.erode(q.astype(np.float32), np.ones((5, 5), np.uint8)); on = (bg > 0).reshape(g.shape[0], 2, g.shape[1], 2).any((1, 3)); g = np.where(on & (q < 1e3) & (q > g + 1.2), q, g)
     gz = lambda x, y: map_coordinates(g, [np.atleast_1d((Y + 252 + m - np.asarray(y, float)) / .5 - .5), np.atleast_1d((np.asarray(x, float) - X + m + 2) / .5 - .5)], order=1, mode='nearest'); gz1 = lambda x, y: float(gz(x, y)[0])
-    P = P[P[:, 3] == 1]; h = P[:, 2] - gz(P[:, 0], P[:, 1]); r = .125; n = int((250 + 2 * m) / r); O = np.array([X - m, Y - m], float); B = [dict(poly=shapely.affinity.translate(shapely.from_wkb(q['poly']), -E0, -N0), civ=q['key'][2] in ('c', 'f'), fen=q['key'][2] == 'f', h=q['h'] or 0, top=H0 + float(q['zg']) + q['h'] if q['zg'] is not None and q['h'] else -1e9) for q in CH.load_cells(X, Y)]
+    P0 = P[(P[:, 3] == 1) | (P[:, 3] > 2)]; P = P[P[:, 3] == 1]; h = P[:, 2] - gz(P[:, 0], P[:, 1]); r = .125; n = int((250 + 2 * m) / r); O = np.array([X - m, Y - m], float); B = [dict(poly=shapely.affinity.translate(shapely.from_wkb(q['poly']), -E0, -N0), civ=q['key'][2] in ('c', 'f'), fen=q['key'][2] == 'f', h=q['h'] or 0, top=H0 + float(q['zg']) + q['h'] if q['zg'] is not None and q['h'] else -1e9) for q in CH.load_cells(X, Y)]
     for b in B:
         if b['fen']: b['poly'] = b['poly'].buffer(.3, join_style=2)                              # 塀の点が小物にならないように、少し太らせる
     fm = PK.foot_mask(X - m, Y - m, X + 250 + m, Y + 250 + m, .25, B) > 0; ins = fm[np.clip(((Y + 250 + m - P[:, 1]) / .25).astype(int), 0, fm.shape[0] - 1), np.clip(((P[:, 0] - X + m) / .25).astype(int), 0, fm.shape[1] - 1)]; dw = distance_transform_edt(~fm) * .25; wall = lambda x, y: float(dw[int(np.clip((Y + 250 + m - y) / .25, 0, fm.shape[0] - 1)), int(np.clip((x - X + m) / .25, 0, fm.shape[1] - 1))])
@@ -214,9 +227,10 @@ def cell(X, Y, V=None):
             q[6] = (3 if q[3] > 6.4 else 4) if o_ else 0
             if q[6] == 3 and onb(*q[:2]) and np.hypot(q[0] - PONT_NEUF[0], q[1] - PONT_NEUF[1]) < 190: q[7] = 1; q[3] = max(q[3], 8.6) if q[3] < 11 else 9.
         elif q[6] == 1 and not oldw.contains(shapely.Point(q[0], q[1])): q[6] = 5
+    import signs as SI; MV = SI.moved(X, Y)
     out['lamp'] = G + L1; out['mast'] = []; out['item2'] = []
     for k, q in enumerate(Q_):                                                               # 写真で見つけた柱: 街灯・信号・標識
-        x, y = q['x'] + E0, q['y'] + N0; z = gz1(x, y); H = q['H']; tn = PO.tone(q); ro = PO.role(q); nl = len(PM.get(k, []))
+        p = MV.get((q['x'], q['y'])) or (q['x'], q['y']); x, y = p[0] + E0, p[1] + N0; z = gz1(x, y); H = q['H']; tn = PO.tone(q); ro = PO.role(q); nl = len(PM.get(k, []))
         if RT is not None: d, i = RT.query((x, y)); v = RD[i, :2] - (x, y); v = v / max(d, .1); t = RD[i, 2]; f = 1 if (v[0] * np.sin(t) - v[1] * np.cos(t)) < 0 else -1; az = (90 - np.degrees(t if f < 0 else t + np.pi)) % 360      # 右側通行: 道の右に立つ物は、来る車の方を向く
         else: v = np.array([1., 0]); az = 0
         if nl and (ro == 'pole' or H >= 5.6):
@@ -255,13 +269,34 @@ def cell(X, Y, V=None):
     K = osm(); K = K[(K[:, 0] >= X) & (K[:, 0] < X + 250) & (K[:, 1] >= Y) & (K[:, 1] < Y + 250)]
     for x, y, k, d in K:
         k = KIND[int(k)]
-        if k in ('cafe', 'crossing'): continue
+        if k in ('cafe', 'crossing', 'toilets'): continue
         if k == 'traffic_signals' and (any(np.hypot(q[1] - x, q[2] - y) < 14 for q in out['item2']) or V is not None and V.nview(x - E0, y - N0, gz1(x, y) - H0) >= 2): continue      # 写真で見つけた信号を使う
         w = wall(x, y); a = d
         if a < 0 and RT is not None: q, i = RT.query((x, y)); t = np.arctan2(RD[i, 1] - y, RD[i, 0] - x); a = (90 - np.degrees(RD[i, 2] + (np.pi / 2 if np.sin(t - RD[i, 2]) > 0 else -np.pi / 2))) % 360
         if k == 'traffic_signals': a = (a + 90) % 360
         out['item'].append([k, round(x, 2), round(y, 2), round(gz1(x, y), 2), round(float(a))])
     out['item'] += out.pop('item2')
+    # ---- 公衆トイレと広告柱: 市の位置のまわりの LiDAR に、平らな屋根のかたまりがある時だけ置く
+    K = kiosks(); K = K[(abs(K[:, 0] - X - 125) < 132) & (abs(K[:, 1] - Y - 125) < 132)]; kd = []
+    for x, y, k in K:
+        k = int(k); Pk = P0[(abs(P0[:, 0] - x) < 6) & (abs(P0[:, 1] - y) < 6)]; got = None
+        if len(Pk) < 10: continue
+        hk = Pk[:, 2] - np.median(gz(Pk[:, 0], Pk[:, 1])); fp_ = fm[np.clip(((Y + 250 + m - Pk[:, 1]) / .25).astype(int), 0, fm.shape[0] - 1), np.clip(((Pk[:, 0] - X + m) / .25).astype(int), 0, fm.shape[1] - 1)]; j = np.flatnonzero(~fp_)
+        for kk, a, b, l0, l1, w0, w1 in ((1, 3.7, 5.1, 2.9, 4.9, 2.7, 4.7), (0, 2.2, 3.0, 1.9, 4.6, 1.3, 3.1)):
+            if k in (1, 3) and kk == 0 or k == 2 and kk == 1: continue
+            q = j[(hk[j] > a) & (hk[j] < b)]
+            if len(q) < 10: continue
+            n_, lb = cv2.connectedComponents(cv2.dilate(np.uint8(np.histogram2d(Pk[q, 1] - y, Pk[q, 0] - x, bins=np.linspace(-6, 6, 49))[0] > 0), np.ones((3, 3), np.uint8))); li = lb[np.clip(((Pk[q, 1] - y + 6) * 4).astype(int), 0, 47), np.clip(((Pk[q, 0] - x + 6) * 4).astype(int), 0, 47)]
+            for c in range(1, n_):
+                e = q[li == c]
+                if len(e) < 10: continue
+                zt = np.median(hk[e]); e = e[abs(hk[e] - zt) < .22]; cx, cy, l, w, an = rect(Pk[e, :2]); up = (np.hypot(Pk[j, 0] - cx, Pk[j, 1] - cy) < .8) & (hk[j] > zt + .3) & (hk[j] < zt + 1.6); d = np.hypot(cx - x, cy - y)
+                if l0 < l < l1 and w0 < w < w1 and (kk == 0 or up.sum() < .5 * len(e)) and (got is None or d < got[0]): got = (d, kk, cx, cy, an, zt)
+            if got: break
+        if got is None or not inn(got[2], got[3]) or any(np.hypot(got[2] - a, got[3] - b) < 4 for a, b in kd): continue
+        d, kk, cx, cy, an, zt = got; kd.append((cx, cy)); a = np.degrees(an)
+        if RT is not None: d_, i = RT.query((cx, cy)); a = a + (90 if np.sin(np.arctan2(RD[i, 1] - cy, RD[i, 0] - cx) - an) > 0 else -90)      # 入り口の面は、近い道の側
+        out['item'].append([('toilets', 'morris', 'vespa')[2 if k == 2 else kk], round(float(cx), 2), round(float(cy), 2), round(gz1(cx, cy), 2), round(float(90 - a) % 360)])
     return out
 
 def run(a):

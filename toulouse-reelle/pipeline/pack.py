@@ -115,7 +115,10 @@ def tarp(r):
     if 0 < r['lum'] < 12: return None                                                              # 真っ暗で使えない写真
     M = []; T_ = U = 0.
     for b in r['b']:
-        c = cv2.imdecode(np.frombuffer(b['cov'], np.uint8), 0); a = cv2.resize(cv2.imdecode(np.frombuffer(b['im'], np.uint8), cv2.IMREAD_REDUCED_COLOR_4), (c.shape[1], c.shape[0]), interpolation=cv2.INTER_AREA).astype(np.float32); m = ((a[..., 0] > 1.55 * a[..., 2] + 14) & (a[..., 0] > 1.12 * a[..., 1]) & (a[..., 0] > 46)).astype(np.float32); d = 8 / b['D']; k = cv2.blur(m, (max(3, int(1.1 / d) | 1),) * 2); s = (b['zt'] - b['zb']) / c.shape[0]; M.append((c, k > .42)); T_ += ((k > .42) & (c > 127)).sum() * s; U += (c > 127).sum() * s
+        c = cv2.imdecode(np.frombuffer(b['cov'], np.uint8), 0); a = cv2.resize(cv2.imdecode(np.frombuffer(b['im'], np.uint8), cv2.IMREAD_REDUCED_COLOR_4), (c.shape[1], c.shape[0]), interpolation=cv2.INTER_AREA).astype(np.float32); m = ((a[..., 0] > 1.55 * a[..., 2] + 14) & (a[..., 0] > 1.12 * a[..., 1]) & (a[..., 0] > 46)).astype(np.float32); d = 8 / b['D']; k = cv2.blur(m, (max(3, int(1.1 / d) | 1),) * 2) > .42; s = (b['zt'] - b['zb']) / c.shape[0]; n, lb, st, _ = cv2.connectedComponentsWithStats((k & (c > 127)).astype(np.uint8)); K = np.zeros(c.shape, bool)
+        for j in range(1, n):                                                                      # 青い扉や店先は残す。覆いは大きくて明るい
+            if st[j][4] * s * s >= 12 and st[j][2] * s >= 3 and st[j][3] * s >= 3 and st[j][4] > .5 * st[j][2] * st[j][3] and a[..., 0][lb == j].mean() > 88: K |= lb == j
+        M.append((c, K)); T_ += K.sum() * s; U += (c > 127).sum() * s
     if T_ < .07 * max(U, 1e-6): return r
     if T_ > .72 * U: return None
     r = dict(r); r['b'] = [dict(b, cov=cv2.imencode('.png', np.where(cv2.dilate(k.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0, 0, c).astype(np.uint8))[1].tobytes()) for b, (c, k) in zip(r['b'], M)]; r['miss'] = min(1., r['miss'] + (1 - r['miss']) * T_ / max(U, 1e-6)); r['tarp'] = round(float(T_ / U), 2); return r
@@ -171,7 +174,9 @@ def cell_walls(X, Y, dens=(48., 28.)):
             """チャート q の絵を、q の座標 (s, z) の多角形 g に貼る。back: (s, z) → 世界"""
             for p in q['P']:
                 sh, px, py = p['pos']; h, w = p['im'].shape[:2]
-                for a in polys(g.intersection(sg.box(p['s'][0], p['z'][0], p['s'][1], p['z'][1]))):
+                zb, zt = p['o'][1] - h / p['f'][1], p['o'][1]; g_ = g.intersection(sg.box(p['s'][0], p['z'][0], p['s'][1], p['z'][1])); L = [(a, 0) for a in polys(g_)]
+                if not g_.is_empty and (g_.bounds[1] < zb - .02 or g_.bounds[3] > zt + .02): L = [(a, k) for k, (z0, z1) in enumerate(((zb, zt), (-1e4, zb), (zt, 1e4))) for a in polys(g_.intersection(sg.box(-1e5, z0, 1e5, z1)))]      # 写真の上下の端の外は、端の色をのばす（絵を引きのばさない）
+                for a, _ in L:
                     if a.area < .01: continue
                     V, I = earcut(a.simplify(.01)); u = np.clip((V[:, 0] - p['o'][0]) * p['f'][0], 0, w); v = np.clip((p['o'][1] - V[:, 1]) * p['f'][1], 0, h); xyz = back(V); fl = getattr(back, 'flip', False); geo[sh].add(np.c_[C100(xyz[:, :2] - O), C100(xyz[:, 2:]), np.round((px + u) * UVQ).astype(int), np.round((py + v) * UVQ).astype(int)], I[:, ::-1] if fl else I)
         for i, q in own.items():
@@ -379,7 +384,7 @@ def trees(t):
     return r
 
 # 歩道に置く物: 種類 → 車道からの最小の距離（m）。地図の点は車道の上にずれていることがある
-CURB = dict(bus_stop=1.25, bench=.5, waste_basket=.4, bicycle_parking=.9, bicycle_rental=1.0, poster_box=.4, street_cabinet=.5, recycling=1.0, post_box=.4, drinking_water=.5, telephone=.5, vending_machine=.5, toilets=1.4)
+CURB = dict(bus_stop=1.25, bench=.5, waste_basket=.4, bicycle_parking=.9, bicycle_rental=1.0, poster_box=.4, street_cabinet=.5, recycling=1.0, post_box=.4, drinking_water=.5, telephone=.5, vending_machine=.5)
 _curb = {}
 def curb(X, Y, L):
     """車道の上にある物を、いちばん近い歩道へ動かす。バス停は車道の方を向ける"""

@@ -25,11 +25,14 @@ def poses():
         ex = OUT + '/pose/pontneuf.json'                                      # 目印に合わせて直した写真（ポン・ヌフ）
         if os.path.exists(ex):
             K = PL.panos()
-            for i, (C, R, _) in json.load(open(ex)).items():
+            J = json.load(open(ex)); gz = dict(zip(J, ground_at([v[0][0] for v in J.values()], [v[0][1] for v in J.values()])))
+            for i, (C, R, _) in J.items():
+                if K['kind'][K['idx'][i]] == 'X' and abs(C[2] - gz[i] - 2.285) > .2: continue        # 撮影車の高さは決まっている。合わないものは元の姿勢のまま
                 if i in F: F[i].update(C=C, R=R); j = ids.index(i); use[j] = True; w[j] = 1.
                 else: F[i] = dict(C=C, R=R); ids.append(i); kd = K['kind'][K['idx'][i]]; kind = np.append(kind, kd); use = np.append(use, True); w = np.append(w, 1.)
             X = kind == 'X'
-        _POSE = dict(ids=ids, C=np.array([F[i]['C'] for i in ids]) - np.array([E0, N0, H0]), R=np.array([F[i]['R'] for i in ids]).reshape(-1, 3, 3), use=use, w=w, kind=kind, f=np.where(X, 1074., np.where(kind == 'imaj', 900., 700.)))
+        C = np.array([F[i]['C'] for i in ids]); dz = C[:, 2] - ground_at(C[:, 0], C[:, 1]) - np.where(X, 2.285, 1.9); use = use & ~(np.abs(np.nan_to_num(dz)) > np.where(X, .3, .55))      # 地面からの高さがおかしい写真は使わない
+        _POSE = dict(ids=ids, C=C - np.array([E0, N0, H0]), R=np.array([F[i]['R'] for i in ids]).reshape(-1, 3, 3), use=use, w=w, kind=kind, f=np.where(X, 1074., np.where(kind == 'imaj', 900., 700.)))
     return _POSE
 
 def fill_nan(g):
