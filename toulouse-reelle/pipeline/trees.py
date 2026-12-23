@@ -39,6 +39,24 @@ def known():
         A = np.float64(R); A[:, 0], A[:, 1] = to_l93(A[:, 0], A[:, 1]); d, _ = cKDTree(A[:n, :2]).query(A[n:, :2]); A = np.r_[A[:n], A[n:][d > 2.0]]; np.save(p + '.tmp.npy', A); os.replace(p + '.tmp.npy', p)
     _K = np.load(p); return _K
 
+EVER = 'Ligustrum Laurus Eriobotrya Phillyrea Arbutus Photinia Viburnum Elaeagnus Pittosporum Camellia Ilex Citrus Buxus'.split(); EVS = {('Magnolia', 'grandiflora'), ('Magnolia', 'sp.'), ('Quercus', 'ilex'), ('Quercus', 'suber'), ('Prunus', 'laurocerasus'), ('Prunus', 'lusitanica')}
+_E = None
+def evergreen(x, y):
+    """この木は、つやのある濃い緑の常緑樹か（タイサンボク・セイヨウヒイラギガシ・トウネズミモチなど）。x, y = L93 の配列"""
+    global _E
+    if _E is None:
+        p = OUT + '/evergreen.npy'
+        if not os.path.exists(p):
+            R = [(*f['geometry']['coordinates'][:2], f['properties']['genre'] in EVER or (f['properties']['genre'], f['properties']['espece']) in EVS) for f in json.load(open(RAW + '/vec/city_arbres-urbains.json'))['features']]; J = json.load(open(RAW + '/vec/osm_poi.json')); J = J['elements'] if 'elements' in J else J['features']
+            for e in J:
+                t = e.get('tags') or e.get('properties') or {}
+                if t.get('natural') != 'tree': continue
+                lon, lat = (e['lon'], e['lat']) if 'lon' in e else e['geometry']['coordinates'][:2]; g = ((t.get('species') or t.get('taxon') or t.get('genus') or '') + ' ').split(' ')
+                if g[0]: R.append((lon, lat, g[0] in EVER or (g[0], g[1]) in EVS))
+            A = np.float64(R); A[:, 0], A[:, 1] = to_l93(A[:, 0], A[:, 1]); np.save(p + '.tmp.npy', A); os.replace(p + '.tmp.npy', p)
+        A = np.load(p); _E = (cKDTree(A[:, :2]), A[:, 2] > 0)
+    d, i = _E[0].query(np.c_[x, y]); return (d < 3.7) & _E[1][i]
+
 def points(X, Y, m, ter=()):
     """窓の中の LiDAR の点（植物と未分類）。ter: この多角形の中は、「建物」の点も未分類として入れる（テラスの日よけ）"""
     from laspy import CopcReader, Bounds

@@ -23,6 +23,7 @@ def pts(name, fn):
         _C[name] = np.load(p)
     return _C[name]
 def feats(f): J = json.load(open(f'{RAW}/vec/{f}.json')); return J['features'] if isinstance(J, dict) else J
+TWIN = None
 CROS = lambda x, y: math.hypot(x - E0 + 190, y - N0 - 15) < 175 or math.hypot(x - PONT_NEUF[0], y - PONT_NEUF[1]) < 190      # 上が曲がった古い街灯（クロス）が並ぶ所: ポン・ヌフ、クール・ディヨン、レピュブリック通りの入口
 def lamps(): return pts('lamp', lambda: [c[:2] for f in feats('city_points-lumineux') if f['geometry'] for c in (f['geometry']['coordinates'] if f['geometry']['type'] == 'MultiPoint' else [f['geometry']['coordinates']])])
 KIND = ['bench', 'waste_basket', 'bus_stop', 'bicycle_parking', 'bicycle_rental', 'post_box', 'fire_hydrant', 'recycling', 'traffic_signals', 'subway_entrance', 'poster_box', 'fountain', 'drinking_water', 'vending_machine', 'telephone', 'picnic_table', 'street_cabinet', 'cafe', 'crossing', 'toilets']
@@ -310,6 +311,19 @@ def cell(X, Y, V=None):
         d, kk, cx, cy, an, zt = got; kd.append((cx, cy)); a = np.degrees(an)
         if RT is not None: d_, i = RT.query((cx, cy)); a = a + (90 if np.sin(np.arctan2(RD[i, 1] - cy, RD[i, 0] - cx) - an) > 0 else -90)      # 入り口の面は、近い道の側
         out['item'].append([('toilets', 'morris', 'vespa')[2 if k == 2 else kk], round(float(cx), 2), round(float(cy), 2), round(gz1(cx, cy), 2), round(float(90 - a) % 360)])
+    # ---- アルザス・ロレーヌ通りの 2 本組の街灯（twinmast.json: 点群で測った足元と、灯の向き）
+    global TWIN
+    if TWIN is None: TWIN = np.float64(json.load(open(os.path.dirname(os.path.abspath(__file__)) + '/twinmast.json')))
+    for x, y, a in TWIN + [E0, N0, 0]:
+        d2 = lambda q, i=0: np.hypot(q[i] - x, q[i + 1] - y)
+        if not (X - 4 < x < X + 254 and Y - 4 < y < Y + 254): continue
+        out['lamp'] = [q for q in out['lamp'] if d2(q) > (3.6 if q[6] in (1, 5) else 2.4)]; out['mast'] = [q for q in out['mast'] if d2(q) > 1.8]; out['post'] = [q for q in out['post'] if d2(q) > 1.5]; out['item'] = [q for q in out['item'] if q[0] != 'waste_basket' or d2(q, 1) > 1.6]
+        if inn(x, y): out['lamp'].append([round(x, 2), round(y, 2), round(gz1(x, y), 2), 9.03, round(math.cos(math.radians(a)), 3), round(math.sin(math.radians(a)), 3), 11, 2, 1])
+    if X + 250 > 452 + E0 and X < 498 + E0:                                                     # 同じ通りの、丸いベンチと、植え込みの輪
+        import alsace as AL, trees as TR
+        J = json.load(open(f'{OUT}/tree/{X}_{Y}.json')) if os.path.exists(f'{OUT}/tree/{X}_{Y}.json') else []; ev = TR.evergreen([q[1] for q in J], [q[2] for q in J]) if J else []; L = [('seat', x, y) for x, y in AL.SEATS] + [('ring', x, y) for x, y in AL.rings([(q[1] - E0, q[2] - N0) for q, e in zip(J, ev) if e and q[0] != 7])]
+        for k, x, y in L:
+            if inn(x + E0, y + N0): a = np.arange(0, 6.28, .4); z = np.median([gz1(x + E0 + 2.1 * math.cos(v), y + N0 + 2.1 * math.sin(v)) for v in a]); out['item'].append([k, round(x + E0, 2), round(y + N0, 2), round(float(z), 2), 0]); out['post'] = [q for q in out['post'] if np.hypot(q[0] - x - E0, q[1] - y - N0) > 1.7]; out['item'] = [q for q in out['item'] if q[0] in ('seat', 'ring') or np.hypot(q[1] - x - E0, q[2] - y - N0) > 1.3]
     return out
 
 def run(a):

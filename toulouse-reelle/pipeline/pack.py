@@ -5,7 +5,7 @@ for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '
 import json, pickle, time, math, base64, numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
-import facades as F, facades_run as FR, charts as CH, tone as T, mesh as M, civil as CV, fmt as FM
+import facades as F, facades_run as FR, charts as CH, tone as T, mesh as M, civil as CV, fmt as FM, alsace as AL
 import shapely, shapely.affinity, shapely.geometry as sg, mapbox_earcut as ec
 from scipy.ndimage import distance_transform_edt
 cv2.setNumThreads(1)
@@ -127,6 +127,14 @@ def to_local(wl):
     """壁の (u, z) → チャートの s へのずれ"""
     return wl['so'] - float(wl['a'] @ wl['d'])
 
+def lendable(r):
+    """この壁の写真は、写真のない壁に貸せるか → 減点（植え込み・つたの緑や、暗すぎる絵ほど大きい）"""
+    g = l = n = 0
+    for b in r['b']:
+        c = cv2.imdecode(np.frombuffer(b['cov'], np.uint8), 0); a = cv2.resize(cv2.imdecode(np.frombuffer(b['im'], np.uint8), cv2.IMREAD_REDUCED_COLOR_8), (c.shape[1], c.shape[0]), interpolation=cv2.INTER_AREA).astype(np.float32); m = c > 127; k = b['zt'] - b['zb']; k *= k / c.shape[0] ** 2
+        g += k * (m & (a[..., 1] > 1.03 * a[..., 2] + 2) & (a[..., 1] > 1.12 * a[..., 0] + 4)).sum(); l += k * a[m].mean(1).sum() if m.any() else 0; n += k * m.sum()
+    n = max(n, 1e-6); return 3. * max(0., g / n - .03) + 1.6 * max(0., .85 - l / n / 105.)
+
 def cell_walls(X, Y, dens=(48., 28.)):
     """250 m の升目の壁 → タイルごとの (紙のリスト, 形)"""
     B, W, C = FR.charts_of(X, Y); f = f'{FR.FD}/{X}_{Y}.pkl'; R = pickle.load(open(f, 'rb')) if os.path.exists(f) else {}; tiles = {}
@@ -141,7 +149,7 @@ def cell_walls(X, Y, dens=(48., 28.)):
         if w['own'] and not w['vis'].is_empty and w['vis'].area > .02 and w.get('ring', -1) == -1: q = w['q'][0][:, :2].mean(0); nr.setdefault(own_t(q), []).append(w)
     # 写真のない壁に貸す、本物の壁の候補（升目全体）。同じ建物・似た高さ・近い所を優先する
     hgt = lambda c, zg: c['z1'] - zg; mid = {i: F.chart_points(c, np.array([c['len'] / 2]), np.array([0.]))[0][0, :2] for L in tiles.values() for i, c, r in L}
-    don = [(t, i, hgt(c, float(np.median(r['zg']))), c, *mid[i]) for t, L in tiles.items() for i, c, r in L if r is not None and c['base'] and r['miss'] < .35 and c['len'] > 5 and r['q'] > .2 and not r.get('fin')]; bor = {}; ext = {}
+    don = [(t, i, hgt(c, float(np.median(r['zg']))), c, *mid[i]) for t, L in tiles.items() for i, c, r in L if r is not None and c['base'] and r['miss'] < .35 and c['len'] > 5 and r['q'] > .2 and not r.get('fin')]; bor = {}; ext = {}; bad = {d[1]: lendable(tiles_r[d[1]]) for tiles_r in [{i: r for L in tiles.values() for i, c, r in L}] for d in don}
     for t, L in tiles.items():
         for i, c, r in L:
             ht = c['z1'] - c['z0']
@@ -150,7 +158,7 @@ def cell_walls(X, Y, dens=(48., 28.)):
             for d in don:
                 e = abs(math.log(max(d[2], 1) / ht)); same = d[3]['b'] == c['b']; far = d[0] != t
                 if e > (.62 if same else .5) or far and c['area'] < 25: continue
-                v = e * 3 + math.hypot(d[4] - mid[i][0], d[5] - mid[i][1]) / 60 + .4 * max(0, c['len'] / d[3]['len'] - 1) - (.5 if same else 0) + (.35 if far else 0)
+                v = e * 3 + math.hypot(d[4] - mid[i][0], d[5] - mid[i][1]) / 60 + .4 * max(0, c['len'] / d[3]['len'] - 1) - (.5 if same else 0) + (.35 if far else 0) + bad[d[1]]
                 if best is None or v < best[0]: best = (v, d)
             if best: bor[i] = best[1]; (ext.setdefault(t, set()).add(best[1][1]) if best[1][0] != t else None)
     byi = {i: (c, r) for L in tiles.values() for i, c, r in L}
@@ -259,7 +267,9 @@ def kerb_runs(t):
         for a in (0, 1):                                                                       # タイルの縁を横切る所
             for v in (0., TS): i = np.flatnonzero((p[:-1, a] - v) * (p[1:, a] - v) < 0); u |= set((d[i] + (v - p[i, a]) / (p[i + 1, a] - p[i, a]) * (d[i + 1] - d[i])).tolist())
         u = np.array(sorted(u)); u = u[np.r_[True, np.diff(u) > .02]]; P = np.c_[f(u, p[:, 0]), f(u, p[:, 1])]; e = .15; T_ = np.c_[f(u + e, p[:, 0]) - f(u - e, p[:, 0]), f(u + e, p[:, 1]) - f(u - e, p[:, 1])]; T_ /= np.maximum(np.hypot(T_[:, 0], T_[:, 1]), 1e-6)[:, None]; N = np.c_[-T_[:, 1], T_[:, 0]]; zl, zh = f(u, q[:, 2]), f(u, q[:, 3]); k = np.clip(np.minimum(u, L - u) / .5, .06, 1); m = (zl + zh) / 2; zl, zh = m + (zl - m) * k, m + (zh - m) * k
-        inn = (P > -1e-6).all(1) & (P < TS + 1e-6).all(1); i = 0
+        inn = (P > -1e-6).all(1) & (P < TS + 1e-6).all(1)
+        for c in AL.seats(O[0] - 3, O[1] - 3, O[0] + TS + 3, O[1] + TS + 3): inn &= np.hypot(*(P + O - c).T) > 1.9
+        i = 0
         while i < len(u):
             if not inn[i]: i += 1; continue
             j = i
@@ -295,7 +305,7 @@ def kerb_mesh(V, R, smp):
     A = np.concatenate(A); A[:, :2] = np.clip(np.round(A[:, :2], 2), 0, TS); _, i = np.unique(np.round(A[:, :2] * 100).astype(int), axis=0, return_index=True); A = A[np.sort(i)]; I = Delaunay(A[:, :2], qhull_options='Qbb Qc Qz Q12').simplices; e1, e2 = A[I[:, 1], :2] - A[I[:, 0], :2], A[I[:, 2], :2] - A[I[:, 0], :2]; cr = e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]; I = I[np.abs(cr) > 1e-4]; cr = cr[np.abs(cr) > 1e-4]; I[cr < 0] = I[cr < 0][:, ::-1]; return A, I
 
 def terrain(t, foot, inside=None):
-    x0, y0 = t[0] * TS + E0, t[1] * TS + N0; m = 8; g = F.fill_nan(ras_window('gnd', x0 - m, y0 - m, x0 + TS + m, y0 + TS + m)).astype(np.float32); fb = cv2.resize(foot.astype(np.float32), (g.shape[1], g.shape[0]), interpolation=cv2.INTER_AREA) if foot is not None else np.zeros_like(g); in_b = fb > .95; s = smooth_ground(g, in_b); wt = (~in_b).astype(np.float32); lo = cv2.GaussianBlur(s * wt, (0, 0), 6) / np.maximum(cv2.GaussianBlur(wt, (0, 0), 6), 1e-3); s = np.where(cv2.erode(in_b.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0, np.where(wt.sum() > 0, lo, s) - .1, s)
+    x0, y0 = t[0] * TS + E0, t[1] * TS + N0; m = 8; g = AL.level(F.fill_nan(ras_window('gnd', x0 - m, y0 - m, x0 + TS + m, y0 + TS + m)).astype(np.float32), x0 - m - E0, y0 + TS + m - N0); fb = cv2.resize(foot.astype(np.float32), (g.shape[1], g.shape[0]), interpolation=cv2.INTER_AREA) if foot is not None else np.zeros_like(g); in_b = fb > .95; s = smooth_ground(g, in_b); wt = (~in_b).astype(np.float32); lo = cv2.GaussianBlur(s * wt, (0, 0), 6) / np.maximum(cv2.GaussianBlur(wt, (0, 0), 6), 1e-3); s = np.where(cv2.erode(in_b.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0, np.where(wt.sum() > 0, lo, s) - .1, s)
     n = 257; k = np.arange(n) / (n - 1) * TS; X, Y = np.meshgrid(k, k); smp = lambda X, Y: cv2.remap(s.astype(np.float32), ((X + m) / .5 - .5).astype(np.float32), ((TS + m - Y) / .5 - .5).astype(np.float32), cv2.INTER_LINEAR) - H0
     z, _, _ = CV.shape_ground(X + t[0] * TS, Y + t[1] * TS, smp(X, Y)); z = z.astype(np.float32); k1 = np.arange(126.) / 125 * TS; X1, Y1 = np.meshgrid(k1, k1); zp, un, we = CV.shape_ground(X1 + t[0] * TS, Y1 + t[1] * TS, smp(X1, Y1), cut=1.6)       # 走る計算用（壁ぎわは下の段の高さ）
     P, I = M.rtin(z, .05); V = np.c_[P * TS / (n - 1), z[P[:, 1], P[:, 0]]]; G = Geo(); KR = near_ground(kerb_runs(t), lambda a, b: CV.shape_ground(a[None] + t[0] * TS, b[None] + t[1] * TS, smp(a[None], b[None]))[0][0])
@@ -397,7 +407,7 @@ def mat_tile(t):
     import mater
     X, Y = int((t[0] * TS + E0) // 250) * 250, int((t[1] * TS + N0) // 250) * 250; a = mater.get(X, Y)
     if a is None: return None
-    j = int(round((t[0] * TS + E0 - X) / TS)); i = 1 - int(round((t[1] * TS + N0 - Y) / TS)); return a[i * 500:(i + 1) * 500, j * 500:(j + 1) * 500]
+    j = int(round((t[0] * TS + E0 - X) / TS)); i = 1 - int(round((t[1] * TS + N0 - Y) / TS)); return AL.mat(a[i * 500:(i + 1) * 500, j * 500:(j + 1) * 500], t[0] * TS, (t[1] + 1) * TS)
 
 def surf(t):
     """路面の種類（1 m の格子、行 0 = 北。0 不明 1 車道 2 歩道・広場 3 土・草）"""
@@ -411,7 +421,22 @@ def top_tex(t, B):
     a = flat_top(a, f); c = int(round(m * TOP / TS)); r = a[c:c + TOP, c:c + TOP]; g = gnd_tile(t)
     if g is None: return r
     # 屋根は建物の外形の中だけ。その外は、影と車を消した地面
-    k2 = cv2.dilate(f, np.ones((3, 3), np.uint8))[c:c + TOP, c:c + TOP].astype(np.float32); k2 = cv2.GaussianBlur(k2, (0, 0), .7)[..., None]; g = grade(g); return (r * k2 + g * (1 - k2)).astype(np.uint8)
+    k2 = cv2.dilate(f, np.ones((3, 3), np.uint8))[c:c + TOP, c:c + TOP].astype(np.float32); k2 = cv2.GaussianBlur(k2, (0, 0), .7)[..., None]; g = grade(g); g = kerb_clean(np.clip(g, 0, 255).astype(np.uint8), t); g = AL.paint(np.clip(g, 0, 255).astype(np.uint8), t[0] * TS, (t[1] + 1) * TS, TS / TOP); return (r * k2 + g * (1 - k2)).astype(np.uint8)
+
+def kerb_clean(g, t):
+    """写真の縁石の白い帯が、立体の縁石のわきに二重に見えるのを消す。線にそって 2 m 以上続く明るい帯だけを、すぐ外側の路面で置きかえる（横断歩道のしまは残す）"""
+    R = kerb_runs(t); n = g.shape[0]; r = TS / n
+    if not R: return g
+    S = []; W = []; ts = np.arange(-.96, .961, .06); L = np.log(g.astype(np.float32).mean(-1) + 6); sat = (g.max(-1).astype(np.float32) - g.min(-1)) / (g.max(-1).astype(np.float32) + 6); L = np.where(sat < .30, L, L - .5 * (sat - .30))
+    from scipy.ndimage import percentile_filter, distance_transform_edt as edt
+    for P, N, _, _ in R:
+        d = np.r_[0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]
+        if d[-1] < 1.5: continue
+        u = np.arange(0, d[-1], .12); f = lambda a: np.interp(u, d, a); p = np.c_[f(P[:, 0]), f(P[:, 1])]; q = np.c_[f(N[:, 0]), f(N[:, 1])]; q /= np.maximum(np.hypot(*q.T), 1e-6)[:, None]; X = p[:, :1] + q[:, :1] * ts; Y = p[:, 1:] + q[:, 1:] * ts; v = cv2.remap(L, (X / r - .5).astype(np.float32), ((TS - Y) / r - .5).astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE); lo, hi = v[:, ts < -.50], v[:, ts > .50]; k = lambda a: cv2.blur(np.median(a, 1).astype(np.float32)[:, None], (1, 9)); e = np.where(ts < 0, k(lo), k(hi)); m = percentile_filter(v, 30, size=(min(19, len(u) | 1), 1)); w = np.clip((m - e - .06) / .08, 0, 1) * (np.abs(ts) < .5); w = np.maximum(w, np.maximum(np.roll(w, 1, 1), np.roll(w, -1, 1)) * .9); S.append(np.c_[p, q]); W.append(w)
+    if not S: return g
+    S = np.concatenate(S); W = np.concatenate(W).astype(np.float32)
+    if W.max() < .2: return g
+    h = n // 2; I = np.full((h, h), -1, np.int32); j, i = np.clip((S[:, 0] / TS * h).astype(int), 0, h - 1), np.clip(((TS - S[:, 1]) / TS * h).astype(int), 0, h - 1); I[i, j] = np.arange(len(S)); ds, (a, b) = edt(I < 0, return_indices=True); near = cv2.resize((ds * TS / h < .75).astype(np.uint8), (n, n), interpolation=cv2.INTER_NEAREST) > 0; yy, xx = np.nonzero(near); k = I[a, b][yy // 2, xx // 2]; x, y = (xx + .5) * r, TS - (yy + .5) * r; q = S[k]; t_ = (x - q[:, 0]) * q[:, 2] + (y - q[:, 1]) * q[:, 3]; e = np.clip((t_ + .96) / .06, 0, len(ts) - 1.001); m = e.astype(int); e = e - m; w = (W[k, m] * (1 - e) + W[k, m + 1] * e) * (np.abs(t_) < .5); t2 = np.sign(t_) * (.98 - np.minimum(np.abs(t_), .49)); mx, my = np.meshgrid(np.arange(n, dtype=np.float32), np.arange(n, dtype=np.float32)); mx[yy, xx] = (x + q[:, 2] * (t2 - t_)) / r - .5; my[yy, xx] = (TS - y - q[:, 3] * (t2 - t_)) / r - .5; A = np.zeros((n, n, 1), np.float32); A[yy, xx, 0] = w; o = np.clip(g * (1 - A) + cv2.remap(g, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE) * A, 0, 255).astype(np.uint8); return o
 
 def grade(g):
     """地面の絵の調子を整える（航空写真のうすいもやを取り、日なたの明るさにする）"""
@@ -432,6 +457,9 @@ def trees(t):
     if not os.path.exists(p): return []
     r = []; J = json.load(open(p)); q = f'{OUT}/prop/{X}_{Y}.json'; V = json.load(open(q)).get('tree') if os.path.exists(q) else None        # V: 写真での確かめ（votes.py）
     if V is None or len(V) != len(J): V = [1] * len(J)
+    import trees as TR; EG = TR.evergreen([q[1] for q in J], [q[2] for q in J]) if J else []
+    for q, e in zip(J, EG):
+        if e and q[0] in (1, 2): q[0] = 8                                                    # つやのある濃い緑の常緑樹
     for (k, x, y, z, h, d, vs, lo, D, ids, c), v in zip(J, V):
         if v == 0 or not (x0 <= x < x0 + TS and y0 <= y < y0 + TS): continue
         if v != 1:                                                                            # 下の方の葉（実は人や車だった点）を落とす
