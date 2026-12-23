@@ -495,6 +495,8 @@ def sides(bx):
                     zu, zv, zm = _bil(b, [u[0], v[0], m[0]], [u[1], v[1], m[1]]); h = min(zm - samp(G, *(m + n * d + O), a, .5) for d in (.9, 1.5))
                     if h < .75:                                                    # 橋のたもと: 床の下の土どめの壁（内側の面）
                         lo, lv = _bil(b, [u[0] - n[0] * .7, v[0] - n[0] * .7], [u[1] - n[1] * .7, v[1] - n[1] * .7], 'under')
+                        if not np.isfinite([lo, lv]).any(): continue
+                        lo, lv = (lo if np.isfinite(lo) else lv), (lv if np.isfinite(lv) else lo)
                         if ar is None and min(zu - lo, zv - lv) > 1.2: i = n * -.12; R.append((np.array([[*(v + i), lv - .4], [*(u + i), lo - .4], [*(u + i), zu - .02], [*(v + i), zv - .02]]), [s0, s1], [0, zm - lo], 100))
                         continue
                     if ar is not None and AR.covered(ar, m):                       # 穴のある壁（arches.py）が、床のふちも胸壁も受け持つ

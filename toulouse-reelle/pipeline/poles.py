@@ -159,6 +159,26 @@ def style(x, y, H, tn, w):
     if b: return b[1]
     return 0 if H >= 5.7 else 4 if w > .275 or tn == 0 and w > .24 else 10             # 低い灯: 太い柱は上が光るガラスの筒、細い柱はさかさの円すいの灯
 
+WST = None
+def wallstyle(x, y, k):
+    """壁付けの街灯: 1 ランタン / 5 今の板の灯。通りごとに写真を見て決めた手本（lampwall.json: [x, y, 種類, 届く距離]）、なければ k"""
+    global WST
+    if WST is None: f = os.path.dirname(os.path.abspath(__file__)) + '/lampwall.json'; WST = np.float64(json.load(open(f))) if os.path.exists(f) else np.zeros((0, 4))
+    d = np.hypot(WST[:, 0] - x, WST[:, 1] - y); d[d > WST[:, 3]] = 1e9
+    return int(WST[d.argmin(), 2]) if len(d) and d.min() < 1e8 else k
+
+def vote(L):
+    """低い灯（4 光る筒 / 10 さかさの円すい）: 同じ通りには同じ形が並ぶので、近くの灯と多数決で決め、高さも合わせる"""
+    if len(L) < 3: return
+    P = np.float64([q[:2] for q in L]); W = np.exp(-np.hypot(*(P[:, None] - P[None]).transpose(2, 0, 1)) / 30.); np.fill_diagonal(W, .8)
+    for _ in range(4):
+        t = np.array([1. if q[6] == 10 else -1. for q in L]); v = W @ t
+        for q, a in zip(L, v): q[6] = 10 if a > 0 else 4
+    H = np.array([q[3] for q in L]); t = np.array([q[6] for q in L])
+    for i, q in enumerate(L):
+        k = np.flatnonzero((t == t[i]) & (W[i] > .13))
+        if len(k) >= 3: q[3] = round(float(np.clip(np.percentile(H[k], 65), 3.8, 5.0)), 2)      # 葉にかくれると低く測られる
+
 def run(a):
     X, Y = a; p = f'{OUT}/pole/{X}_{Y}.json'; t = time.time()
     if os.path.exists(p): return a, 0

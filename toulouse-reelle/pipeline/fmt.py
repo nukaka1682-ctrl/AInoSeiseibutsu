@@ -10,6 +10,7 @@ AL = np.frombuffer(b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456
 def enc(a):
     x = np.asarray(a, np.int64).ravel()
     if not len(x): return ''
+    if np.abs(x).max() >> 40 or x.min() < -1 << 40: raise ValueError('大きすぎる数（nan?）')      # 終わらなくなるのを防ぐ
     z = np.where(x < 0, (-x << 1) | 1, x << 1); n = np.ones(len(z), np.int64); t = z >> 5
     while t.any(): n += t > 0; t >>= 5
     p = np.r_[0, np.cumsum(n)]; o = np.empty(p[-1], np.uint8)

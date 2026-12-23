@@ -23,6 +23,7 @@ def pts(name, fn):
         _C[name] = np.load(p)
     return _C[name]
 def feats(f): J = json.load(open(f'{RAW}/vec/{f}.json')); return J['features'] if isinstance(J, dict) else J
+CROS = lambda x, y: math.hypot(x - E0 + 190, y - N0 - 15) < 175 or math.hypot(x - PONT_NEUF[0], y - PONT_NEUF[1]) < 190      # 上が曲がった古い街灯（クロス）が並ぶ所: ポン・ヌフ、クール・ディヨン、レピュブリック通りの入口
 def lamps(): return pts('lamp', lambda: [c[:2] for f in feats('city_points-lumineux') if f['geometry'] for c in (f['geometry']['coordinates'] if f['geometry']['type'] == 'MultiPoint' else [f['geometry']['coordinates']])])
 KIND = ['bench', 'waste_basket', 'bus_stop', 'bicycle_parking', 'bicycle_rental', 'post_box', 'fire_hydrant', 'recycling', 'traffic_signals', 'subway_entrance', 'poster_box', 'fountain', 'drinking_water', 'vending_machine', 'telephone', 'picnic_table', 'street_cabinet', 'cafe', 'crossing', 'toilets']
 def osm():
@@ -212,7 +213,7 @@ def cell(X, Y, V=None):
                 if nz >= 3 and (pole is None or sc > pole[0]): pole = (sc, *np.median(P[q, :2], 0))
             if pole and pole[0] < .8: pole = None
         if len(j) >= 3 and (pole or w > 4.5):
-            if nv >= 2: continue
+            if nv >= 2 or old.contains(shapely.Point(x, y)) and not CROS(x, y) and not (pole and w > 2.): continue      # 教会や建物を照らす灯を、柱にしない
             top = np.percentile(h[j], 96); hd = j[h[j] > top - .7]; c = np.median(P[hd, :2], 0); b = np.float64(pole[1:]) if pole else np.float64((x, y)); d = c - b; d = d if .35 < np.hypot(*d) < 3.2 else d * 0; out['lamp'].append([round(float(b[0]), 2), round(float(b[1]), 2), round(gz1(*b), 2), round(float(top), 2), round(float(d[0]), 2), round(float(d[1]), 2), 0, 0])
         elif w < 4.5:
             r0, c0 = int((Y + 250 + m - y) / .25), int((x - X + m) / .25); iy, ix = np.gradient(cv2.GaussianBlur((dr if dr[int(np.clip(r0, 0, dr.shape[0] - 1)), int(np.clip(c0, 0, dr.shape[1] - 1))] < 4.6 else dw).astype(np.float32), (0, 0), 1.5)[max(0, r0 - 3):r0 + 4, max(0, c0 - 3):c0 + 4]); a = np.arctan2(-iy.mean(), ix.mean()); hh = float(np.clip(np.median(h[j]), 3.6, 8.)) if len(j) >= 3 else 5.2; ar = float(np.clip(w, .5, 2.2)); bx, by = x - np.cos(a) * w, y - np.sin(a) * w; out['lamp'].append([round(float(bx), 2), round(float(by), 2), round(z, 2), round(hh, 2), round(ar, 2), 0, 1, round(float(np.degrees(a)), 1)])
@@ -227,9 +228,9 @@ def cell(X, Y, V=None):
         o_ = old.contains(shapely.Point(q[0], q[1]))
         if q[6] == 0:
             if np.hypot(q[4], q[5]) < .3 and RT is not None and q[3] > 5.6: d, i = RT.query(q[:2]); v = RD[i, :2] - q[:2]; v = v / max(d, .1) * .9 if d > .5 else v * 0; q[4], q[5] = round(float(v[0]), 2), round(float(v[1]), 2)      # 腕は車道の側へ
-            q[6] = (3 if q[3] > 6.4 else 4) if o_ else 0
+            q[6] = 3 if o_ and q[3] > 6.4 and CROS(*q[:2]) else PO.style(q[0] - E0, q[1] - N0, q[3], 1, 0) if q[3] >= 5.7 or not o_ else 4
             if q[6] == 3 and onb(*q[:2]) and np.hypot(q[0] - PONT_NEUF[0], q[1] - PONT_NEUF[1]) < 190: q[7] = 1; q[3] = max(q[3], 8.6) if q[3] < 11 else 9.
-        elif q[6] == 1 and not oldw.contains(shapely.Point(q[0], q[1])): q[6] = 5
+        elif q[6] == 1: q[6] = PO.wallstyle(q[0] - E0, q[1] - N0, 1 if oldw.contains(shapely.Point(q[0], q[1])) else 5)
     import signs as SI; MV = SI.moved(X, Y)
     out['lamp'] = G + L1; out['mast'] = []; out['item2'] = []
     for k, q in enumerate(Q_):                                                               # 写真で見つけた柱: 街灯・信号・標識
@@ -242,6 +243,7 @@ def cell(X, Y, V=None):
         elif ro == 'light': out['item2'].append(['traffic_signals', round(x, 2), round(y, 2), round(z, 2), round(float(az))])
         else: out['mast'].append([round(x, 2), round(y, 2), round(z, 2), round(min(H, 9.), 2), tn])
     if V is not None: out['lamp'] = [q for q in out['lamp'] if len(q) > 8 or not any(np.hypot(q[0] - p[0], q[1] - p[1]) < 3. for p in out['lamp'] if len(p) > 8) or q[6] in (1, 5)]
+    PO.vote([q for q in out['lamp'] if len(q) > 8 and q[6] in (4, 10)])
     # ---- 車止め: 写真で見つけた杭（posts.py）。写真が使えない所は、LiDAR のごく小さく低い塊が列になっているもの
     C = []; import posts as PS; PH = os.path.exists(f'{OUT}/post/{X}_{Y}.json') and V is not None
     for c in label((h > .22) & (h < 1.6) & ~used, 0):

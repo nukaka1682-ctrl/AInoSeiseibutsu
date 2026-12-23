@@ -20,8 +20,10 @@ def wall_gain(low, ok, hlow, target=None, c=.38, cc=.45, keep=.5):
     # 足元（店）の帯は、すぐ上の壁の明るさを基準にする（黒い店構えを灰色にしない）
     if hlow > 2 and h - hlow > 6: y = h - hlow - int(.4 * DT); ref = cv2.GaussianBlur(M[max(0, y - int(1.2 * DT)):y + 1].mean(0, keepdims=True), (0, 0), 1.0 * DT, borderType=cv2.BORDER_REPLICATE); t = np.clip((np.arange(h) - y) / (.8 * DT), 0, 1)[:, None, None] * .8; M = M * (1 - t) + ref * t
     MY = M.mean(-1); W = ok * (np.arange(h) < h - hlow)[:, None] if h - hlow > 6 else ok; v = MY[W > .5] if (W > .5).sum() > 20 else MY.ravel(); mr = float(np.median(v)); ch = np.array([np.median((M[..., j] - MY)[W > .5]) if (W > .5).sum() > 20 else np.median(M[..., j] - MY) for j in range(3)])
-    # 明るさ: 局所の差を c 倍に縮める。色み: 平均へ cc だけ寄せる
-    g = -(1 - c) * (MY - mr); G = g[..., None] - (1 - cc) * ((M - MY[..., None]) - ch)
+    # 明るさと色みの差を「光の違い（日なた = 明るく暖かい / 日かげ = 暗く青い）」と「材料の違い（塗り分け・板の色）」に分け、光の違いだけを消す
+    g = MY - mr; d = (M - MY[..., None]) - ch; p = (d[..., 2] - d[..., 0]) * .70711; q = (2 * d[..., 1] - d[..., 0] - d[..., 2]) * .40825
+    pl = np.clip(p, np.minimum(0, .35 * g) - .05, np.maximum(0, .35 * g) + .05); t = np.clip((np.hypot(q, p - pl) - .07) / .14, 0, 1); mt = cv2.GaussianBlur(t * t * (3 - 2 * t), (0, 0), .25 * DT)
+    G = (-(1 - (c + (.62 - c) * mt)) * g)[..., None] - (1 - cc) * (pl[..., None] * np.array([-.70711, 0, .70711]) * mt[..., None] + d * (1 - mt[..., None]))
     if target is not None: G = G + (1 - keep) * (target - mr)
     return np.clip(G, -1.3, 1.3), mr, ch
 
