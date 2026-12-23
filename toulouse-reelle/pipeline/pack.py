@@ -344,9 +344,14 @@ def trees(t):
     """タイルの木（trees.py の出力）。位置は cm"""
     X = int((t[0] * TS + E0) // 250 * 250); Y = int((t[1] * TS + N0) // 250 * 250); p = f'{OUT}/tree/{X}_{Y}.json'; x0, y0 = t[0] * TS + E0, t[1] * TS + N0
     if not os.path.exists(p): return []
-    r = []
-    for k, x, y, z, h, d, vs, lo, D, ids, c in json.load(open(p)):
-        if not (x0 <= x < x0 + TS and y0 <= y < y0 + TS): continue
+    r = []; J = json.load(open(p)); q = f'{OUT}/prop/{X}_{Y}.json'; V = json.load(open(q)).get('tree') if os.path.exists(q) else None        # V: 写真での確かめ（votes.py）
+    if V is None or len(V) != len(J): V = [1] * len(J)
+    for (k, x, y, z, h, d, vs, lo, D, ids, c), v in zip(J, V):
+        if v == 0 or not (x0 <= x < x0 + TS and y0 <= y < y0 + TS): continue
+        if v != 1:                                                                            # 下の方の葉（実は人や車だった点）を落とす
+            import votes, trees as TR; i = votes.unvox([k, x, y, z, h, d, vs, lo, D, ids])[0]; m = max(0, math.ceil((z + v) / (vs / 100) - lo[2] - .5)) * D[0] * D[1]; i = i[i >= m]
+            if len(i) < 8: continue
+            ids = TR.vint(np.diff(i, prepend=0))
         r.append([k, round((x - x0) * 100), round((y - y0) * 100), round((z - H0) * 100), round(h * 10), d, vs, [round(lo[0] * vs - x0 * 100), round(lo[1] * vs - y0 * 100), round(lo[2] * vs - H0 * 100)], D, ids, c])
     return r
 

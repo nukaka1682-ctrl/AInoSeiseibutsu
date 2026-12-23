@@ -245,7 +245,7 @@ def cell(X, Y):
 def run(a):
     X, Y = a; p = f'{OUT}/prop/{X}_{Y}.json'
     if os.path.exists(p): return a, 0
-    t = time.time(); o = cell(X, Y); json.dump(o, open(p + '.tmp', 'w'), separators=(',', ':')); os.replace(p + '.tmp', p); return a, {k: len(v) for k, v in o.items()}, round(time.time() - t, 1)
+    import votes; f = f'{OUT}/gnd/{X}_{Y}_c.png'; t = time.time(); o = cell(X, Y); o = votes.check(X, Y, o, cv2.imread(f, -1) if os.path.exists(f) else None); json.dump(o, open(p + '.tmp', 'w'), separators=(',', ':')); os.replace(p + '.tmp', p); return a, {k: len(v) for k, v in o.items()}, round(time.time() - t, 1)
 
 if __name__ == '__main__':
     from multiprocessing import Pool

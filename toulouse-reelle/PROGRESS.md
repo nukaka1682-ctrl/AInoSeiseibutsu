@@ -43,7 +43,9 @@
 8. `cars.py data 並列 枚数` → `cars.py roof 並列` → `cars.py train 1300` … 航空写真に写り込んだ車・人・屋根を見分ける小さな学習器（手本は自動。結果は `out/car/net.onnx`）
 9. **升目（250 m）ごとの本番** `run_cells.py pre 並列 E N R`（木 `trees.py`・護岸と橋 `civil.py`・影）→ `run_cells.py main 並列 E N R [出力]`
    （地面 `ground.py` → 小物 `props.py` → 壁 `charts.py`+`facades_run.py` → 書き出し `pack.py`）。出力がある段は飛ばすので、途中から再開できる。やり直すときは、その升目の出力を消す
-   - `pontneuf.py` = ポン・ヌフ専用の形、`ruin.py` = Hôtel-Dieu の横の昔の橋の遺構
+   - `pontneuf.py` = ポン・ヌフ専用の形、`pontneuf_side.py make N S` = その側面の絵（写真 31 枚を重ねる）、`ruin.py` = Hôtel-Dieu の横の昔の橋の遺構
+   - 書き出しの形式は `fmt.py`（250 m の升 `cI_J.json/.webp`、125 m のタイル `ti_j.webp`、遠景 `fI_J.json`、`fmt.py index <場所> <R>` で index.json）
+   - `site.py build <データ> <出力> <R>` = 公開用フォルダ、`site.py plan <出力>` = 1 回 256 個・60 MB までの送る順の一覧
 10. `far.py 並列 <タイルの場所>`（500 m 四方の遠景）、`horizon.py <出力>`（20 km 四方の地平線）、`gamedata.py R <出力>`（道・名所・地図の絵）、`compare.py set R <出力>`（本物と見比べる写真）、`tools: mkindex`（index.json）
 11. `web/` … ゲーム本体。`web/index.html?data=<タイルの場所>`。`&v=x,y,高さ,方位,上下` で決まった場所からの眺め（点検用）
 
@@ -63,7 +65,10 @@
 - Mosaic X（車）の方位は最初から Lambert-93 の格子北が基準（+1.128° の補正は GoPro だけ）。
 - 建物の外形は地籍（cadastre）が点群と最もよく合う（ずれの中央値 0、p50 0.25 m）。
 - 復元した屋根と点群の差: 中央値 −1.6 cm、MAD 4.4 cm。
-- 車のカメラの高さは地面から約 2.8 m。GNSS の誤差は最大 1.8 m ほどあり、スカイラインで補正する。
+- **車のカメラ（Mosaic X）の高さは地面から 2.29 m**（2.8 m ではない。`tools/hcal.py`・`hsky.py` で確認）、GoPro は約 1.88 m。GNSS の誤差は最大 1.8 m ほどあり、スカイラインで補正する。この高さで写真の姿勢をすべて計算し直した（2026-12-23）。
+- 航空写真は 2 種類の年代がある: PCRS 5 cm は古い道の形、HR 20 cm は新しい道の形。`ground.py` は両方を比べて、変わった所は新しい方と 360° 写真を信じる。
+- Mosaic X の時刻は正確な UTC。日なたと日かげの明るさの比（対数）は B .45 / G .55 / R .64。
+- ポン・ヌフ: 軸の向き (.97459, .22400)、軒は 2 段（床から −.03 / −.30 / −.55 m）、東の端は川岸の通りへ向かって外へ広がる。側面の写真は 2026-05-07 の GoPro（`pontneuf_side.json` に姿勢と輪かく）。
 
 ## 状態（2026-12-23 12:20 UTC）
 

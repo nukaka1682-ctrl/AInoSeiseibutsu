@@ -242,6 +242,41 @@ def fill_holes(img, guide, hole, src, gw=2., levels=5, iters=4, seed=7):
     if _so is None: _so = ctypes.CDLL(os.path.dirname(os.path.abspath(__file__)) + '/native/fill.so'); _so.fill.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_float, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]; _so.fill.restype = None
     h, w = hole.shape; I = np.ascontiguousarray(img, np.float32); Q = np.ascontiguousarray(guide, np.float32); H, S = np.ascontiguousarray(hole, np.uint8), np.ascontiguousarray(src, np.uint8); nn = np.full((h, w), -1, np.int32); o = np.empty_like(I); _so.fill(w, h, I.ctypes.data, Q.ctypes.data, gw, H.ctypes.data, S.ctypes.data, levels, iters, nn.ctypes.data, o.ctypes.data, seed); return nn, o
 
+def clean(im, ft, cl, ap=None, dbg=None):
+    """仕上げの直し: 舗装にはありえない色むら（青緑）を周りの色に、壁ぎわの白飛び・車や日がさの残りを周りの舗装で埋める。
+    im: 4096² の絵、ft: 建物（どの大きさでもよい）、cl: 種類 1 車道 2 歩道 3 土、ap: 影を直した度合い (2048²)"""
+    hf = NH // 2; r = 250 / hf; lg = lambda a: np.log(a.astype(np.float32) + 6); half = lg(cv2.resize(im, (hf, hf), interpolation=cv2.INTER_AREA)); nn_ = lambda a: cv2.resize(a.astype(np.uint8), (hf, hf), interpolation=cv2.INTER_NEAREST); f = nn_(ft) > 0; c = nn_(cl); v = ~f & (half.mean(-1) > 2.2); el = lambda k: cv2.getStructuringElement(2, (k, k)); op = lambda m, k: cv2.morphologyEx(m.astype(np.uint8), cv2.MORPH_OPEN, el(k)) > 0
+    # 周りの舗装の色（種類ごとに、外れた所を弱めながら平均）
+    q = 4; h4 = cv2.resize(half, (hf // q, hf // q), interpolation=cv2.INTER_AREA); bg = np.zeros_like(h4); bw = np.zeros(h4.shape[:2], np.float32); c4 = cv2.resize(c, (hf // q, hf // q), interpolation=cv2.INTER_NEAREST); v4 = cv2.resize(v.astype(np.float32), (hf // q, hf // q), interpolation=cv2.INTER_AREA)
+    for k in (1, 2, 3):
+        w = v4 * (c4 == k); m = None
+        if w.sum() < 30: continue
+        for s in (24., 12., 12.): u = w / (1 + (np.abs(h4 - m).max(-1) / .16) ** 2) ** 2 if m is not None else w; m, e = nblur(h4, u + 1e-6 * w + 1e-9, s / (r * q) / 2)
+        t = (c4 == k); bg[t] = m[t]
+    n = ~np.isin(c4, (1, 2, 3)); bg[n] = nblur(h4, v4 + 1e-6, 10.)[0][n]; bg = cv2.resize(cv2.GaussianBlur(bg, (0, 0), 1.), (hf, hf), interpolation=cv2.INTER_LINEAR); d = half - bg; dl = d.mean(-1); pv = v & (c < 3)
+    # 青緑・紫の色むら: 模様は残して、色だけ周りに合わせる（青い標示・緑の自転車道は残す）
+    sm = nblur(half, v.astype(np.float32) + 1e-4, 2.5)[0]; g = lambda a: (a[..., 2] - a[..., 1], a[..., 0] - a[..., 1]); (r1, b1), (r0, b0) = g(sm), g(bg); st = lambda x, a, b: np.clip((x - a) / (b - a), 0, 1); teal = st(np.minimum(r0, .02) - r1, .05, .12) * st(b1 - np.maximum(b0, -.10), .0, .06) * (1 - st(b1, .22, .34)); pur = st(b1 - b0, .10, .18) * st(r1 - r0, -.04, .02) * st(.42 - b1, 0, .1); t = np.maximum(teal, pur) * pv; t = np.clip(gb(cv2.dilate(t.astype(np.float32), el(5)), 3.) * 1.4, 0, 1)
+    lo = nblur(d, v.astype(np.float32) + 1e-4, 5.)[0]; ll = lo.mean(-1, keepdims=True); s1 = cv2.GaussianBlur(dl, (0, 0), 1.2); wm = cv2.GaussianBlur(d[..., 2] - d[..., 0], (0, 0), 1.2); ov = np.zeros((hf, hf), np.float32)
+    if ap is not None:                                                                     # 計算した影と本当の影のずれ: 日なたなのに明るくした所（白く黄色い）、日かげなのに直していない所（暗く青い）
+        a_ = cv2.GaussianBlur(ap, (0, 0), 1.); grow = lambda a, b: (lambda n, l: np.isin(l, np.unique(l[a & (l > 0)])))(*cv2.connectedComponents((a | b).astype(np.uint8), connectivity=4)) & (cv2.dilate(a.astype(np.uint8), el(25)) > 0); up_ = grow(op(pv & (a_ > .35) & (s1 > .16) & (wm > .05), 3), pv & (a_ > .3) & (s1 > .09) & (wm > .025)); dn = grow(op(pv & (a_ < .5) & (s1 < -.20) & (wm < -.05), 5), pv & (a_ < .55) & (s1 < -.12) & (wm < -.02)); ov = cv2.dilate((up_ | dn).astype(np.float32), el(5)) * pv; ov = ov * ((up_ | dn) | (np.abs(s1) > .08))
+    fo = -nblur(d, ov + 1e-6, 2.2)[0] * np.clip(cv2.GaussianBlur(ov, (0, 0), .7) * 1.3, 0, 1)[..., None]; fix = -((lo - ll) + (ll - np.clip(ll, -.10, .10))) * t[..., None] * (1 - ov[..., None]) + fo
+    if ap is not None:                                                                     # 木かげを直した所に残る青緑: 舗装の赤みを、日なたの舗装の下限まで戻す
+        rl = nblur(sm[..., 2] - sm[..., 1], pv.astype(np.float32) + 1e-5, 6.)[0]; bl = nblur(sm[..., 0] - sm[..., 1], pv.astype(np.float32) + 1e-5, 6.)[0]; nd = np.clip(.022 - rl, 0, .14) * np.clip(cv2.GaussianBlur(ap, (0, 0), 3.) * 1.5 - .2, 0, 1) * np.clip((bl + .19) / .06, 0, 1) * cv2.GaussianBlur(pv.astype(np.float32), (0, 0), 1.); fix = fix + np.stack([-.15 * nd, -.4 * nd, .6 * nd], -1).astype(np.float32)
+    d = d + fo; dl = d.mean(-1)
+    # 埋める所: 壁ぎわの白飛び、黒いかたまり、白いかたまり、色のついたかたまり
+    dt = cv2.distanceTransform((~f).astype(np.uint8), cv2.DIST_L2, 5) * r; wm = d[..., 2] - d[..., 0]; s1 = cv2.GaussianBlur(dl, (0, 0), 1.2); ch = np.abs(d - dl[..., None]).max(-1); sc = cv2.GaussianBlur(ch, (0, 0), 1.5)
+    fr = pv & (dt < 2.0) & (s1 > .26) & ((wm > .02) | (s1 > .5)); fr = cv2.dilate((op(fr, 3) & pv).astype(np.uint8), el(7)) > 0
+    def blobs(m, k, a1, a0=.25):
+        m = op(m & pv, k); nl, lb, S, _ = cv2.connectedComponentsWithStats(m.astype(np.uint8), connectivity=8); a = S[:, 4] * r * r; ok = (a > a0) & (a < a1); ok[0] = False; return ok[lb]
+    dark = blobs(s1 < -.42, 5, 18.); bright = blobs(s1 > .55, 9, 16.) & ~(cv2.blur((s1 > .3).astype(np.float32), (41, 41)) > .5); col = blobs((sc > .17) & ~(cv2.dilate((b1 - r1 > .34).astype(np.uint8), el(9)) > 0) & ~((r1 < r0 - .02) & (b1 < b0)), 7, 16., .5); hole = (cv2.dilate((dark | bright | col).astype(np.uint8), el(7)) > 0) | fr; hole &= v & ~(cv2.GaussianBlur(((r1 < r0 - .05) & (b1 < b0 - .03)).astype(np.float32), (0, 0), 12.) > .45); src = pv & ~(cv2.dilate(hole.astype(np.uint8), el(5)) > 0) & (t < .1) & (np.abs(s1) < .3); I = half + fix
+    if dbg is not None: dbg.update(hole=hole, t=t, dark=dark, bright=bright, col=col, fr=fr, bg=bg, half=half, ov=ov)
+    nn = fill_holes(I, bg, hole, src)[0] if hole.any() and src.sum() > 2000 else np.full((hf, hf), -1); o = im.copy(); mk = cv2.GaussianBlur((nn >= 0).astype(np.float32), (0, 0), 1.); up = lambda a, e0, e1: cv2.warpAffine(a.astype(np.float32), np.float32([[.5, 0, -.25], [0, .5, (e0 + .5) * .5 - .5]]), (NH, e1 - e0), flags=17, borderMode=cv2.BORDER_REPLICATE)
+    for e0 in range(0, NH, 512):
+        e1 = min(NH, e0 + 512); L = lg(im[e0:e1]) + up(fix, e0, e1); ys, xs = np.mgrid[e0:e1, 0:NH]; q_ = nn[ys // 2, xs // 2]; k = q_ >= 0
+        if k.any(): sy, sx = (q_ // hf * 2 + ys % 2)[k], (q_ % hf * 2 + xs % 2)[k]; b_ = up(bg, e0, e1); u = L.copy(); u[k] = lg(im[sy, sx]) + fix[sy // 2, sx // 2] - bg[sy // 2, sx // 2] + b_[k]; w = up(mk, e0, e1)[..., None]; w = np.where(k[..., None], np.maximum(w, .85), 0); L = L * (1 - w) + u * w
+        o[e0:e1] = np.clip(np.exp(L) - 6, 0, 255)
+    return o
+
 def cell(X, Y, n, dbg=None):
     p_ = f'{GD}/{X}_{Y}'; os.makedirs(GD, exist_ok=True)
     if os.path.exists(p_ + '.webp') and dbg is None: print('skip', X, Y, flush=True); return
@@ -340,7 +375,7 @@ def cell(X, Y, n, dbg=None):
             else: e = np.clip(np.where(wpw[..., None] > .02, lpw - lo_[j], 0), -.6, .6); (gp if j == -2 else gh).__iadd__(e.astype(np.float32))
         t2 = time.time()
         # 本番の細かさ: 選んだ写真を貼る
-        out = np.zeros((NF, NF, 3), np.float32); wo = np.zeros((NF, NF), np.float32); lw = lambda a, a0=0, a1=NF, e0=0, e1=NF, ox=0, oy=0: cv2.warpAffine(a, np.float32([[RH / RL, 0, (a0 + .5) * RH / RL - .5 - ox], [0, RH / RL, (e0 + .5) * RH / RL - .5 - oy]]), (a1 - a0, e1 - e0), flags=17, borderMode=cv2.BORDER_REPLICATE); mkw = lambda a: np.clip((a - .5) * 2.6 + .5, 0, 1) + 1e-4 * (a > .05)
+        out = np.zeros((NF, NF, 3), np.float32); wo = np.zeros((NF, NF), np.float32); oa = np.zeros((NF, NF), np.float32); lw = lambda a, a0=0, a1=NF, e0=0, e1=NF, ox=0, oy=0: cv2.warpAffine(a, np.float32([[RH / RL, 0, (a0 + .5) * RH / RL - .5 - ox], [0, RH / RL, (e0 + .5) * RH / RL - .5 - oy]]), (a1 - a0, e1 - e0), flags=17, borderMode=cv2.BORDER_REPLICATE); mkw = lambda a: np.clip((a - .5) * 2.6 + .5, 0, 1) + 1e-4 * (a > .05)
         BD = [(e, min(NF, e + 420)) for e in range(0, NF, 420)]                               # 大きい絵は、帯に分けて計算する（メモリの節約）
         for j, q, gq in ((-2, p, gp), (-3, h, gh)):
             if not (lab == j).any(): continue
@@ -350,7 +385,7 @@ def cell(X, Y, n, dbg=None):
                 if w.max() <= 0: continue
                 f0, f1 = max(0, e0 - 6), min(NF, e1 + 6); im = np.log(A[f0:f1].astype(np.float32) + 6)
                 if j == -3: im = h2p(im)
-                yb = gb(im.mean(-1), .8)[e0 - f0:e1 - f0]; im = im[e0 - f0:e1 - f0]; u = lb_(q['u']); m = lb_(q['hard']) * (1 - u) + np.clip((lb_(q['AY']) - yb) / lb_(q['gap']), 0, 1) * u; m *= lb_(q['dt'] > -1.8); im = im + m[..., None] * lb_(q['rho']) + lb_(gq); out[e0:e1] += im * w[..., None]; wo[e0:e1] += w
+                yb = gb(im.mean(-1), .8)[e0 - f0:e1 - f0]; im = im[e0 - f0:e1 - f0]; u = lb_(q['u']); m = lb_(q['hard']) * (1 - u) + np.clip((lb_(q['AY']) - yb) / lb_(q['gap']), 0, 1) * u; m *= lb_(q['dt'] > -1.8); im = im + m[..., None] * lb_(q['rho']) + lb_(gq); out[e0:e1] += im * w[..., None]; wo[e0:e1] += w; oa[e0:e1] += m * w
             del A
         jobs = []; wins = []
         for j in np.unique(lab[lab >= 0]):
@@ -359,11 +394,11 @@ def cell(X, Y, n, dbg=None):
             jobs.append((V[j]['i'], V[j]['C'], X - E0 + (a0 - GH) * RH, Y + 250 - N0 - (e0 - GH) * RH, e1 - e0, a1 - a0, V[j]['g'], V[j].get('p'))); wins.append((j, a0, a1, e0, e1))
         for (j, a0, a1, e0, e1), im in zip(wins, pool.imap(hd_piece, jobs, chunksize=2)):
             v = V[j]; w = mkw(lw(gb((lab == j).astype(np.float32), .55), a0, a1, e0, e1)); im = np.log(im.astype(np.float32) + 6); vl = lambda a: lw(a.astype(np.float32), a0, a1, e0, e1, v['c'], v['r0'])
-            if 'm' in v: yb = gb(im.mean(-1), 1.2); u = vl(v['u']); m = vl(v['hard']) * (1 - u) + np.clip((vl(v['AY']) - yb) / vl(v['gap']), 0, 1) * u; m *= vl(v['dt']) > -2.; im = im + m[..., None] * v['rho']
+            if 'm' in v: yb = gb(im.mean(-1), 1.2); u = vl(v['u']); m = vl(v['hard']) * (1 - u) + np.clip((vl(v['AY']) - yb) / vl(v['gap']), 0, 1) * u; m *= vl(v['dt']) > -2.; im = im + m[..., None] * v['rho']; oa[e0:e1, a0:a1] += m * w
             im = im + vl(v['f']); out[e0:e1, a0:a1] += im * w[..., None]; wo[e0:e1, a0:a1] += w
     t3 = time.time(); ok = wo > .02
-    for e0, e1 in BD: out[e0:e1] /= np.maximum(wo[e0:e1], 1e-5)[..., None]
-    del wo
+    for e0, e1 in BD: out[e0:e1] /= np.maximum(wo[e0:e1], 1e-5)[..., None]; oa[e0:e1] /= np.maximum(wo[e0:e1], 1e-5)
+    ap = cv2.resize(oa[GH:GH + NH, GH:GH + NH], (NH // 2, NH // 2), interpolation=cv2.INTER_AREA); del wo, oa
     # どれにも写っていない所: まわりの舗装から写し取る（12 cm で探し、6 cm の絵を写す）
     hf = NF // 2; half = cv2.resize(out, (hf, hf), interpolation=cv2.INTER_AREA); lb = cv2.resize(lab.astype(np.float32), (hf, hf), interpolation=cv2.INTER_NEAREST).astype(int); f2 = cv2.resize(ft.astype(np.uint8), (hf, hf), interpolation=cv2.INTER_NEAREST) > 0; ok2 = cv2.resize(ok.astype(np.uint8), (hf, hf), interpolation=cv2.INTER_AREA) > 0; good = ok2 & (lb != -1) & ~f2; lf2 = cv2.resize(lw(RF.astype(np.float32)), (hf, hf), interpolation=cv2.INTER_AREA); rs = (half - lf2).mean(-1); kk = cv2.getStructuringElement(2, (9, 9)); rm = np.where(good, rs, 0).astype(np.float32); dk = cv2.morphologyEx(rm, cv2.MORPH_CLOSE, kk) - rm; pt = cv2.dilate(((rm > .30) & good).astype(np.uint8), cv2.getStructuringElement(2, (11, 11))) > 0; ds = (dk > .30) & (rm < -.27) & good & ~pt; ds = cv2.dilate(ds.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0; good &= ~ds; flat = cv2.blur((np.abs(rm) > .33).astype(np.float32), (9, 9)) < .04; cl = cv2.resize(np.minimum(cu, 9.), (hf, hf), interpolation=cv2.INTER_LINEAR) < 1.7; hole = ~good & ~(cv2.erode(f2.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0); src = good & cl & flat & (cv2.erode((~f2).astype(np.uint8), np.ones((7, 7), np.uint8)) > 0); lf = lw(RF.astype(np.float32))
     if hole.any() and src.sum() > 2000:
@@ -381,14 +416,16 @@ def cell(X, Y, n, dbg=None):
     if not ok.all():                                                                       # まだ空いている所（建物の下など）は、周りの色からなだらかに
         q_ = NF // 4; w_ = cv2.resize(ok.astype(np.float32), (q_, q_), interpolation=cv2.INTER_AREA); l_ = cv2.resize(im, (q_, q_), interpolation=cv2.INTER_AREA).astype(np.float32) / np.maximum(w_, 1e-3)[..., None]; l_ = np.clip(F.pushpull(np.where(w_[..., None] > .05, l_, 0), (w_ > .05).astype(np.float32) * w_), 0, 255).astype(np.uint8)
         for e0, e1 in BD: u_ = cv2.warpAffine(l_, np.float32([[.25, 0, -.375], [0, .25, (e0 + .5) * .25 - .5]]), (NF, e1 - e0), flags=17, borderMode=cv2.BORDER_REPLICATE); k_ = ~ok[e0:e1]; im[e0:e1][k_] = u_[k_]
-    im = im[GH:GH + NH, GH:GH + NH]; cv2.imwrite(p_ + '.tmp.webp', im, [cv2.IMWRITE_WEBP_QUALITY, 92]); os.replace(p_ + '.tmp.webp', p_ + '.webp')
+    im = im[GH:GH + NH, GH:GH + NH]
     # 路面の種類（車道・歩道・土）の多数決と、どの写真を使ったか
     vt = np.zeros((3, N, N), np.float32)
     for v in V:
         for q, l in enumerate((0, 1, 9)): vt[q][v['sg']] += (v['lb'][v['sl']] == l) * v['ok'][v['sl']]
     cl = np.where(vt.sum(0) > .3, vt.argmax(0) + 1, 0).astype(np.uint8)
     if In is not None: cl = classes(X, Y, cl, In, p, h)
-    q = int(MG / RL); cv2.imwrite(p_ + '_c.png', cl[q:-q, q:-q]); cv2.imwrite(p_ + '_s.png', np.where(lab >= 0, 4, lab + 4).astype(np.uint8)[q:-q, q:-q]); fr = ~ft; st = [round(float((lab[fr] == j).mean()), 2) for j in (-2, -3, -1)]
+    q = int(MG / RL); cl = cl[q:-q, q:-q]
+    if os.environ.get('GRAW'): cv2.imwrite(p_ + '_r.webp', im, [cv2.IMWRITE_WEBP_QUALITY, 95]); np.savez_compressed(p_ + '_r.npz', ap=(np.clip(ap, 0, 1) * 255).astype(np.uint8), ft=ft[q:-q, q:-q])
+    im = clean(im, ft[q:-q, q:-q], cl, ap); cv2.imwrite(p_ + '.tmp.webp', im, [cv2.IMWRITE_WEBP_QUALITY, 92]); os.replace(p_ + '.tmp.webp', p_ + '.webp'); cv2.imwrite(p_ + '_c.png', cl); cv2.imwrite(p_ + '_s.png', np.where(lab >= 0, 4, lab + 4).astype(np.uint8)[q:-q, q:-q]); fr = ~ft; st = [round(float((lab[fr] == j).mean()), 2) for j in (-2, -3, -1)]
     # 5 cm 写真にあって、仕上げた路面にない物（車・人・日よけ）の図。B = 差、G = 木や影で分からない所
     lo = np.log(cv2.resize(im, (N - 2 * q, N - 2 * q), interpolation=cv2.INTER_AREA).astype(np.float32) + 6); df = np.abs((p['Lc'] + gp)[q:-q, q:-q] - lo).max(-1); un = (p['can'] | (p['have'] <= 0) | ft)[q:-q, q:-q]; cv2.imwrite(p_ + '_f.png', np.dstack([np.where(un, 0, np.clip(df * 200, 0, 255)), un * 255., (p['m'] * 255)[q:-q, q:-q]]).astype(np.uint8))
     print(X, Y, 'n', nv, 'pcrs/hr/hole', st, 'pano', round(float((lab[fr] >= 0).mean()), 2), 't', round(t1 - t0, 1), round(t2 - t1, 1), round(t3 - t2, 1), round(time.time() - t3, 1), 's MB', round(os.path.getsize(p_ + '.webp') / 1e6, 1), flush=True)
