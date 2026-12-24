@@ -195,6 +195,7 @@ def load(X, Y):
             keep.append((p, hi, sat, kk)); S += float(z.sum()) / q['ppm'] ** 2 * (.4 + min(sat, .6))
         if not keep: continue
         q['poly'] = [k[0] for k in keep]; q['kd'] = ''.join(k[3] for k in keep); hi_ = max(k[1] for k in keep); keep = [(p, hi_, 1.) for p in outline(q, im)]
+        if not keep: continue
         g = float(np.clip(212 / max(k[1] for k in keep), .72, 1.9)); im = np.clip(im.astype(np.float32) * g, 0, 255).astype(np.uint8); n = np.array([np.sin(q['az'] * DR), np.cos(q['az'] * DR)]); r = np.array([-n[1], n[0]]); C = [np.r_[np.array([q['x'], q['y']]) + r * np.mean([a for a, _ in p]), q['z'] + np.mean([b for _, b in p])] for p, *_ in keep]
         R.append(dict(q, im=im, poly=[k[0] for k in keep], C=C, v=q['sc'] * S * (1 if q['nc'] >= .5 else .4)))
     R.sort(key=lambda q: -q['v']); K = []

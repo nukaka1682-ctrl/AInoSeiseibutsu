@@ -49,7 +49,7 @@ STAGE = tuple(os.environ.get('STAGES', 'ground,props,fac,pack').split(','))     
 def goal(tag, X, Y, out):
     return {'ground': f'{OUT}/gnd/{X}_{Y}.webp', 'props': f'{OUT}/prop/{X}_{Y}.json', 'fac': f'{OUT}/fac/{X}_{Y}.done', 'pack': f'{out}/c{int((X - E0) // 125) >> 1}_{int((Y - N0) // 125) >> 1}.json'}[tag]
 
-GB = dict(ground=3.6, fac=2.9, props=2.2, pack=2.4)                                           # 段ごとに要るメモリ（いちばん多いとき）
+GB = dict(ground=3.0, fac=2.9, props=2.2, pack=2.4)                                           # 段ごとに要るメモリ（いちばん多いとき）
 _ml = threading.Lock(); RUN = {}                                                              # 動いている段: 番号 → (段, セッション)
 def memory():
     """使えるメモリの残り [GB]。このセッションだけの上限（cgroup）があれば、それで数える"""
@@ -67,7 +67,7 @@ def owed():
 def roomy(tag):
     """メモリが空くのを待つ（足りないまま始めると、途中で止められてしまう）"""
     for _ in range(400):
-        if memory() - owed() > GB[tag] + float(os.environ.get('KEEP', 1.7)): break    # 撮り比べの道具のぶんを残す
+        if memory() - owed() > GB[tag] + float(os.environ.get('KEEP', 1.1)): break    # 撮り比べの道具のぶんを残す
         time.sleep(4)
 
 def step(tag, X, Y, out):
