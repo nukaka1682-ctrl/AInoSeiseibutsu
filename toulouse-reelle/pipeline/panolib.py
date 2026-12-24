@@ -107,11 +107,17 @@ _SELF = dict(X=([-180, -152, -145, -138, -112, -108, -48, -40, 40, 48, 108, 112,
 def self_floor(kind, az):
     a = _SELF.get(kind, _SELF['osm']); return np.interp(az, a[0], a[1])
 
-_SM = {}
-def self_mask(kind, W=SEG_W):
-    """全方位写真（W×W/2）で、撮影車・撮影者が写り込む画素 = 1"""
+_SM, _SD = {}, None
+def self_mask(kind, W=SEG_W, m=None):
+    """全方位写真（W×W/2）で、撮影車・撮影者が写り込む画素 = 1。m = 写真の情報。IGN の撮影車（X）のほかは、撮影者と日によって車やカメラの位置が違うので、
+    日ごとに測った表（selfmask.json: 方位 5° ごとの、使える最も低い仰角。左はし = -180°）を使う"""
+    global _SD
+    if _SD is None: f = os.path.dirname(os.path.abspath(__file__)) + '/selfmask.json'; _SD = json.load(open(f)) if os.path.exists(f) else {}
     k = (kind, W)
+    if m is not None and kind != 'X':
+        q = m.get('who', '')[:12].replace(' ', '') + '|' + str(m['t'])[:10]; q = q if q in _SD else '|' if q.startswith('toulouse') and '|' in _SD else None
+        if q: k = (q, W)
     if k not in _SM:
-        az = (np.arange(W) + .5) / W * 360 - 180; el = 90 - (np.arange(W // 2) + .5) / (W // 2) * 180
-        _SM[k] = (el[:, None] < self_floor(kind, az)[None]).astype(np.float32)
+        az = (np.arange(W) + .5) / W * 360 - 180; el = 90 - (np.arange(W // 2) + .5) / (W // 2) * 180; f = np.interp(az, np.arange(72) * 5 - 177.5, _SD[k[0]], period=360) if k[0] in _SD else self_floor(kind, az)
+        _SM[k] = (el[:, None] < f[None]).astype(np.float32)
     return _SM[k]

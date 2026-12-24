@@ -75,7 +75,7 @@ class Images:
         if pid in s.b: return s.b[pid]
         q = f"{PL.SEG}/{pid[:2]}/{pid}.png"; sg = cv2.imread(q, cv2.IMREAD_UNCHANGED); full = np.full((PL.SEG_W // 2, PL.SEG_W), 10, np.uint8); full[PL.SEG_Y0 + PL.SEG_H:] = 13
         if sg is not None: full[PL.SEG_Y0:PL.SEG_Y0 + PL.SEG_H] = sg
-        sm = PL.self_mask(s.P['kind'][s.P['idx'][pid]]); b = np.maximum(BAD[full], sm); k3 = np.ones((3, 3), np.uint8); b = cv2.dilate(b, k3); sky = cv2.dilate((full == 10).astype(np.uint8), k3); mov = cv2.dilate(((full >= 11) | (sm > .5)).astype(np.uint8), np.ones((5, 5), np.uint8)); r = (np.round(b * 255).astype(np.uint8), sky * 255, mov * 255)
+        sm = PL.self_mask(s.P['kind'][s.P['idx'][pid]], m=s.meta(pid)); b = np.maximum(BAD[full], sm); k3 = np.ones((3, 3), np.uint8); b = cv2.dilate(b, k3); sky = cv2.dilate((full == 10).astype(np.uint8), k3); mov = cv2.dilate(((full >= 11) | (sm > .5)).astype(np.uint8), np.ones((5, 5), np.uint8)); r = (np.round(b * 255).astype(np.uint8), sky * 255, mov * 255)
         s.b[pid] = r
         while len(s.b) > s.n['sd']: s.b.popitem(last=False)
         return r

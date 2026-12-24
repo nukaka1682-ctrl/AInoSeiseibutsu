@@ -78,7 +78,7 @@ def one_low(i):
     if sd is None or sg is None: return None
     n = int(2 * rad / RL); x0 = round((C[0] - rad) / RL) * RL; y1 = round((C[1] + rad) / RL) * RL; k = 3; a = cv2.resize(ipm(C, R, sd[0], x0, y1, n * k, n * k, RL / k, z, 6), (n, n), interpolation=cv2.INTER_AREA)
     full = np.full((PL.SEG_W // 2, PL.SEG_W), 13, np.uint8); full[PL.SEG_Y0:PL.SEG_Y0 + PL.SEG_H] = sg; bg = BG.copy(); bg[[2, 3]] = .50 if X else .32; b = np.maximum(bg[full],        # 赤い歩道は、写真の見分けで「壁」とまちがわれやすい。建物の形からは地面と分かるので、弱めて使う
-        cv2.dilate(PL.self_mask(P['kind'][i]), np.ones((9, 9), np.uint8))); b = cv2.dilate((b * 255).astype(np.uint8), np.ones((5, 5), np.uint8)); lb = ipm(C, R, full, x0, y1, n, n, RL, z, 6, cv2.INTER_NEAREST); bad = ipm(C, R, b, x0, y1, n, n, RL, z, 6).astype(np.float32) / 255
+        cv2.dilate(PL.self_mask(P['kind'][i], m=img.meta(pid)), np.ones((9, 9), np.uint8))); b = cv2.dilate((b * 255).astype(np.uint8), np.ones((5, 5), np.uint8)); lb = ipm(C, R, full, x0, y1, n, n, RL, z, 6, cv2.INTER_NEAREST); bad = ipm(C, R, b, x0, y1, n, n, RL, z, 6).astype(np.float32) / 255
     gx = x0 + (np.arange(n) + .5) * RL; gy = y1 - (np.arange(n) + .5) * RL; XX, YY = np.meshgrid(gx, gy); r = np.hypot(XX - C[0], YY - C[1]); s = 2; Q = np.stack([XX[::s, ::s], YY[::s, ::s], z(XX[::s, ::s], YY[::s, ::s]) + .1], -1).reshape(-1, 3); vis = ~sc.blocked(Q, np.broadcast_to(C, Q.shape), eps=.05); vis = cv2.resize(vis.reshape(XX[::s, ::s].shape).astype(np.float32), (n, n), interpolation=cv2.INTER_LINEAR)
     ok = (r < rad) * vis * np.clip(1.25 - bad * 1.6, 0, 1); ok[ok < .4] = 0; bw = ((lb == 2) | (lb == 3)) & (vis > .5); lb = np.where(bw, 1, lb).astype(lb.dtype); sh = None; t = G['img'].meta(pid)['t']; q = shade_at(t) if X and 'S' in G else None
     if q is not None:
@@ -227,16 +227,31 @@ def spread(R, w, I):
 def geometry(X, Y, B):
     """RL の格子での建物・木・影の計算の材料"""
     m = 60; g, b, v, br = sun.surfaces(X, Y, m); ob = lambda a: np.where(a - g > 1.2, a, -99.).astype(np.float32); top = np.maximum(ob(b), ob(v)); c = int((m - MG) / .5); cr = lambda a: cv2.resize(a[c:-c, c:-c], (N, N), interpolation=cv2.INTER_LINEAR); hb = np.maximum(b - g, 0); hv = np.maximum(v - g, 0)
-    ft = PK.foot_mask(X - MG, Y - MG, X + 250 + MG, Y + 250 + MG, RL, B); return dict(g=g, b=b, v=v, top=top, tb=ob(b), crop=cr, hb=cr(hb), hv=cr(np.where(hv > 60, 0, hv)), ft=ft)
+    ft = PK.foot_mask(X - MG, Y - MG, X + 250 + MG, Y + 250 + MG, RL, B); return dict(g=g, b=b, v=v, top=top, tb=ob(b), crop=cr, hb=cr(hb), hv=cr(np.where(hv > 60, 0, hv)), ft=ft, gone=gone_(X, Y))
+
+def gone_(X, Y):
+    """取りこわされた建物の番号の図（なければ None）"""
+    import newer as NW, civil as CV; P_ = NW.gone(X, Y, MG)
+    if not P_: return None
+    M = np.zeros((N, N), np.uint8)
+    for k, q in enumerate(P_[:250]): CV.fill_poly(q.buffer(.6), X - MG, Y + 250 + MG, RL, N, N, k + 1, M)
+    return M
 
 def aerial(kind, X, Y, S):
     """航空写真 1 種類。L: 対数の絵、Lc: 影を直した絵、m: 影の濃さ、can: 木、near: 建物のそば、細かい計算用の A, S, rho, d"""
     a = PK.ortho_tile(X - MG, Y - MG, X + 250 + MG, Y + 250 + MG, N, kind); have = (a.max(-1) > 0).astype(np.float32); L = np.log(a.astype(np.float32) + 6)
     if kind == 'hr': L = h2p(L)
     if kind == 'hr' and FS.near(X, Y): have[FS.mask(X, Y, MG, RL, N)] = 0                        # 音楽祭のテントが写っている所は、ふだんの公園が写った古い写真だけを使う
+    if S.get('gone') is not None:                                                          # 取りこわされた建物の屋根（赤いかわら）は、地面の色に使わない
+        for k in range(1, int(S['gone'].max()) + 1):
+            q = (S['gone'] == k) & (have > 0)
+            if q.sum() > 12 and np.median(np.log((a[..., 2][q] + 6.) / (a[..., 0][q] + 6.))) > .30: have[q] = 0
     az, el, D = sun.best(kind, X, Y); dt = S['crop'](sun.shadow(S['top'], S['g'], az, el, .5)); db = S['crop'](sun.shadow(S['tb'], S['g'], az, el, .5)); dt, db = np.maximum(dt, -9), np.maximum(db, -9)
     cv = S['hv']; ex = (2 * a[..., 1].astype(np.float32) - a[..., 0] - a[..., 2]); gr = gb((ex > 14).astype(np.float32), 1.5) > .5; can = cv2.dilate((cv > 1.8).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0; can |= gr & (cv2.dilate((cv > 1.5).astype(np.uint8), cv2.getStructuringElement(2, (17, 17))) > 0)
     ft = S['ft'] > 0; fe = cv2.dilate(S['ft'], cv2.getStructuringElement(2, (9, 9))) > 0; rb = 3.0 if kind == 'hr' else .5; hn = cv2.dilate(S['hb'], cv2.getStructuringElement(2, (int(2 * rb / RL) | 1,) * 2)); near = np.clip((hn - 2.5) / 3, 0, 1) if kind == 'hr' else fe.astype(np.float32)
+    if kind == 'hr':                                                                       # 高い建物ほど、かたむいて写る幅が広い（高さの 1/3 くらい）
+        for H_ in (10.5, 14, 18, 24):
+            if (S['hb'] > H_).any(): near = np.maximum(near, cv2.dilate((S['hb'] > H_).astype(np.float32), cv2.getStructuringElement(2, (int(2 * H_ * .33 / RL) | 1,) * 2)) * .95)
     base = have * ~can * ~fe; Y_ = L.mean(-1); lit = base * (dt < -.8); shd = base * (dt > .8); A, wA = nblur(L, lit, 3 / RL); Sh, wS = nblur(L, shd, 3 / RL); w = np.minimum(wA, wS); w = np.where(w > .04, w, 0); r0 = np.float32(D['ratio'] if D.get('ratio') else [.5, .62, .62]); r0 = h2p(np.full((1, 1, 3), 4.8, np.float32))[0, 0] - h2p(np.full((1, 1, 3), 4.8, np.float32) - r0)[0, 0] if kind == 'hr' else r0
     rho = (gb((A - Sh) * w[..., None], 12 / RL) + r0 * .004) / (gb(w, 12 / RL) + .004)[..., None]; rho = np.clip(rho, .1, 1.4); sup = np.clip((w - .04) / .08, 0, 1)
     # 影のふち: 絵の明るさから、影の濃さを読む
@@ -409,13 +424,16 @@ def cell(X, Y, n, dbg=None):
             RI = R * wi[..., None]; wj = wi.copy(); lt = wr
             for sg_ in (3, 8, 24, 80): q = .02 ** (sg_ ** .5 / 3); RI = RI + gb(R * wi[..., None], sg_ / RL) * q; wj = wj + gb(wi, sg_ / RL) * q
             RI /= np.maximum(wj, 1e-9)[..., None]
-        dm = lm - RI; dl = dm.mean(-1, keepdims=True); dc = dm - dl; kc = np.clip(gb(cm, SL) * 1.3 - .2, 0, 1)[..., None] * (1 - lt[..., None]); lc = nblur(dc, wm + 1e-4, 8 / RL)[0]; dc = np.clip(dc, -.025, .025) * (1 - kc) + (np.clip(dc - lc, -.2, .2) + np.clip(lc, -.025, .025)) * kc; dm = np.clip(dl, -.12, .12) + dc; dR = R - RI; lR = dR.mean(-1, keepdims=True); free = lt[..., None]; R = RI + (soft(lR, .22) + soft(dR - lR, .045)) * (1 - free) + dR * free; ex = np.maximum(R[..., 0] - R[..., 1] + .06, 0) * (1 - lt) * .85; de = np.maximum(R[..., 1] - R[..., 2] - .0, 0) * (1 - lt) * .6; R = R - np.stack([ex, de * .5, -de * .5], -1); P = RI + dm * np.clip(gb(wm, SL) * 1.5, 0, 1)[..., None]; RF = R * wr[..., None] + P * (1 - wr[..., None]) + kc * wr[..., None] * ((P - P.mean(-1, keepdims=True)) - (R - R.mean(-1, keepdims=True)));                                              # 日かげの色み（赤い歩道など）は、360° 写真の「まわりとの差」を信じる
+        dm = lm - RI; dl = dm.mean(-1, keepdims=True); dc = dm - dl; kc = np.clip(gb(cm, SL) * 1.3 - .2, 0, 1)[..., None] * (1 - lt[..., None]); lc = nblur(dc, wm + 1e-4, 8 / RL)[0]; dc = np.clip(dc, -.025, .025) * (1 - kc) + (np.clip(dc - lc, -.2, .2) + np.clip(lc, -.025, .025)) * kc; dm = np.clip(dl, -.12, .12) + dc; wq = np.clip(gb(p['base'] * (1 - .97 * np.clip(tp, 0, 1)), SL) * 2.2 - .1, 0, 1)      # 5 cm 写真に写っている所（日かげでもよい）。360° 写真は、見る角度で路面の明るさが変わるので、大きな濃淡には使わない
+        dR = R - RI; lR = dR.mean(-1, keepdims=True); cR = dR - lR; cL = nblur(cR, wr + 1e-4, 8 / RL)[0]; free = lt[..., None]; R = RI + (soft(lR, .22) + soft(cL, .045) + soft(cR - cL, .045 + .15 * wq[..., None])) * (1 - free) + dR * free; kc = kc * (1 - .85 * wq[..., None]); wz = np.maximum(wr, .95 * wq); ex = np.maximum(R[..., 0] - R[..., 1] + .06, 0) * (1 - lt) * .85; de = np.maximum(R[..., 1] - R[..., 2] - .0, 0) * (1 - lt) * .6; R = R - np.stack([ex, de * .5, -de * .5], -1); P = RI + dm * np.clip(gb(wm, SL) * 1.5, 0, 1)[..., None]; RF = R * wz[..., None] + P * (1 - wz[..., None]) + kc * wz[..., None] * ((P - P.mean(-1, keepdims=True)) - (R - R.mean(-1, keepdims=True)));                                              # 日かげの色み（赤い歩道など）は、360° 写真の「まわりとの差」を信じる
         vt = np.zeros((3, N, N), np.float32)                                                    # 路面の種類（車道・歩道・土）の多数決
         for v in V:
             for q, l in enumerate((0, 1, 9)): vt[q][v['sg']] += (v['lb'][v['sl']] == l) * v['ok'][v['sl']]
         kd = np.where(vt.sum(0) > .3, vt.argmax(0) + 1, 0).astype(np.uint8); del vt
         if In is not None: kd = classes(X, Y, kd, In, p, h)
-        pc, pk_ = pave_chroma(V, kd, ft); ch = lambda a: a - a.mean(-1, keepdims=True); rw = ((kd == 1) * wr).astype(np.float32) + 1e-5; cr = nblur(ch(R), rw, 10 / RL)[0]; d = cr + pc - ch(RF); d = np.sign(d) * np.maximum(np.abs(d) - .02, 0) * (1 - .35 * free * (np.abs(d).max(-1, keepdims=True) < .10)); ds_ = gb(d.astype(np.float32), 2.); dn_ = np.abs(ds_ @ np.float32([-1, 2, -1])) / 6 ** .5 / (np.linalg.norm(ds_, axis=-1) + 1e-4); d = d * (1 - free * (1 - np.clip((dn_ - .15) / .2, 0, 1))[..., None]); RF = RF + d * gb(np.where((kd == 3) | ft, 0, pk_).astype(np.float32), 1.)[..., None]
+        pc, pk_ = pave_chroma(V, kd, ft); ch = lambda a: a - a.mean(-1, keepdims=True); rw = ((kd == 1) * wr).astype(np.float32) + 1e-5; cr = nblur(ch(R), rw, 10 / RL)[0]; q_ = (kd == 1) & (lt > .8) & ~ft
+        if q_.sum() > 400: tc_ = np.median(ch(R)[q_], 0); cr = cr + (tc_ - cr) * (.5 * (1 - lt))[..., None]             # 日かげの車道の色みは、この升の日なたの車道に半分よせる（まわりの赤い中庭の色が移るのを防ぐ）
+        d = cr + pc - ch(RF); d = np.sign(d) * np.maximum(np.abs(d) - .02, 0); lm_ = (.07 + .13 * (1 - wq) + .5 * lt)[..., None]; d = soft(d, lm_); d = d * (1 - .35 * free * (np.abs(d).max(-1, keepdims=True) < .10)); ds_ = gb(d.astype(np.float32), 2.); dn_ = np.abs(ds_ @ np.float32([-1, 2, -1])) / 6 ** .5 / (np.linalg.norm(ds_, axis=-1) + 1e-4); d = d * (1 - free * (1 - np.clip((dn_ - .15) / .2, 0, 1))[..., None]); RF = RF + d * gb(np.where((kd == 3) | ft, 0, pk_).astype(np.float32), 1.)[..., None]
         have = np.maximum(wr, gb(wm, SL)); hp = lambda L, m: nblur(L, m, .7)[0] - nblur(L, m, 3.)[0]; hm = hp(mu, wm + 1e-3); dif = lambda L, m, r: cv2.blur(np.abs(hp(L, m + 1e-3) - r).max(-1), (5, 5))
         # それぞれの写真の「悪さ」
         def field(q, t):

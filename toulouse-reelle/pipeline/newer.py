@@ -16,6 +16,17 @@ def fix(r):
     if h is None: return False
     r['h'] = h; return h == 0
 
+def gone(X, Y, m):
+    """地図の建物のうち、測量の日にも今の写真にもない（取りこわされた）ものの形。古い航空写真では屋根が写っているので、地面の色に使わない"""
+    global _D
+    if _D is None: _D = json.load(open(NJ)) if os.path.exists(NJ) else {}
+    o = []
+    for i in (-1, 0, 1):
+        for j in (-1, 0, 1):
+            p = f'{OUT}/bld/{X + 250 * i}_{Y + 250 * j}.pkl'
+            if os.path.exists(p): o += [shapely.from_wkb(r['poly']) for r in pickle.load(open(p, 'rb')) if r.get('new') and _D.get(str(r['id'])) == 0]
+    bx = shapely.box(X - m, Y - m, X + 250 + m, Y + 250 + m); return [q for q in o if q.intersects(bx)]
+
 def judge(q, F, T):
     p = shapely.from_wkb(q['poly']); e = p.buffer(-.35); x0, y0, x1, y1 = p.bounds; a = (int(x0) - 1, int(y0) - 1, int(x1) + 2, int(y1) + 2)
     w = ras_window('bld', *a); H, W = w.shape; XX, YY = np.meshgrid(a[0] + (np.arange(W) + .5) * .25, a[3] - (np.arange(H) + .5) * .25)

@@ -45,7 +45,7 @@ def tidy(limit=6e9):
         try: os.remove(f); n -= s
         except OSError: pass
 
-STAGE = ('ground', 'props', 'fac', 'pack')
+STAGE = tuple(os.environ.get('STAGES', 'ground,props,fac,pack').split(','))                 # STAGES=ground,fac で、時間のかかる 2 段だけを先に進められる
 def goal(tag, X, Y, out):
     return {'ground': f'{OUT}/gnd/{X}_{Y}.webp', 'props': f'{OUT}/prop/{X}_{Y}.json', 'fac': f'{OUT}/fac/{X}_{Y}.done', 'pack': f'{out}/c{int((X - E0) // 125) >> 1}_{int((Y - N0) // 125) >> 1}.json'}[tag]
 
@@ -77,7 +77,7 @@ def step(tag, X, Y, out):
         _ml.acquire(); roomy(tag); c, u = sh(tag, X, Y, *a, f'{X},{Y}', limit=2400, begun=_ml.release); t += u
         if c != -9: break                                                                     # -9 = メモリ不足で止められた。空いてからやり直す
     if tag == 'fac' and c == 0: open(f, 'w').write('ok')
-    if tag == 'pack' and c == 0:                                                              # 壁の表は 1 升 10 MB 前後。書き出しが済んだら消す（要るときは作り直す）
+    if (tag == 'pack' or tag == 'fac' and 'pack' not in STAGE) and c == 0:                                                              # 壁の表は 1 升 10 MB 前後。書き出しが済んだら消す（要るときは作り直す）
         try: os.remove(f'{OUT}/charts/{X}_{Y}.pkl')
         except OSError: pass
     ok = c == 0 and os.path.exists(f)
@@ -102,16 +102,16 @@ def main(n, cx, cy, R, out, rings=(700, 1180, 1640)):
     os.makedirs(out, exist_ok=True); t0 = time.time()
     for r in [q for q in rings if q < R - 200] + [R]:
         L = FO.cells(cx, cy, r); A = set(L); W = [c for c in FO.cells(cx, cy, min(r + 380, R)) if any((c[0] + a, c[1] + b) in A for a in (-250, 0, 250) for b in (-250, 0, 250))]
-        if all(os.path.exists(goal('pack', *c, out)) for c in L): continue
+        if all(os.path.exists(goal(STAGE[-1], *c, out)) for c in L): continue
         posed(min(r + 420, R), t0); print('RING', r, len(L), 'cells, with border', len(W), round(time.time() - t0), 's', flush=True); first(n, W); ring(n, cx, cy, L, W, out, t0)
     print('MAIN DONE', round(time.time() - t0), 's', flush=True)
 
 def ring(n, cx, cy, L, W, out, t0):
-    order = lambda c: (int(math.hypot(c[0] + 125 - cx, c[1] + 125 - cy) // 500), math.atan2(c[1] + 125 - cy, c[0] + 125 - cx)); W = sorted(W, key=order); A = set(L); W_ = set(W); lk = threading.Lock(); S = {(c, g): os.path.exists(goal(g, *c, out)) for c in W for g in STAGE if g == 'ground' or c in A}; T = {}; end = sum(S[c, 'pack'] for c in L)
+    order = lambda c: (int(math.hypot(c[0] + 125 - cx, c[1] + 125 - cy) // 500), math.atan2(c[1] + 125 - cy, c[0] + 125 - cx)); W = sorted(W, key=order); A = set(L); W_ = set(W); lk = threading.Lock(); S = {(c, g): os.path.exists(goal(g, *c, out)) for c in W for g in STAGE if g == 'ground' or c in A}; T = {}; end = sum(S[c, STAGE[-1]] for c in L)
     def ready(c, g):
         if g in ('ground', 'fac'): return True
         nb = all(S[(c[0] + a, c[1] + b), 'ground'] in (True, None) for a in (-250, 0, 250) for b in (-250, 0, 250) if (c[0] + a, c[1] + b) in W_)
-        return nb and (g == 'props' or S[c, 'props'] is True and S[c, 'fac'] is True)
+        return nb and (g == 'props' or S.get((c, 'props'), True) is True and S.get((c, 'fac'), True) is True)
     def pick():
         for c in W:
             for g in STAGE:
@@ -127,7 +127,7 @@ def ring(n, cx, cy, L, W, out, t0):
             c, g = q; ok, t = step(g, *c, out)
             with lk:
                 S[c, g] = True if ok else None; T.setdefault(c, {})[g] = t if ok else f'FAIL {t}'; tidy()
-                if g == 'pack' or not ok: end += ok; print(end, len(L), c, T[c], round(time.time() - t0), 's', flush=True)
+                if g == STAGE[-1] or not ok: end += ok; print(end, len(L), c, T[c], round(time.time() - t0), 's', flush=True)
     th = [threading.Thread(target=loop) for _ in range(n)]
     for t in th: t.start(); time.sleep(3)
     for t in th: t.join()

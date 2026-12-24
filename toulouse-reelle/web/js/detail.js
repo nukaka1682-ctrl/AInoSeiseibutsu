@@ -1,6 +1,6 @@
 // 舗装の細かい模様（4 m 四方のくり返し、8 種類）を、起動のときに GPU で描く
 // R = 色の濃さの倍率（0.5 が 1 倍）、G・B = 表面の傾き（東・北、0.5 が平ら）、A = 高さ
-// 0 アスファルト 1 小さな敷石 2 大きな敷石 3 れんが 4 コンクリート 5 砂・砂利 6 草 7 丸石
+// 0 アスファルト 1 小さなでこぼこの敷石 2 大きな板石 3 平らな長方形の敷石（17×28 cm） 4 コンクリート 5 砂・砂利 6 草 7 丸石
 import * as T from 'three';
 export const PM = 4;                                        // くり返しの大きさ（m）
 const FSD = /* glsl */`precision highp float; precision highp int; in vec2 vU; out vec4 oC; uniform int uL; uniform float uPx;
@@ -20,7 +20,7 @@ vec2 surf(vec2 u) {
   if (uL == 0) { vec3 v = voro(u, 380, 1, .9), w = voro(u, 170, 2, .9); float t = .80 + .36 * v.z + (w.z > .93 ? .42 * smoothstep(.5, .2, w.x) : 0.); t *= .92 + .16 * fbm(u, 24, 5); return vec2(t * mix(.72, 1., smoothstep(.0, .25, v.y)), .0022 * smoothstep(.6, .1, v.x) + .0016 * smoothstep(.5, .1, w.x) * step(.6, w.z)); }
   if (uL == 1) { vec3 r = rows(u, 32, 24, .011, -1., .35, 3); float g = fbm(u, 60, 8), f = vn(u, 420, 9); float st = (.80 + .40 * r.z) * (.86 + .28 * g) * (.93 + .14 * f), jt = 1.06 * (.8 + .4 * vn(u, 300, 4)); return vec2(mix(jt, st, r.x), r.x * (.004 + .008 * sqrt(r.y)) + .0015 * g + .0006 * f); }
   if (uL == 2) { vec3 r = rows(u, 10, 6, .007, -1., .45, 5); float g = fbm(u, 40, 8), f = vn(u, 460, 9), sp = voro(u, 300, 12, .9).z; float st = (.88 + .22 * r.z) * (.92 + .16 * g) * (.90 + .20 * sp); return vec2(mix(.52, st, r.x), r.x * (.003 + .002 * smoothstep(0., .35, r.y)) + .0004 * f); }
-  if (uL == 3) { vec3 r = rows(u, 36, 18, .005, .5, 0., 7); float g = fbm(u, 50, 8), f = vn(u, 400, 9); float st = (.80 + .36 * r.z) * (.88 + .24 * g) * (.94 + .12 * f); return vec2(mix(.62, st, r.x), r.x * (.002 + .0025 * smoothstep(0., .4, r.y)) + .0006 * f); }
+  if (uL == 3) { vec3 r = rows(u, 24, 14, .007, -1., .42, 7); float g = fbm(u, 50, 8), f = vn(u, 420, 9); float st = (.88 + .22 * r.z) * (.91 + .18 * g) * (.94 + .12 * f); return vec2(mix(.55, st, r.x), r.x * (.0025 + .003 * smoothstep(0., .4, r.y)) + .0006 * f); }
   if (uL == 4) { vec3 v = voro(u, 260, 3, .95), w = voro(u, 520, 4, .95); float t = mix(.92 + .10 * w.z, .74 + .56 * v.z, smoothstep(.10, .20, v.y) * step(.25, v.z)); return vec2(t * (.92 + .16 * fbm(u, 16, 6)), .0018 * smoothstep(.0, .3, v.y) * step(.25, v.z)); }
   if (uL == 5) { vec3 v = voro(u, 130, 3, 1.), w = voro(u, 330, 4, 1.); float k = step(.72, v.z) * smoothstep(.12, .25, v.y); float t = (.82 + .34 * w.z) * (.84 + .32 * fbm(u, 14, 6)); t = mix(t, .80 + .55 * fract(v.z * 7.), k); return vec2(t, .0025 * smoothstep(0., .4, w.y) + k * .006 * smoothstep(.55, 0., v.x)); }
   if (uL == 6) { float t = 0., h = 0.; for (int i = 0; i < 3; i++) { vec2 q = u; q.x += .010 * (vn(u, 34, 20 + i) - .5); q.y += .010 * (vn(u, 34, 24 + i) - .5); vec3 v = voro(q, 190 - 50 * i, 30 + i, 1.); float b = smoothstep(.55, .05, v.x) * (.6 + .8 * v.z); t += b; h = max(h, b * .02); } return vec2((.42 + .52 * t) * (.8 + .4 * fbm(u, 10, 6)), h); }

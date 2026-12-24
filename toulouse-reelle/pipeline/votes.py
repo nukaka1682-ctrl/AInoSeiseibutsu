@@ -14,7 +14,7 @@ class Votes:
     def seg(s, i):
         if i not in s.sg:
             a = PL.seg(s.M['M'][s.M['idx'][s.id[i]]]); full = np.full((PL.SEG_W // 2, PL.SEG_W), 255, np.uint8)
-            if a is not None: full[PL.SEG_Y0:PL.SEG_Y0 + PL.SEG_H] = a; full[PL.self_mask(s.kind[i]) > .5] = 255
+            if a is not None: full[PL.SEG_Y0:PL.SEG_Y0 + PL.SEG_H] = a; full[PL.self_mask(s.kind[i], m=s.M['M'][s.M['idx'][s.id[i]]]) > .5] = 255
             if len(s.sg) >= s.n: s.sg.pop(next(iter(s.sg)))
             s.sg[i] = full
         return s.sg[i]

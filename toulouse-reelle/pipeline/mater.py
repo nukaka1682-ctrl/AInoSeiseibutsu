@@ -1,6 +1,7 @@
 """地面の舗装の種類と、目地の向きの地図（0.25 m）。OpenStreetMap の surface と、写真から決めた車道・歩道・土の区別を合わせる。
 使い方: python3 mater.py <並列> <X,Y> …   出力 $OUT/gnd/X_Y_m.png : 上 3 bit = 種類、下 5 bit = 向き（東から反時計、π/32 きざみ）
-種類: 0 アスファルト 1 小さな敷石（pavés） 2 大きな敷石（dalles） 3 れんが 4 コンクリート 5 砂・砂利 6 草 7 丸石（galets）"""
+種類: 0 アスファルト 1 小さなでこぼこの敷石（pavés） 2 大きな板石（dalles） 3 平らな長方形の敷石（17×28 cm くらい） 4 コンクリート 5 砂・砂利 6 草 7 丸石（galets）
+OSM の paving_stones は、板石・平らな敷石・アスファルトがまじっているので、360° 写真を真上から見た絵を目で見分けた表（pave_labels.json: [x, y, 種類]）で直す"""
 import sys, os
 for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '1')
 import json, math, pickle, time, numpy as np, cv2, shapely
@@ -9,7 +10,34 @@ from common import *
 cv2.setNumThreads(1)
 SURF = dict(asphalt=0, chipseal=0, paved=0, sett=1, cobblestone=1, paving_stones=2, tiles=2, bricks=3, brick=3, concrete=4, metal=4, plastic=0, wood=2, compacted=5, fine_gravel=5, gravel=5, dirt=5, ground=5, unpaved=5, sand=5, grass=6, grass_paver=6, unhewn_cobblestone=7, pebblestone=7)
 SURF.update({'concrete:plates': 4, 'concrete:lanes': 4, 'paving_stones:lanes': 2}); PED = ('footway', 'path', 'cycleway', 'steps', 'platform', 'corridor', 'bridleway')
-_W = None
+_W = None; _L = None
+
+def labels():
+    """目で見分けた舗装の表を、いちばん近い道（3 m 以内）に結びつける。{道の番号: [(道のりの位置 m, 種類)]} と、点の KD 木"""
+    global _L
+    if _L is None:
+        from scipy.spatial import cKDTree
+        q = np.array(json.load(open(os.path.dirname(os.path.abspath(__file__)) + '/pave_labels.json')), float); q[:, :2] += [E0, N0]; W, T, A, TA = ways(); D = {}
+        for x, y, k in q:
+            pt = shapely.Point(x, y); c = [i for i in T.query(pt, predicate='dwithin', distance=3.)]
+            if c: i = min(c, key=lambda i: shapely.LineString(W[i][0]).distance(pt) + (0 if W[i][2] > 0 else 1.5)); D.setdefault(int(i), []).append((float(shapely.line_locate_point(shapely.LineString(W[i][0]), pt)), int(k)))
+        _L = (D, cKDTree(q[:, :2]), q)
+    return _L
+
+def true_kind(i, s, at, xy):
+    """道 i の at m の所の本当の種類。同じ道の見分け（60 m 以内）→ 同じ種類の札の道で近い見分け（90 m 以内）→ paving_stones は平らな敷石"""
+    D, KT, q = labels()
+    if i in D: d, k = min((abs(t - at), k) for t, k in D[i]); s = k if d < 60 else s
+    elif s in (2, 3):
+        d, j = KT.query(xy, k=5, distance_upper_bound=90); o = [int(q[a, 2]) for a, b in zip(np.atleast_1d(j), np.atleast_1d(d)) if np.isfinite(b) and q[a, 2] in (2, 3)]; s = o[0] if o else 3
+    return s
+
+def area_kind(g, s):
+    """広場の舗装: 中にある見分けの多数決。無ければ、近くの同じ札の見分け"""
+    if s not in (1, 2, 3, 7): return s
+    D, KT, q = labels(); c = g.centroid; r = math.sqrt(g.area) + 60; J = [j for j in KT.query_ball_point((c.x, c.y), r) if g.buffer(1.).contains(shapely.Point(q[j, 0], q[j, 1]))]
+    if J: v = np.bincount(q[J, 2].astype(int), minlength=8); return int(v.argmax())
+    return true_kind(-1, s, 0, (c.x, c.y))
 
 def ways():
     """[(折れ線, 歩行者用か, 種類 or -1, 歩道の種類 or -1)] と [(面, 種類)]"""
@@ -41,7 +69,7 @@ def cell(X, Y):
     for i in T.query(bx):
         xy, ped, s, sw = W[i]; d = np.r_[0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]; k = max(1, int(round(d[-1] / 25)))
         for a, b in zip(np.linspace(0, d[-1], k + 1)[:-1], np.linspace(0, d[-1], k + 1)[1:]):                                             # 25 m ごとに 1 つの向き
-            u = np.r_[a, d[(d > a) & (d < b)], b]; q = np.c_[np.interp(u, d, xy[:, 0]), np.interp(u, d, xy[:, 1])]; v = q[-1] - q[0]; S.append((math.atan2(v[1], v[0]) % math.pi, s, sw)); cv2.polylines(L[int(ped)], [px(q)], False, len(S) - 1, 2, cv2.LINE_8, 4)
+            u = np.r_[a, d[(d > a) & (d < b)], b]; q = np.c_[np.interp(u, d, xy[:, 0]), np.interp(u, d, xy[:, 1])]; v = q[-1] - q[0]; s_ = true_kind(int(i), s, (a + b) / 2, q.mean(0)); S.append((math.atan2(v[1], v[0]) % math.pi, s_, s_ if sw == s and s > 0 else sw)); cv2.polylines(L[int(ped)], [px(q)], False, len(S) - 1, 2, cv2.LINE_8, 4)
     S = np.float64(S); D, I = [], []
     for l in L:
         if (l > 0).any(): d, (i, j) = edt(l == 0, return_indices=True); D.append(d * r); I.append(l[i, j])
@@ -51,7 +79,7 @@ def cell(X, Y):
     px2 = lambda q: np.round(np.c_[(q[:, 0] - X) / .25 - .5, (Y + 250 - q[:, 1]) / .25 - .5] * 16).astype(np.int32); Z = np.full((1000, 1000), -1, np.int16)
     for i in sorted(TA.query(bx), key=lambda i: -A[i][0].area):
         for g in getattr(A[i][0], 'geoms', [A[i][0]]):
-            if g.geom_type == 'Polygon': o = np.zeros((1000, 1000), np.uint8); cv2.fillPoly(o, [px2(np.array(g.exterior.coords))] + [px2(np.array(h.coords)) for h in g.interiors], 1, cv2.LINE_8, 4); Z[o > 0] = A[i][1]
+            if g.geom_type == 'Polygon': o = np.zeros((1000, 1000), np.uint8); cv2.fillPoly(o, [px2(np.array(g.exterior.coords))] + [px2(np.array(h.coords)) for h in g.interiors], 1, cv2.LINE_8, 4); Z[o > 0] = area_kind(A[i][0], A[i][1])
     M = np.where((Z >= 0) & ((C != 1) | (Dv > 3.5)), Z, M); f = f'{OUT}/gnd/{X}_{Y}.webp'; g = cv2.resize(cv2.imread(f), (1000, 1000), interpolation=cv2.INTER_AREA).astype(np.float32); g = cv2.GaussianBlur(g, (0, 0), 3); gr = (2 * g[..., 1] - g[..., 0] - g[..., 2]) / (g.sum(-1) + 20)
     M = np.where(C == 3, np.where(gr > .035, 6, 5), np.where((M == 6) & (gr < .02), 5, M)); s_ = cv2.medianBlur(M.astype(np.uint8), 5); k = np.round(a / math.pi * 32).astype(int) % 32; return (s_.astype(int) * 32 + np.where((s_ == 0) | (s_ == 5) | (s_ == 6), 0, k)).astype(np.uint8)
 
