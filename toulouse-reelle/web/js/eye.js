@@ -1,7 +1,7 @@
 // 目の慣れ: 画面の明るさを少しずつ読み取り、露出をゆっくり合わせる（暗い路地では明るく、広場では抑える）
 import { U } from './mats.js';
 export class Eye {
-  constructor(gl, sky, o = {}) { this.x = gl.getContext(); this.sky = sky; this.ev = 1; this.to = 1; this.t = 0; this.min = o.min ?? .82; this.max = o.max ?? 1.75; this.aim = o.aim ?? 112; this.rows = 7; this.i = 0; this.L = []; }
+  constructor(gl, sky, o = {}) { this.x = gl.getContext(); this.sky = sky; this.ev = 1; this.to = 1; this.t = 0; this.min = o.min ?? .60; this.max = o.max ?? 1.75; this.aim = o.aim ?? 112; this.rows = 7; this.i = 0; this.L = []; }
   // 描いた直後に呼ぶ。横 1 行ずつ、場所を変えながら読む。読み取りは GPU を待たせないように、次の機会に受け取る
   update(dt, snap) {
     const x = this.x; if (this.f) { const s = x.clientWaitSync(this.f, 0, 0); if (s === x.ALREADY_SIGNALED || s === x.CONDITION_SATISFIED) { x.deleteSync(this.f); this.f = null; x.bindBuffer(x.PIXEL_PACK_BUFFER, this.b); x.getBufferSubData(x.PIXEL_PACK_BUFFER, 0, this.d); x.bindBuffer(x.PIXEL_PACK_BUFFER, null); this.eval(); } }

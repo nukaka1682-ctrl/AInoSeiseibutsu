@@ -20,6 +20,11 @@ def poses():
     """補正済みの姿勢: ids, C (n,3), R (n,3,3), use（使えるか）, w（信頼度）, kind"""
     global _POSE
     if _POSE is None:
+        import pickle
+        cf, key = OUT + '/pose/cache.pkl', [(f, os.path.getmtime(f)) for f in (OUT + '/pose/final.json', OUT + '/pose/pontneuf.json', OUT + '/panos.pkl') if os.path.exists(f)]      # 地面の高さとの照らし合わせに1分以上かかるので、結果をとっておく
+        if os.path.exists(cf):
+            q = pickle.load(open(cf, 'rb'))
+            if q['key'] == key: _POSE = q['p']; return _POSE
         F = json.load(open(OUT + '/pose/final.json')); ids = list(F); kind = np.array([F[i]['kind'] for i in ids]); good = np.array([F[i]['good'] for i in ids]); us = np.array([F[i]['us'] for i in ids])
         X = kind == 'X'; use = np.where(X, us[:, :2].max(1) < .7, good); w = np.where(X, np.where(good, 1., .85), .70)
         ex = OUT + '/pose/pontneuf.json'                                      # 目印に合わせて直した写真（ポン・ヌフ）
@@ -33,6 +38,7 @@ def poses():
             X = kind == 'X'
         C = np.array([F[i]['C'] for i in ids]); dz = C[:, 2] - ground_at(C[:, 0], C[:, 1]) - np.where(X, 2.285, 1.9); use = use & ~(np.abs(np.nan_to_num(dz)) > np.where(X, .3, .55))      # 地面からの高さがおかしい写真は使わない
         _POSE = dict(ids=ids, C=C - np.array([E0, N0, H0]), R=np.array([F[i]['R'] for i in ids]).reshape(-1, 3, 3), use=use, w=w, kind=kind, f=np.where(X, 1074., np.where(kind == 'imaj', 900., 700.)))
+        t = cf + '.%d' % os.getpid(); pickle.dump(dict(key=key, p=_POSE), open(t, 'wb')); os.replace(t, cf)
     return _POSE
 
 def fill_nan(g):

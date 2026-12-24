@@ -23,7 +23,7 @@ def build(src, out, R):
     for k in T:
         for f in glob.glob(f'{src}/t{k}.webp') + glob.glob(f'{src}/t{k}[a-z].webp'): put(f, f'{d}/{os.path.basename(f)}')
     for k in ix['far']: put(f'{src}/f{k}.json', f'{d}/f{k}.json')
-    for f in ['index.json', 'city.json', 'hz.json', 'hz.webp', 'cmp.json'] + [os.path.relpath(p, src) for p in glob.glob(src + '/map/*.webp') + glob.glob(src + '/cmp/*.webp')]:
+    for f in ['index.json', 'city.json', 'hz.json', 'hz.webp', 'cmp.json', 'mons.json', 'capi.json', 'capi.webp'] + [os.path.relpath(p, src) for p in glob.glob(src + '/map/*.webp') + glob.glob(src + '/cmp/*.webp')]:
         if os.path.exists(f'{src}/{f}'): put(f'{src}/{f}', f'{d}/{f}')
     q = f'{d}/index.json'; ix['one'] = 1; os.remove(q); json.dump(ix, open(q, 'w'), separators=(',', ':'))
     n = [(os.path.getsize(os.path.join(r, f))) for r, _, F in os.walk(out) for f in F]; print('files', len(n), 'MB', round(sum(n) / 1e6, 1))

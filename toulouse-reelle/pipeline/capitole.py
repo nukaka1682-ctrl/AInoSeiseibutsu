@@ -13,7 +13,7 @@ kn = lambda u: 38.15 + .0135 * np.maximum(u - 28, 0) ** 2                       
 km = lambda u: 44.10 + .035 * np.maximum(u - 26, 0) ** 2                                           # 北の通りの北の縁
 ks = lambda u: -63.0 - .025 * np.maximum(u - 29, 0) ** 2                                           # 南の通りの北の縁
 kt = lambda u: -69.7 - .010 * np.maximum(u - 29, 0) ** 2                                           # 南の通りの南の縁
-SETT, SLAB = np.float32([105, 112, 122]), np.float32([132, 142, 157])                              # B, G, R（くもりの日の正面写真で測った色の比）
+SETT, SLAB = np.float32([90, 94, 104]), np.float32([107, 113, 127])                               # B, G, R（くもりの日の正面写真で、白い石との比。水平な面は壁の 2 倍の光を受ける分を割り戻した）
 CROSS = np.float64([(.64, .56), (2.04, .76), (3.64, 1.26), (4.74, 1.86), (5.74, 2.76), (5.64, 2.26), (5.84, 1.26), (6.24, .46), (6.54, 0)]); XC = (2.70, -12.48)
 
 def _bx(x, h, f): return np.clip((np.minimum(x + f, h) - np.maximum(x - f, -h)) / (2 * f), 0, 1)
@@ -26,8 +26,8 @@ def pattern(u, v, f):
     if k.any():
         d = np.full(u.shape, 9.); P = np.stack([p[k], q[k]], -1); e = np.full(len(P), 9.)
         for g, h in zip(CROSS[:-1], CROSS[1:]): w = h - g; t = np.clip(((P - g) @ w) / (w @ w), 0, 1); e = np.minimum(e, np.hypot(*(P - g - t[:, None] * w).T))
-        d[k] = e; o = np.minimum(np.hypot(p - 7., q), np.hypot(p - 6.03, q - 3.5)); li = _bx(d - .17, .05, f)[..., None]; dk = _bx(d, .12, f)[..., None]; ds = np.clip((.625 - o) / (2 * f) + .5, 0, 1)[..., None]; c = c * (1 - dk) + dk * np.log(np.float32([62, 68, 76])); c = c * (1 - li) + li * np.log(np.float32([176, 190, 202])); c = c * (1 - ds) + ds * np.log(np.float32([50, 58, 66]))
-    for g, h in ((-12.2, -1.0), (16., 28.)): w = (_bx(u - (g + h) / 2, (h - g) / 2, f) * _bx(v - 30.15, .85, f))[..., None]; c = c * (1 - w) + w * np.log(np.float32([64, 62, 60]))
+        d[k] = e; o = np.minimum(np.hypot(p - 7., q), np.hypot(p - 6.03, q - 3.5)); li = _bx(d - .17, .05, f)[..., None]; dk = _bx(d, .12, f)[..., None]; ds = np.clip((.625 - o) / (2 * f) + .5, 0, 1)[..., None]; c = c * (1 - dk) + dk * np.log(np.float32([51, 56, 63])); c = c * (1 - li) + li * np.log(np.float32([148, 160, 170])); c = c * (1 - ds) + ds * np.log(np.float32([42, 48, 55]))
+    for g, h in ((-12.2, -1.0), (16., 28.)): w = (_bx(u - (g + h) / 2, (h - g) / 2, f) * _bx(v - 30.15, .85, f))[..., None]; c = c * (1 - w) + w * np.log(np.float32([53, 51, 50]))
     return np.exp(c)
 
 def ramp_paint(c, u, v, f):
@@ -35,7 +35,7 @@ def ramp_paint(c, u, v, f):
     for (a, b, lo, hi), (vl, G, tri) in zip([q[0] for q in RAMPS], ((-43.55, ((-44.25, -42.3), (-47.3, -46.0)), None), (-49.9, ((-52.4, -48.6),), (-5.15, -4.6)))):
         m = (u > a) & (u < b) & (v > lo) & (v < hi)
         if not m.any(): continue
-        o = np.full(c.shape, 1., np.float32) * np.float32([102, 116, 132]); w = lambda k: k[..., None]
+        o = np.full(c.shape, 1., np.float32) * np.float32([85, 96, 110]); w = lambda k: k[..., None]
         for y0, y1 in G: k = w(_bx(u - 7.15, 1.9, f) * _bx(v - (y0 + y1) / 2, (y1 - y0) / 2, f)); g = np.float32([64, 66, 66]) * (1.35 - .55 * w(_bx(np.mod(u, .5) - .25, .22, f))); o = o * (1 - k) + g * k
         k = w(_bx(v - vl, .06, f) * _bx(np.mod(u, 2.2) - 1.1, 1.06, f)); o = o * (1 - k) + np.float32([158, 166, 172]) * k
         if tri: t = (u - tri[0]) / (tri[1] - tri[0]); p = np.mod(v, .7) - .35; k = w(np.clip((t * .30 - np.abs(p)) / (2 * f) + .5, 0, 1) * ((t > 0) & (t < 1)) * (v < -49.4) * (v > -53.6)); o = o * (1 - k) + np.float32([176, 182, 186]) * k
@@ -187,6 +187,8 @@ def props(out, X, Y):
     out['car'] = [q for q in out['car'] if not sq(*at(q, 0), 2)]
     out['para'] = [q for q in out['para'] if not sq(*at(q, 0)) or at(q, 0)[0] < -31]
     out['lamp'] = [q for q in out['lamp'] if not (sq(*at(q, 0)) and at(q, 0)[0] < 44)]
+    fr = lambda u, v: 44 < u < 52 and -68 < v < 43                                             # 市庁舎の正面（capfront.py）の壁ぎわ: 街灯と石の腰掛けは正面の立体に入っている
+    out['lamp'] = [q for q in out['lamp'] if not fr(*at(q, 0))]; out['item'] = [q for q in out['item'] if q[0] != 'bench' or not fr(*at(q, 1))]
     for k in ('post', 'mast'): out[k] = [q for q in out[k] if not sq(*at(q, 0))]
     out['item'] = [q for q in out['item'] if not sq(*at(q, 1)) or at(q, 1)[0] > 44 and q[0] != 'toilets']
     for k, u, v, d, *s in items():

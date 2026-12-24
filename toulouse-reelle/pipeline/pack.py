@@ -5,7 +5,7 @@ for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '
 import json, pickle, time, math, base64, numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
-import facades as F, facades_run as FR, charts as CH, tone as T, mesh as M, civil as CV, fmt as FM, alsace as AL, capitole as CAP
+import facades as F, facades_run as FR, charts as CH, tone as T, mesh as M, civil as CV, fmt as FM, alsace as AL, capitole as CAP, capfront as CF
 import shapely, shapely.affinity, shapely.geometry as sg, mapbox_earcut as ec
 from scipy.ndimage import distance_transform_edt
 cv2.setNumThreads(1)
@@ -123,6 +123,23 @@ def tarp(r):
     if T_ > .72 * U: return None
     r = dict(r); r['b'] = [dict(b, cov=cv2.imencode('.png', np.where(cv2.dilate(k.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0, 0, c).astype(np.uint8))[1].tobytes()) for b, (c, k) in zip(r['b'], M)]; r['miss'] = min(1., r['miss'] + (1 - r['miss']) * T_ / max(U, 1e-6)); r['tarp'] = round(float(T_ / U), 2); return r
 
+def nosky(r):
+    """壁の上のふちに残った空（青空・白い空）を「写っていない所」にする。上のふちか、すでに消してある空とつながる、なめらかな所だけ"""
+    if not r or 'b' not in r or r['q'] is None: return r
+    j = int(np.argmax([b['zt'] for b in r['b']])); b = r['b'][j]; c = cv2.imdecode(np.frombuffer(b['cov'], np.uint8), 0); h, w = c.shape; im = cv2.imdecode(np.frombuffer(b['im'], np.uint8), 1); a = cv2.resize(im, (w, h), interpolation=cv2.INTER_AREA).astype(np.float32); m = (b['zt'] - b['zb']) / h
+    if h < 6 or w < 4: return r
+    B, G, Rr = a[..., 0], a[..., 1], a[..., 2]; Y = a.mean(-1); sd = np.sqrt(np.maximum(cv2.blur(Y * Y, (3, 3)) - cv2.blur(Y, (3, 3)) ** 2, 0)); cv = c > 127; hole = (~cv).astype(np.uint8); n, lb = cv2.connectedComponents(hole); up = set(np.unique(lb[:max(1, int(.3 / m))])) - {0}; gone = np.isin(lb, list(up)); wall = np.median(Y[cv]) if cv.any() else 0
+    blue = (B > Rr * 1.07 + 4) & (B > G * .985) & (Y > 72) & (sd < 13); white = (a.min(-1) > 214) & (a.max(-1) - a.min(-1) < 20) & (sd < 7) & (wall < 196); K = np.zeros((h, w), bool); seed = gone.copy(); seed[:max(1, int(.2 / m))] = True; near = cv2.dilate(seed.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    for like, thick in ((blue, 99.), (white, 1.6)):
+        n, lb, st, _ = cv2.connectedComponentsWithStats((like & cv).astype(np.uint8), connectivity=4)
+        for i in np.unique(lb[near & like & cv]):
+            q = lb == i
+            if i and st[i][4] >= 2 and st[i][4] * m / max(st[i][2], 1) < thick: K |= q
+    if not K.any(): return r
+    K = cv2.dilate(K.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0; f = (K & cv).sum() / max(cv.sum(), 1)
+    if f > .6: return None if f > .85 else r
+    r = dict(r); r['b'] = [dict(q, cov=cv2.imencode('.png', np.where(K, 0, c).astype(np.uint8))[1].tobytes()) if k == j else q for k, q in enumerate(r['b'])]; r['miss'] = min(1., r['miss'] + (1 - r['miss']) * float(f)); r['sky'] = round(float(f), 3); return r
+
 def to_local(wl):
     """壁の (u, z) → チャートの s へのずれ"""
     return wl['so'] - float(wl['a'] @ wl['d'])
@@ -137,7 +154,7 @@ def lendable(r):
 
 def cell_walls(X, Y, dens=(48., 28.)):
     """250 m の升目の壁 → タイルごとの (紙のリスト, 形)"""
-    B, W, C = FR.charts_of(X, Y); f = f'{FR.FD}/{X}_{Y}.pkl'; R = pickle.load(open(f, 'rb')) if os.path.exists(f) else {}; tiles = {}
+    B, W, C = FR.charts_of(X, Y); f = f'{FR.FD}/{X}_{Y}.pkl'; CF.cut(B, W); R = pickle.load(open(f, 'rb')) if os.path.exists(f) else {}; tiles = {}
     q = [(i, r) for i, r in R.items() if r and 'b' in r][::7]; w = [i >= len(C) or abs(cv2.imdecode(np.frombuffer(r['b'][0]['im'], np.uint8), 1).shape[1] / r['b'][0]['D'] - C[i]['len']) > .15 for i, r in q]
     if sum(w) > 2: raise SystemExit(f'fac/{X}_{Y}.pkl: 壁の番号がずれている ({sum(w)}/{len(w)})。tools の refac で合わせ直す')          # 建物の一覧を変えた後に起きる
     i0, j0 = int((X - E0) // TS), int((Y - N0) // TS); own_t = lambda q: (min(i0 + 1, max(i0, int(q[0] // TS))), min(j0 + 1, max(j0, int(q[1] // TS))))   # 升目をはみ出す建物の壁も、持ち主の升目のタイルに入れる
@@ -149,13 +166,13 @@ def cell_walls(X, Y, dens=(48., 28.)):
     for i in HB: B[i]['hit'] = True
     for i, c in enumerate(C):
         if c['b'] in HB: continue
-        m, _ = F.chart_points(c, np.array([c['len'] / 2]), np.array([0.])); t = own_t(m[0]); r = tarp(R.get(i)) if i not in LQ and not CH.rail(B[c['b']]) else None; r = r if r and 'b' in r and r['miss'] < .55 and r['q'] > .12 else None; tiles.setdefault(t, []).append((i, c, r))
+        m, _ = F.chart_points(c, np.array([c['len'] / 2]), np.array([0.])); t = own_t(m[0]); r = nosky(tarp(R.get(i))) if i not in LQ and not CH.rail(B[c['b']]) else None; r = r if r and 'b' in r and r['miss'] < .55 and r['q'] > .12 else None; tiles.setdefault(t, []).append((i, c, r))
     RL = {i for i, c in enumerate(C) if CH.rail(B[c['b']])}; nr = {}                                     # 透ける柵: 写真を貼らず、棒で描く
     for i, w in enumerate(W):                                               # どのチャートにも入らない小さな壁
         if w['own'] and w['b'] not in HB and not w['vis'].is_empty and w['vis'].area > .02 and w.get('ring', -1) == -1: q = w['q'][0][:, :2].mean(0); nr.setdefault(own_t(q), []).append(w)
     # 写真のない壁に貸す、本物の壁の候補（升目全体）。同じ建物・似た高さ・近い所を優先する
     hgt = lambda c, zg: c['z1'] - zg; mid = {i: F.chart_points(c, np.array([c['len'] / 2]), np.array([0.]))[0][0, :2] for L in tiles.values() for i, c, r in L}
-    don = [(t, i, hgt(c, float(np.median(r['zg']))), c, *mid[i]) for t, L in tiles.items() for i, c, r in L if r is not None and c['base'] and r['miss'] < .35 and c['len'] > 5 and r['q'] > .2 and not r.get('fin')]; bor = {}; ext = {}; bad = {d[1]: lendable(tiles_r[d[1]]) for tiles_r in [{i: r for L in tiles.values() for i, c, r in L}] for d in don}
+    don = [(t, i, hgt(c, float(np.median(r['zg']))), c, *mid[i]) for t, L in tiles.items() for i, c, r in L if r is not None and c['base'] and not ('cut' in B[c['b']] and all(W[k]['vis'].is_empty for k in c['walls'])) and r['miss'] < .35 and c['len'] > 5 and r['q'] > .2 and not r.get('fin')]; bor = {}; ext = {}; bad = {d[1]: lendable(tiles_r[d[1]]) for tiles_r in [{i: r for L in tiles.values() for i, c, r in L}] for d in don}
     for t, L in tiles.items():
         for i, c, r in L:
             ht = c['z1'] - c['z0']
@@ -163,8 +180,8 @@ def cell_walls(X, Y, dens=(48., 28.)):
             best = None
             for d in don:
                 e = abs(math.log(max(d[2], 1) / ht)); same = d[3]['b'] == c['b']; far = d[0] != t
-                if e > (.62 if same else .5) or far and c['area'] < 25: continue
-                v = e * 3 + math.hypot(d[4] - mid[i][0], d[5] - mid[i][1]) / 60 + .4 * max(0, c['len'] / d[3]['len'] - 1) - (.5 if same else 0) + (.35 if far else 0) + bad[d[1]]
+                if e > (.62 if same else .5) or far and c['area'] < 25 or not same and 'cut' in B[d[3]['b']]: continue            # 市庁舎のしま模様の壁は、市庁舎の中だけで使い回す
+                v = e * 3 + math.hypot(d[4] - mid[i][0], d[5] - mid[i][1]) / (220 if same else 60) + .4 * max(0, c['len'] / d[3]['len'] - 1) - (.6 if same else 0) + (.35 if far and not same else 0) + bad[d[1]]
                 if best is None or v < best[0]: best = (v, d)
             if best: bor[i] = best[1]; (ext.setdefault(t, set()).add(best[1][1]) if best[1][0] != t else None)
     byi = {i: (c, r) for L in tiles.values() for i, c, r in L}
@@ -248,7 +265,7 @@ def roofs(t, B, W):
         if a[0] > O[0] + TS or a[2] < O[0] or a[1] > O[1] + TS or a[3] < O[1]: continue
         for q, n, ar in b['roofs']:
             if n[2] < .06: continue
-            p = sg.Polygon(q[0][:, :2], [h[:, :2] for h in q[1:]]); p = p if p.is_valid else p.buffer(0); p = p.intersection(bx); d = float(q[0].mean(0) @ n)
+            p = sg.Polygon(q[0][:, :2], [h[:, :2] for h in q[1:]]); p = p if p.is_valid else p.buffer(0); p = p.intersection(bx); p = p.difference(b['cut']) if 'cut' in b else p; d = float(q[0].mean(0) @ n)
             for r in polys(p):
                 if r.area < .01: continue
                 V, I = earcut(r); z = (d - V @ n[:2]) / n[2]; g.add(np.c_[C100(V - O), C100(z)], I)
