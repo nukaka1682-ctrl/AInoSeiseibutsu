@@ -98,7 +98,11 @@ def first(n, L, r=9999, steps=FIRST):
     """となりの升目からも読まれるので、先に全部作っておく段: 塀と柵（と、まちがいの塀を外す段、透ける柵を見分ける段、もう無い塀を外す段）、写真で見つける柱、信号機、壁の街灯、標識、縁石、車止め、街の小物、新しい花壇と若い木"""
     for tag, d, ext in steps:
         q = [f'{x},{y}' for x, y in L if not os.path.exists(f'{OUT}/{d}/{x}_{y}.{ext}')]; k, *op = tag.split(); os.environ['DETM'] = 's' if op or r > 1180 else 'm'
-        if q: print(tag, len(q), sh(tag.replace(' ', '_'), 0, 0, k + '.py', *op, n, *q), flush=True)
+        if not q: continue
+        print(tag, len(q), sh(tag.replace(' ', '_'), 0, 0, k + '.py', *op, n, *q), flush=True)
+        for _ in range(2):                                                                     # 1 つの升目の失敗で止まった時は、残りをもう一度
+            m = [c for c in q if not os.path.exists(f'{OUT}/{d}/{c.replace(",", "_")}.{ext}')]
+            if m: print(tag, 'again', len(m), sh(tag.replace(' ', '_') + '_again', 0, 0, k + '.py', *op, n, *m[::-1]), flush=True)
 
 def posed(need, t0):
     """写真の向きが、この半径まで決まるのを待つ（poses_smooth.py が radius.txt に書く）"""

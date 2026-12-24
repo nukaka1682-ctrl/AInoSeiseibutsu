@@ -635,12 +635,24 @@ def curb(X, Y, L):
         o.append([k, x, y, z, a, *s])
     return o
 
+def lines(W, t):
+    """架線: [太さ mm, x, y, z（cm、z は原点から）, …]。まん中がこのタイルにある区間だけ"""
+    o = []; x0, y0 = t[0] * TS, t[1] * TS; c = lambda q: [round((q[0] - x0) * 100), round((q[1] - y0) * 100), round(q[2] * 100)]
+    for r, *P in W:
+        k = [x0 <= (a[0] + b[0]) / 2 < x0 + TS and y0 <= (a[1] + b[1]) / 2 < y0 + TS for a, b in zip(P, P[1:])]; i = 0
+        while i < len(k):
+            if not k[i]: i += 1; continue
+            j = i
+            while j < len(k) and k[j]: j += 1
+            o.append([r, *(v for q in P[i:j + 1] for v in c(q))]); i = j
+    return o
+
 def props(t):
     """タイルの小物（props.py の出力）。位置は cm、角度は度"""
     X = int((t[0] * TS + E0) // 250 * 250); Y = int((t[1] * TS + N0) // 250 * 250); p = f'{OUT}/prop/{X}_{Y}.json'; x0, y0 = t[0] * TS + E0, t[1] * TS + N0
     if not os.path.exists(p): return None
     J = json.load(open(p)); J['item'] = curb(X, Y, J['item']); inn = lambda x, y: x0 <= x < x0 + TS and y0 <= y < y0 + TS; c = lambda x, y, z: [round((x - x0) * 100), round((y - y0) * 100), round((z - H0) * 100)]; r = lambda v, k=100: round(v * k)
-    return dict(c=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5]), r(q[6]), *q[7]] + ([round(q[10] * 1000)] if len(q) > 10 and q[10] else []) for q in J['car'] if inn(*q[:2]) and not q[8]], l=[c(*q[:3]) + [r(q[3]), r(q[4]), r(q[5]), q[6], round(q[7])] + ([q[8]] if len(q) > 8 else []) for q in J['lamp'] if inn(*q[:2])], m=[c(*q[:3]) + [r(q[3]), q[4]] for q in J.get('mast', []) if inn(*q[:2])], b=[c(*q[:3]) + [r(q[3])] + ([r(q[4])] if len(q) > 4 else []) for q in J['post'] if inn(*q[:2])], x=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5])] for q in J.get('barr', []) if inn(*q[:2])], p=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5]), r(q[6]), *q[7]] + ([r(q[8])] if len(q) > 8 else []) for q in J['para'] if inn(*q[:2])], i=[[q[0]] + c(*q[1:4]) + [q[4]] + [r(v) for v in q[5:]] for q in J['item'] if inn(*q[1:3])])
+    return dict(c=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5]), r(q[6]), *q[7]] + ([round(q[10] * 1000)] if len(q) > 10 and q[10] else []) for q in J['car'] if inn(*q[:2]) and not q[8]], l=[c(*q[:3]) + [r(q[3]), r(q[4]), r(q[5]), q[6], round(q[7])] + ([q[8]] if len(q) > 8 else []) for q in J['lamp'] if inn(*q[:2])], m=[c(*q[:3]) + [r(q[3]), q[4]] for q in J.get('mast', []) if inn(*q[:2])], b=[c(*q[:3]) + [r(q[3])] + ([r(q[4])] if len(q) > 4 else []) for q in J['post'] if inn(*q[:2])], x=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5])] for q in J.get('barr', []) if inn(*q[:2])], p=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5]), r(q[6]), *q[7]] + ([r(q[8])] if len(q) > 8 else []) for q in J['para'] if inn(*q[:2])], i=[[q[0]] + c(*q[1:4]) + [q[4]] + [r(v) for v in q[5:]] for q in J['item'] if inn(*q[1:3])], w=lines(J.get('wire', []), t))
 
 def civil(t, gen):
     """橋・護岸の床（d）、水面（wa）。橋の側面は写真のない壁（gen）に足す"""

@@ -19,11 +19,13 @@ def load(V, j, col=False):
     return cv2.imread(p if big else PL.get_pano(m, 'sd') or '', (cv2.IMREAD_REDUCED_COLOR_2 if big else cv2.IMREAD_COLOR) if col else cv2.IMREAD_REDUCED_GRAYSCALE_2 if big else cv2.IMREAD_GRAYSCALE)
 
 _D = None
-def rays(R):
-    """水平に直した円筒の図（方位 × 仰角）の、写真の中の向き（経度と緯度）"""
+def rays(R, q=8):
+    """水平に直した円筒の図（方位 × 仰角）の、写真の中の向き（経度と緯度）。なめらかなので、q 画素おきに求めて補間する"""
     global _D
-    if _D is None: T, E = np.meshgrid(np.radians((np.arange(AZ) + .5) * 360 / AZ), np.radians(EL0 - (np.arange(NE) + .5) * DE)); _D = np.stack([np.sin(T) * np.cos(E), np.cos(T) * np.cos(E), np.sin(E)], -1).reshape(-1, 3).astype(np.float32)
-    d = _D @ R.astype(np.float32); return np.arctan2(d[:, 0], d[:, 1]).reshape(NE, AZ) / (2 * np.pi) + .5, .5 - np.arcsin(np.clip(d[:, 2], -1, 1)).reshape(NE, AZ) / np.pi
+    if _D is None: T, E = np.meshgrid(np.radians(((np.arange(-1, AZ // q + 1) + .5) * q) * 360 / AZ), np.radians(EL0 - (np.arange(-1, NE // q + 1) + .5) * q * DE)); _D = np.stack([np.sin(T) * np.cos(E), np.cos(T) * np.cos(E), np.sin(E)], -1), T / (2 * np.pi)
+    d = _D[0] @ R; t = np.arctan2(d[..., 0], d[..., 1]) / (2 * np.pi) + .5 - _D[1]; t -= np.round(t - t[t.shape[0] // 2, 0]); la = .5 - np.arcsin(np.clip(d[..., 2], -1, 1)) / np.pi      # 経度は、方位との差にして継ぎ目をなくす
+    up = lambda m: cv2.resize(m.astype(np.float32), None, fx=q, fy=q, interpolation=cv2.INTER_LINEAR)[q:-q, q:-q]
+    lo = up(t) + ((np.arange(AZ, dtype=np.float32) + .5) / AZ)[None]; return lo - np.floor(lo), up(la)
 
 def ridges(img, lo, la):
     """両わきとの明るさの差を、いくつかの幅で測る（正 = 暗いすじ、負 = 明るいすじ）"""
@@ -34,7 +36,7 @@ def ridges(img, lo, la):
 
 @njit(cache=True, fastmath=True)
 def vote(B, Z, ok, x0, y0, cx, cy, cz, RG, SG, low, up, wd, i0, j0):
-    h_, w_ = B.shape[1], B.shape[2]; K = RG.shape[0]; NE_, AZ_ = RG.shape[1], RG.shape[2]
+    h_, w_ = B.shape[1], B.shape[2]; K = RG.shape[0]; NE_, AZ_ = RG.shape[1], RG.shape[2]; nl, nu = len(low), len(up); vl, vu = np.empty(nl, np.int64), np.empty(nu, np.int64)
     for i in range(i0, i0 + h_):
         for j in range(j0, j0 + w_):
             if ok[i, j] == 0: continue
@@ -50,24 +52,25 @@ def vote(B, Z, ok, x0, y0, cx, cy, cz, RG, SG, low, up, wd, i0, j0):
                 if s >= 11 and s != 255: hid += 1
                 if s == 255: hid = 9
             if hid >= 2: continue
+            m = 0; mu = 0
+            for h in low:                                                                     # 高さごとの行は、1 回だけ求める
+                v = int((14. - math.degrees(math.atan((z + h - cz) / D))) / .125)
+                if 0 <= v < NE_: vl[m] = v; m += 1
+            for h in up:
+                v = int((14. - math.degrees(math.atan((z + h - cz) / D))) / .125)
+                if 0 <= v < NE_: vu[mu] = v; mu += 1
             for pol in (0, 1):
                 sg = 1. if pol == 0 else -1.; b = 0.
-                for q in range(-1, 2):                                                        # 向きのわずかなずれを許す
-                    uu = (u + q) % AZ_; s = 0.; m = 0
-                    for h in low:
-                        v = int((14. - math.degrees(math.atan((z + h - cz) / D))) / .125)
-                        if v < 0 or v >= NE_: continue
-                        e = sg * RG[k, v, uu] / .20; s += min(1.2, max(-.4, e)); m += 1
-                    if m < 6: continue
-                    s = (s / m - .30) / .55
-                    if s <= 0: continue
-                    c = 0.; m = 0
-                    for h in up:
-                        v = int((14. - math.degrees(math.atan((z + h - cz) / D))) / .125)
-                        if v < 0 or v >= NE_: continue
-                        e = sg * RG[k, v, uu] / .20; c += min(1., max(0., e)); m += 1
-                    if m: s *= max(0., 1. - 1.6 * c / m)
-                    if s > b: b = s
+                if m >= 6:
+                    for q in range(-1, 2):                                                    # 向きのわずかなずれを許す
+                        uu = (u + q) % AZ_; s = 0.
+                        for a in range(m): e = sg * RG[k, vl[a], uu] / .20; s += min(1.2, max(-.4, e))
+                        s = (s / m - .30) / .55
+                        if s <= 0: continue
+                        c = 0.
+                        for a in range(mu): e = sg * RG[k, vu[a], uu] / .20; c += min(1., max(0., e))
+                        if mu: s *= max(0., 1. - 1.6 * c / mu)
+                        if s > b: b = s
                 B[pol, i - i0, j - j0] = min(b, 1.)
             B[2, i - i0, j - j0] = 1.25 - D / 16.; B[3, i - i0, j - j0] = math.cos(2 * t); B[4, i - i0, j - j0] = math.sin(2 * t)
 

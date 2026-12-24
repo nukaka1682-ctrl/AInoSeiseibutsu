@@ -74,7 +74,7 @@ def one(V, img, q, RT, RD):
                 L = look(V, i[n], P); A.append(L == 7); w.append(c[n] * min(1, 7 / d[n]) * (1 if V.kind[i[n]] == 'X' else .7))
             A, w = np.stack(A).astype(np.float32), np.array(w); m = (A * w[:, None, None]).sum(0) / w.sum(); ar = (m > .5).sum() * .0016
             if ar < .04: continue
-            ag = float((np.maximum(m, 1 - m)[(A.max(0) > 0)]).mean()) if len(A) > 1 else .72; cl = float((col[f, 0] * w).sum() / w.sum()); pr = 0. if st is None else .20 * max(np.exp(-(min(dang(az, st), dang(az, st + np.pi)) / .25) ** 2), .7 * np.exp(-(min(dang(az, st + np.pi / 2), dang(az, st - np.pi / 2)) / .20) ** 2)); sc = ag + pr + .5 * min(cl, .5) + .03 * min(len(A), 4)
+            ag = float((np.maximum(m, 1 - m)[(A.max(0) > 0)]).mean()) if len(A) > 1 else .72; cl = float((col[np.nonzero(f)[0][:7], 0] * w).sum() / w.sum()); pr = 0. if st is None else .20 * max(np.exp(-(min(dang(az, st), dang(az, st + np.pi)) / .25) ** 2), .7 * np.exp(-(min(dang(az, st + np.pi / 2), dang(az, st - np.pi / 2)) / .20) ** 2)); sc = ag + pr + .5 * min(cl, .5) + .03 * min(len(A), 4)
             if side and dang(az, out_az) < 2.3: continue
             if best is None or sc > best[0]: best = (sc, az, m, cl, f)
         if best is None: break

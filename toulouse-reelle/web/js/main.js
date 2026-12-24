@@ -7,6 +7,7 @@ import { Shadows } from './shadow.js';
 import { City } from './stream.js';
 import { Veg } from './veg.js';
 import { Props } from './props.js';
+import { Wires } from './wires.js';
 import { Water } from './water.js';
 import { World } from './world.js';
 import { Input } from './input.js';
@@ -30,7 +31,7 @@ const setTime = (h, cloud = N('cloud', .4), day = N('day', 150)) => { const [az,
 const get = p => fetch(DATA + p).then(r => { if (!r.ok) throw new Error(p); return r.json(); }), [ix, data] = await Promise.all([get('/index.json'), DEV && !Q.has('life') ? get('/city.json').catch(() => null) : get('/city.json')]);
 bp(.3);
 U.uDet.value = makeDetail(gl, touch ? 512 : 1024, 8);
-const city = new City(gl, scene, sh, DATA, ix, { R0: N('r0', R0), R1: N('r1', R1), size: N('tex', TX) }), water = city.water = new Water(gl, scene, { reflect: N('refl', RF) > 0 }), veg = new Veg(city, scene, sh), props = new Props(city, scene, sh, { R: R1 * .68 }), world = new World(city, props), bike = new Bike(world, scene, sh), rig = new Rig(cam, world), input = new Input(gl.domElement), far = new Far(city, scene, sh, DATA, ix, { R: N('far', RX) });
+const city = new City(gl, scene, sh, DATA, ix, { R0: N('r0', R0), R1: N('r1', R1), size: N('tex', TX) }), water = city.water = new Water(gl, scene, { reflect: N('refl', RF) > 0 }), veg = new Veg(city, scene, sh), props = new Props(city, scene, sh, { R: R1 * .68 }), wires = new Wires(city, scene), world = new World(city, props), bike = new Bike(world, scene, sh), rig = new Rig(cam, world), input = new Input(gl.domElement), far = new Far(city, scene, sh, DATA, ix, { R: N('far', RX) });
 const eye = new Eye(gl, sky); let mons = null, capi = null, mload = Promise.all([get('/mons.json').then(d => { mons = O.mons = new Mons(scene, sh, world, d); }).catch(e => console.warn('mons', e.message)), get('/capi.json').then(async d => { const u = DATA + '/capi.webp'; let t; if (touch) t = city.tex(await city.pool.run('pic', { url: u, fmt: city.fmt }, 60)); else { t = new T.Texture(await createImageBitmap(await (await fetch(u)).blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })); t.flipY = false; t.anisotropy = 8; t.needsUpdate = true; } capi = O.capi = new Capi(scene, sh, d, t); }).catch(e => console.warn('capi', e.message))]).finally(() => { mload = null; });
 addEventListener('resize', () => { gl.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); });
 
