@@ -54,7 +54,7 @@ def sift(g, mask, nf):
     if D is None or not len(K): return None
     D = np.sqrt(D / (D.sum(1, keepdims=True) + 1e-6)).astype(np.float32); return np.array([q.pt for q in K], np.float32), np.array([q.size for q in K], np.float32), D
 
-def feat(m, kind, C, R, rmax=44., nmax=16):
+def feat(m, kind, C, R, rmax=44., nmax=12):
     """1 枚の写真を、まわりの建物の壁と地面に写して特徴点をとる: {面の番号: (面の上の位置 m, 大きさ, 記述, カメラ座標の向き, 壁の線分)}"""
     p = PL.get_pano(m, 'sd'); im = cv2.imread(p, 0) if p else None
     if im is None: return None
@@ -95,7 +95,7 @@ def match(A, B, gate=5.5, gz=1.8, ratio=.84):
 
 def epi(a, b, t):
     """a, b = 世界の向き (n,3), t = a のカメラから b のカメラへの向き (…,3)。エピポーラ面からのずれ（rad のおおよそ）"""
-    n = np.cross(a, b); q = np.abs(n @ t.T); la = np.linalg.norm(np.cross(a[:, None], t[None]), axis=2); lb = np.linalg.norm(np.cross(b[:, None], t[None]), axis=2); return q / np.maximum(np.maximum(la, lb), 1e-3) / np.maximum(la + lb, 1e-3) * 2
+    n = np.cross(a, b); q = np.abs(n @ t.T); la, lb = (np.sqrt(np.maximum(1 - (v @ t.T) ** 2, 0)) for v in (a, b)); return q / np.maximum(np.maximum(la, lb), 1e-3) / np.maximum(la + lb, 1e-3) * 2
 
 def rot(w):
     a = np.linalg.norm(w)
@@ -106,12 +106,13 @@ def relate(a, b, T, rng, yaw=18., first=math.radians(1.3), last=math.radians(.30
     """2 枚の世界の向き a, b（もとの姿勢で回したもの）と、もとの基線 T（a→b）から、合う点を選ぶ。戻り値: 合う点の番号, b の回転の直し, 基線の向き"""
     L = np.linalg.norm(T); t0 = T / max(L, 1e-6); lim = math.cos(math.radians(min(80, 25 + 170 / max(L, 1)))); best = (0, None)
     if len(a) < 12: return None
+    A_, B_ = (a, b) if len(a) <= 260 else (lambda k: (a[k], b[k]))(rng.choice(len(a), 260, replace=False))      # 総当たりは一部の点だけで
     for ps in np.radians(np.arange(-yaw, yaw + .1, 2.)):
-        c, s = math.cos(ps), math.sin(ps); bb = b @ np.array([[c, s, 0], [-s, c, 0], [0, 0, 1.]]); n = np.cross(a, bb); l = np.linalg.norm(n, axis=1); k = np.nonzero(l > .06)[0]
+        c, s = math.cos(ps), math.sin(ps); bb = B_ @ np.array([[c, s, 0], [-s, c, 0], [0, 0, 1.]]); n = np.cross(A_, bb); l = np.linalg.norm(n, axis=1); k = np.nonzero(l > .06)[0]
         if len(k) < 8: continue
-        i, j = rng.choice(k, 160), rng.choice(k, 160); t = np.cross(n[i], n[j]); q = np.linalg.norm(t, axis=1); t = t[q > 1e-5] / q[q > 1e-5, None]; t *= np.sign(t @ t0)[:, None]; t = t[(t @ t0 > lim) & (np.abs(t[:, 2]) < .35)]
+        i, j = rng.choice(k, 120), rng.choice(k, 120); t = np.cross(n[i], n[j]); q = np.linalg.norm(t, axis=1); t = t[q > 1e-5] / q[q > 1e-5, None]; t *= np.sign(t @ t0)[:, None]; t = t[(t @ t0 > lim) & (np.abs(t[:, 2]) < .35)]
         if not len(t): continue
-        e = epi(a, bb, t); w = np.minimum(l / .15, 1.); sc = (np.maximum(0, 1 - (e / first) ** 2) * w[:, None]).sum(0); m = int(sc.argmax())
+        e = epi(A_, bb, t); w = np.minimum(l / .15, 1.); sc = (np.maximum(0, 1 - (e / first) ** 2) * w[:, None]).sum(0); m = int(sc.argmax())
         if sc[m] > best[0]: best = (sc[m], (ps, t[m]))
     if best[1] is None: return None
     ps, t = best[1]; c, s = math.cos(ps), math.sin(ps); R = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1.]])                          # b_new = R @ b

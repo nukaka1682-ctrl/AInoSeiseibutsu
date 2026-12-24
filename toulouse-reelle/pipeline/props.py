@@ -264,10 +264,15 @@ def cell(X, Y, V=None):
         elif q[6] == 1: q[6] = PO.wallstyle(q[0] - E0, q[1] - N0, 1 if oldw.contains(shapely.Point(q[0], q[1])) else 5)
     import signs as SI; MV = SI.moved(X, Y)
     out['lamp'] = G + L1; out['mast'] = []; out['item2'] = []; GW = {}
+    import signals as SG; SI_ = SG.load(X, Y)
     for k, q in enumerate(Q_):                                                               # 写真で見つけた柱: 街灯・信号・標識
         p = MV.get((q['x'], q['y'])) or (q['x'], q['y']); x, y = p[0] + E0, p[1] + N0; z = gz1(x, y); H = q['H']; tn = PO.tone(q); ro = PO.role(q); nl = len(PM.get(k, []))
         if RT is not None: d, i = RT.query((x, y)); v = RD[i, :2] - (x, y); v = v / max(d, .1); t = RD[i, 2]; f = 1 if (v[0] * np.sin(t) - v[1] * np.cos(t)) < 0 else -1; az = (90 - np.degrees(t if f < 0 else t + np.pi)) % 360      # 右側通行: 道の右に立つ物は、来る車の方を向く
         else: v = np.array([1., 0]); az = 0
+        sg = next((s for s in SI_ if np.hypot(s['x'] - q['x'], s['y'] - q['y']) < .15), None) if SI_ is not None else None
+        if sg:                                                                               # 信号機（signals.py）: 柱と、車用・歩行者用の灯
+            out['item2'] += SG.heads(sg, x, y, z, az, float(np.degrees(np.arctan2(-v[0], -v[1])) % 360))
+            if not (nl and H >= 5.6): out['mast'].append([round(x, 2), round(y, 2), round(z, 2), SG.top(sg, H), tn]); continue
         if nl and (ro == 'pole' or H >= 5.6):
             gw = (0., 0., 0)
             if H < 5.7 and V is not None and V.on: gw = V.girth(q['x'], q['y'], z - H0)
@@ -275,7 +280,7 @@ def cell(X, Y, V=None):
             if H >= 5.7: H = max(H, 8.) if H < 7.2 else min(H, 11.)
             ty = PO.style(q['x'], q['y'], H, tn, gw[0]); H = min(H, 5.) if ty == 4 else H; out['lamp'].append([round(x, 2), round(y, 2), round(z, 2), round(H, 2), round(float(v[0]), 2), round(float(v[1]), 2), ty, nl, tn])
             if ty in (4, 10) and gw[2]: GW[(round(x, 2), round(y, 2))] = float(np.clip((gw[0] - .1) / .025, -2, 2))
-        elif ro == 'light': out['item2'].append(['traffic_signals', round(x, 2), round(y, 2), round(z, 2), round(float(az))])
+        elif ro == 'light' and SI_ is None: out['item2'].append(['traffic_signals', round(x, 2), round(y, 2), round(z, 2), round(float(az))])
         else: out['mast'].append([round(x, 2), round(y, 2), round(z, 2), round(min(H, 9.), 2), tn])
     LW = [q for q in out['lamp'] if (q[0], q[1]) in GW and q[6] in (4, 10)]; ls = np.array([GW[(q[0], q[1])] for q in LW])      # 低い灯は、通りごとに同じ形: まわりの測った太さと合わせて決める
     for i_, q in enumerate(LW): dl = np.array([np.hypot(p[0] - q[0], p[1] - q[1]) + 99 * (abs(p[3] - q[3]) > .9) for p in LW]); wl = np.where(dl < 25, 1., np.where(dl < 50, .5, 0.)); wl[i_] = 0; q[6] = 4 if ls[i_] + (np.clip(ls, -1, 1) * wl).sum() > 0 else 10
@@ -321,7 +326,7 @@ def cell(X, Y, V=None):
     for x, y, k, d in K:
         k = KIND[int(k)]
         if k in ('cafe', 'crossing', 'toilets'): continue
-        if k == 'traffic_signals' and (any(np.hypot(q[1] - x, q[2] - y) < 14 for q in out['item2']) or V is not None and V.nview(x - E0, y - N0, gz1(x, y) - H0) >= 2): continue      # 写真で見つけた信号を使う
+        if k == 'traffic_signals' and (any(q[0] in ('feu', 'feup', 'traffic_signals') and np.hypot(q[1] - x, q[2] - y) < 14 for q in out['item2']) or V is not None and V.nview(x - E0, y - N0, gz1(x, y) - H0) >= 2): continue      # 写真で見つけた信号を使う
         w = wall(x, y); a = d
         if a < 0 and RT is not None: q, i = RT.query((x, y)); t = np.arctan2(RD[i, 1] - y, RD[i, 0] - x); a = (90 - np.degrees(RD[i, 2] + (np.pi / 2 if np.sin(t - RD[i, 2]) > 0 else -np.pi / 2))) % 360
         if k == 'traffic_signals': a = (a + 90) % 360
