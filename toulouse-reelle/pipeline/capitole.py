@@ -101,7 +101,30 @@ def breaks(O, TS):
         L = abs(d - c); n = int(L / .6) + 1; t = np.linspace(0, 1, n); vs = c + (d - c) * t; k = np.sign(d - c); us = np.linspace(a, b, 4)[1:-1]; U = np.r_[np.full(n, a), us, np.full(n, b)]; V = np.r_[vs, np.full(len(us), d), vs[::-1]]; T = np.r_[t, np.ones(len(us)), t[::-1]]
         Nu = np.r_[np.full(n - 1, -1.), -1, np.zeros(len(us)), 1, np.ones(n - 1)]; Nv = np.r_[np.zeros(n - 1), k, np.full(len(us), k), k, np.zeros(n - 1)]; x, y = xy(U, V); P = np.c_[x - O[0], y - O[1]]; N = np.c_[Nu * math.cos(A) - Nv * math.sin(A), Nu * math.sin(A) + Nv * math.cos(A)]
         if (P > .5).all() and (P < TS - .5).all(): R.append((P, N, h0 - .3 + (h1 - h0) * T, np.full(len(U), hg)))
+    # 地下駐車場の坂のふち（石の台の中にかくれる線）: 坂 1 = 北・東・まんなか、坂 2 = 南・西・まんなか
+    up = lambda u, v, n: z(*xy(u + n[0] * .7, v + n[1] * .7)) - H0
+    for q, o_, L in ((RAMPS[0], RAMPS[1], ((-8.2, -42., 16.2, -42., (0, 1)), (16.2, -42., 16.2, -48.06, (1, 0)), (16.2, -48.06, 5.9, -48.06, (0, -1)))), (RAMPS[1], RAMPS[0], ((17., -54.38, -7.82, -54.38, (0, -1)), (-7.82, -54.38, -7.82, -48.06, (-1, 0)), (-7.82, -48.06, 4.7, -48.06, (0, 1))))):
+        U, V, Q, H = [], [], [], []
+        for i, (a, c, b, d, n) in enumerate(L):
+            t = np.linspace(0, 1, int(max(abs(b - a), abs(d - c)) / .6) + 1)[(1 if i else 0):]; u, v = a + (b - a) * t, c + (d - c) * t; U.append(u); V.append(v); Q.append(np.tile(np.float64(n), (len(t), 1))); H.append(slope(o_, u) if i == 2 else up(u, v, n))
+            if i < 2: Q[-1][-1] += L[i + 1][4]
+        U, V, Q, H = map(np.concatenate, (U, V, Q, H)); x, y = xy(U, V); P = np.c_[x - O[0], y - O[1]]; N = np.c_[Q[:, 0] * CA - Q[:, 1] * SA, Q[:, 0] * SA + Q[:, 1] * CA]; lo = slope(q, U)
+        if (P > .5).all() and (P < TS - .5).all(): R.append((P, N, lo, np.maximum(H, lo + .02)))
     return R
+def guards(bx):
+    """坂と階段の穴に落ちないための線 [(x0, y0, x1, y1, z)]。石の台と柵の外がわ。z = その線が効く床の高さ（±1.6 m）"""
+    if not near(*bx): return []
+    R = [(a, b, c, d, z_) for a, b, c, d in ((-8.22, 16.62, -42.22, -41.12), (-7.5, 15.9, -48.5, -47.62), (-7.5, 16.42, -54.8, -53.96), (-8.22, -7.42, -54.8, -47.62), (15.8, 16.62, -48.5, -41.15)) for z_ in (12.9, 10.3)] + [(2.92, 5.13, -56.03, -54.8, 13.)]
+    for a, b, c, d, h0, h1, hg in STAIRS: k = np.sign(d - c); lo, hi = sorted((c - .1 * k, d + .3 * k)); R.append((a - .3, b + .22, lo, hi, hg + .2))
+    o = []
+    for a, b, c, d, z_ in R:
+        q = [(a, c), (b, c), (b, d), (a, d), (a, c)]
+        for (u0, v0), (u1, v1) in zip(q[:-1], q[1:]):
+            n = max(1, int(math.hypot(u1 - u0, v1 - v0) / 4))
+            for i in range(n):
+                p, r = xy(u0 + (u1 - u0) * i / n, v0 + (v1 - v0) * i / n), xy(u0 + (u1 - u0) * (i + 1) / n, v0 + (v1 - v0) * (i + 1) / n); mx, my = (p[0] + r[0]) / 2, (p[1] + r[1]) / 2
+                if bx[0] <= mx < bx[2] and bx[1] <= my < bx[3]: o.append((*p, *r, float(z_)))
+    return o
 def hit(r):
     """この広場で、点群から壁と読みちがえた物（傘・坂の台・階段の柵）か"""
     k = r.get('key', (0, 0, 0))

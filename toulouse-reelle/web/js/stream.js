@@ -57,5 +57,7 @@ export class City {
   near(p, r, fine) { const n = Math.ceil(r / TS), i0 = Math.floor(p.x / TS), j0 = Math.floor(-p.z / TS); for (let i = i0 - n; i <= i0 + n; i++) for (let j = j0 - n; j <= j0 + n; j++) { const k = i + '_' + j; if (!(k in this.ix.tiles) || this.dist(i, j, p) > r) continue; const t = this.t.get(k); if (!t || t.st !== 2 || fine && this.dist(i, j, p) < Math.min(r, this.R0) && t.l0 !== 2 && t.l0 !== -1) return false; } return true; }
   // 路面の種類（0 不明 1 車道 2 歩道・広場 3 土・草）
   cls(x, z) { const i = Math.floor(x / TS), j = Math.floor(-z / TS), t = this.t.get(i + '_' + j); if (!t?.g?.mk) return 0; const n = t.g.aux.w, a = Math.min(n - 1, (x - i * TS) / TS * n | 0), b = Math.min(n - 1, (TS - (-z - j * TS)) / TS * n | 0); return t.g.mk[b * n + a] >> 3 & 3; }
+  // 舗装の種類（mater.py の表: 0 アスファルト 1 でこぼこの石 2 大きな石板 3 平らな小さい石 4 コンクリート 5 砂 6 芝 7 丸石。分からなければ -1）
+  pave(x, z) { const i = Math.floor(x / TS), j = Math.floor(-z / TS), M = this.t.get(i + '_' + j)?.g?.M; if (!M) return -1; const n = M.n, a = Math.min(n - 1, (x - i * TS) / TS * n | 0), b = Math.min(n - 1, (TS - (-z - j * TS)) / TS * n | 0), v = M.d[b * n + a]; return v === 1 ? 3 : v >> 5; }
   get busy() { let n = 0; for (const t of this.t.values()) if (t.st === 1 || t.l0 === 1) n++; return n; }
 }
