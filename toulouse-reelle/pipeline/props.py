@@ -282,6 +282,14 @@ def cell(X, Y, V=None):
             if ty in (4, 10) and gw[2]: GW[(round(x, 2), round(y, 2))] = float(np.clip((gw[0] - .1) / .025, -2, 2))
         elif ro == 'light' and SI_ is None: out['item2'].append(['traffic_signals', round(x, 2), round(y, 2), round(z, 2), round(float(az))])
         else: out['mast'].append([round(x, 2), round(y, 2), round(z, 2), round(min(H, 9.), 2), tn])
+    for sg in SI_ or []:                                                                     # 柱としては見つからず、灯そのものから見つけた信号機
+        if not sg.get('new') or not (X <= sg['x'] + E0 < X + 250 and Y <= sg['y'] + N0 < Y + 250): continue
+        x, y = sg['x'] + E0, sg['y'] + N0; z = gz1(x, y); az = 0; v = np.array([1., 0])
+        if RT is not None: d, i = RT.query((x, y)); v = (RD[i, :2] - (x, y)) / max(d, .1); t = RD[i, 2]; f = 1 if (v[0] * np.sin(t) - v[1] * np.cos(t)) < 0 else -1; az = (90 - np.degrees(t if f < 0 else t + np.pi)) % 360
+        nr = [m for m in out['mast'] + [q for q in out['lamp'] if q[6] != 1] if np.hypot(m[0] - x, m[1] - y) < .9]
+        if nr: x, y, z = nr[0][:3]                                                           # すぐそばに柱があれば、その柱に付ける
+        else: out['mast'].append([round(x, 2), round(y, 2), round(z, 2), SG.top(sg, sg['H']), 0])
+        out['item2'] += SG.heads(sg, x, y, z, az, float(np.degrees(np.arctan2(-v[0], -v[1])) % 360))
     LW = [q for q in out['lamp'] if (q[0], q[1]) in GW and q[6] in (4, 10)]; ls = np.array([GW[(q[0], q[1])] for q in LW])      # 低い灯は、通りごとに同じ形: まわりの測った太さと合わせて決める
     for i_, q in enumerate(LW): dl = np.array([np.hypot(p[0] - q[0], p[1] - q[1]) + 99 * (abs(p[3] - q[3]) > .9) for p in LW]); wl = np.where(dl < 25, 1., np.where(dl < 50, .5, 0.)); wl[i_] = 0; q[6] = 4 if ls[i_] + (np.clip(ls, -1, 1) * wl).sum() > 0 else 10
     if V is not None: out['lamp'] = [q for q in out['lamp'] if len(q) > 8 or not any(np.hypot(q[0] - p[0], q[1] - p[1]) < 3. for p in out['lamp'] if len(p) > 8) or q[6] in (1, 5)]

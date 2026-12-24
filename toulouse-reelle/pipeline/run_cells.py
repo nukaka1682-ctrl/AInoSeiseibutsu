@@ -2,7 +2,7 @@
 使い方: python3 run_cells.py pre  <並列> <E> <N> <半径>      航空写真・太陽・護岸・木（360° 写真を使わない段）
         python3 run_cells.py main <並列> <E> <N> <半径> [出力]  地面 → 小物 → 壁の写真 → 書き出し
 記録は $OUT/log/<段>_X_Y.log、済んだ印は出力ファイルそのもの。"""
-import sys, os, time, math, json, subprocess, threading, glob, signal
+import sys, os, time, math, json, subprocess, threading, glob, signal, shutil
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
 import fetch_ortho as FO
@@ -32,17 +32,17 @@ def pre(n, cx, cy, R):
     if q: print('trees', len(q), sh('trees', 0, 0, 'trees.py', n, *q), flush=True)
     print('PRE DONE', round(time.time() - t), 's', flush=True)
 
-def tidy(limit=4.2e9):
-    """大きい写真の置き場がいっぱいになったら、長く使っていないものから消す（要るときは取り直す）"""
-    L = []
+def tidy(room=2.2e9):
+    """空き容量が少なくなったら、大きい写真を、長く使っていないものから消す（要るときは取り直す）"""
+    L = []; free = lambda: shutil.disk_usage(RAW).free
+    if free() > room: return
     for f in glob.glob(RAW + '/pano/hd/*/*.jpg'):
         try: s = os.stat(f); L.append((s.st_mtime, s.st_size, f))
         except OSError: pass
-    n = sum(s for _, s, _ in L); t = time.time()
-    if n < limit: return
+    t = time.time(); need = room + 7e8 - free()
     for m, s, f in sorted(L):
-        if n < limit * .8 or t - m < 900: break
-        try: os.remove(f); n -= s
+        if need < 0 or t - m < 900: break
+        try: os.remove(f); need -= s
         except OSError: pass
 
 STAGE = tuple(os.environ.get('STAGES', 'ground,props,fac,pack').split(','))                 # STAGES=ground,fac で、時間のかかる 2 段だけを先に進められる
