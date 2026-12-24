@@ -1,6 +1,6 @@
 """360° 写真での確かめ: 点の集まり（車・低い木・塀など）が、近くの写真のどの領域に写っているかを数える。
 領域は Cityscapes の 19 種（0 車道 1 歩道 2 建物 3 塀 4 柵 5 柱 6 信号 7 標識 8 木 9 土・草 10 空 11 人 12 乗り手 13 車 14 トラック 15 バス 16 電車 17 バイク 18 自転車）"""
-import os, warnings, cv2, numpy as np; warnings.filterwarnings("ignore", "Mean of empty")
+import os, warnings, cv2, shapely, shapely.geometry, numpy as np; warnings.filterwarnings("ignore", "Mean of empty")
 from common import *
 import facades as F, panolib as PL
 from scipy.spatial import cKDTree
@@ -133,15 +133,33 @@ def check(X, Y, out, cl, dbg=None):
         T.append(keep)
     import festival as FS
     for i in FS.tree(X, Y, J): T[i] = 0
-    out['tree'] = T; K = []; Q = []
+    out['tree'] = T; K = []; Q = []; from scipy.ndimage import distance_transform_edt; import kerbs as KB, props as PRP; m_ = 24; M_ = np.zeros((cl.shape[0] + 2 * m_,) * 2, np.uint8) if cl is not None else None
+    if cl is not None:                                                                       # 車道のふち（縁石・島・壁）までの距離。となりの升の分も少し見る
+        n_ = cl.shape[0]
+        for a_ in (-1, 0, 1):
+            for b_ in (-1, 0, 1):
+                q_ = cl if a_ == b_ == 0 else KB.classes(X + 250 * a_, Y + 250 * b_)
+                if q_ is None: continue
+                y0, x0 = m_ - b_ * n_, m_ + a_ * n_; u0, u1, v0, v1 = max(0, y0), min(n_ + 2 * m_, y0 + n_), max(0, x0), min(n_ + 2 * m_, x0 + n_); M_[u0:u1, v0:v1] = q_[u0 - y0:u1 - y0, v0 - x0:v1 - x0]
+        ED = distance_transform_edt(M_ == 1) * r; LT = PRP.lots(); RD_ = PRP.roads(); RD_ = RD_[(abs(RD_[:, 0] - X - 125) < 170) & (abs(RD_[:, 1] - Y - 125) < 170) & (RD_[:, 4] > 0)]; RT_ = cKDTree(RD_[:, :2]) if len(RD_) else None
+    else: RT_ = None
+    edge = lambda x, y: float(ED[min(ED.shape[0] - 1, max(0, int((Y + 250 - y) / r) + m_)), min(ED.shape[1] - 1, max(0, int((x - X) / r) + m_))]) if cl is not None else 0.
     for c in out['car']:
         x, y, z, a, l, w, hm = c[:7]; e = np.radians(a); u, v, k = [g.ravel() for g in np.meshgrid(np.linspace(-.42, .42, 7) * l, np.linspace(-.42, .42, 4) * w, [.35, .75, 1.15])]; P = np.stack([x + u * np.cos(e) - v * np.sin(e), y + u * np.sin(e) + v * np.cos(e), z + k], -1); r_ = V.ask(P - O, rmax=22., rmin=2.); s = [t[2][CAR].sum() for t in r_ if t[2][11:13].sum() < .4]; dy = {}
         for t in r_:                                                                           # 日ごとに、近い写真を重く見て平均する（遠い写真では、うしろの車が重なって見える）
             oc = float(t[2][11:13].sum() + t[2][5:8].sum() + t[2][VEG].sum()); g_ = float(np.exp(-(np.mean(t[1]) if np.ndim(t[1]) else t[1]) / 5.5)) * max(0., 1 - oc)
             if oc < .6: e_ = dy.setdefault(t[0], [0., 0.]); e_[0] += g_ * float(t[2][CAR].sum()) / max(.25, 1 - oc); e_[1] += g_
-        sure = any(v_[1] > .22 and v_[0] < .15 * v_[1] for v_ in dy.values()); dy = {k_: v_[0] / max(v_[1], 1e-9) for k_, v_ in dy.items()}; seen, has = len(dy), sum(t > .40 for t in dy.values()); pv = np.mean([at(x + f * l * np.cos(e) - g * w * np.sin(e), y + f * l * np.sin(e) + g * w * np.cos(e)) == 2 for f in (-.4, 0, .4) for g in (-.4, 0, .4)]); ok = 2 if has > 0 else 1 if seen == 0 and pv < .6 or seen == 1 and pv < .3 and not sure and (len(s) < 3 or max(s) > .2) else 0; Q.append((c, ok, pv))
+        sure = sum(v_[1] > .22 and v_[0] < .15 * v_[1] for v_ in dy.values()); dy = {k_: v_[0] / max(v_[1], 1e-9) for k_, v_ in dy.items()}; seen, has = len(dy), sum(t > .40 for t in dy.values()); pv = np.mean([at(x + f * l * np.cos(e) - g * w * np.sin(e), y + f * l * np.sin(e) + g * w * np.cos(e)) == 2 for f in (-.4, 0, .4) for g in (-.4, 0, .4)]); src = c[9] if len(c) > 9 else 1
+        # 駐車の列は、写真の日にたまたま空いていることがある。車道の上なら、2 日とも空いていた時だけ消す。歩道の上は、写真に写っているか、2 つの日に車があった時だけ残す
+        if src == 1: ok = (2 if pv < .5 or has * 2 > seen else 0) if has > 0 else 1 if seen == 0 and pv < .3 else 0      # 写真でぼんやり見えただけの車
+        elif src == 2: ok = 2 if has > 0 and (pv < .5 or has * 2 > seen) else 0 if sure >= 2 or pv >= .5 and sure else 1 if pv < .35 or seen == 0 and pv < .6 else 0
+        else: ok = 2 if has > 0 else 0 if sure >= 3 or pv >= .5 and sure else 1
+        if ok and RT_ is not None:                                                          # 縁石から離れて、道と同じ向き: 信号を待つ車か、走っている車
+            d_, i_ = RT_.query((x, y)); pa = abs((RD_[i_, 2] - e + np.pi / 2) % np.pi - np.pi / 2) < .35
+            if d_ < max(2.2, (RD_[i_, 3] or 5) / 2 + .3) and edge(x, y) > (2.1 if pa else 3.4) and not any(g.contains(shapely.geometry.Point(x, y)) for g in LT): ok = -1
+        Q.append((c, ok, pv))
         if dbg is not None: dbg.append(('car', x, y, round(l, 1), round(pv, 2), seen, has, [round(t, 2) for t in s], ok))
     G = [q[0] for q in Q if q[1] == 2]                                                       # 写真の日にたまたま空いていた駐車の列: すぐ近くに確かな車があれば残す
     for c, ok, pv in Q:
-        if ok or pv < .3 and any(np.hypot(c[0] - g[0], c[1] - g[1]) < 7.5 and min(abs(c[3] - g[3]) % 90, 90 - abs(c[3] - g[3]) % 90) < 12 for g in G): K.append(c)
+        if ok > 0 or ok == 0 and pv < .3 and not (len(c) > 9 and c[9] == 1) and any(np.hypot(c[0] - g[0], c[1] - g[1]) < 7.5 and min(abs(c[3] - g[3]) % 90, 90 - abs(c[3] - g[3]) % 90) < 12 for g in G): K.append(c)
     out['car'] = K; return out

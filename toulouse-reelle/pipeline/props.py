@@ -76,38 +76,15 @@ def lots():
     if 'lots' not in _C: _C['lots'] = [shapely.geometry.shape(f['geometry']) for f in feats('BDTOPO_V3_equipement_de_transport') if 'arking' in (f['properties'].get('nature') or '') and 'olygon' in f['geometry']['type']]
     return _C['lots']
 
-def cars_photo(X, Y, B, RD, LOT):
-    """5 cm 写真と、車を消した路面との差から、車の位置・向き・色を読む（ground.py の後で使う）"""
-    f = f'{OUT}/gnd/{X}_{Y}_f.png'
-    if not os.path.exists(f): return None
-    I = cv2.imread(f).astype(np.float32); n = I.shape[0]; r = 250 / n; D, un = I[..., 0] / 200, I[..., 1] > 0; fg = np.where(un, 0, np.clip((D - .09) / .20, 0, 1)); K = np.where(un, 0, 1).astype(np.float32); ft = PK.foot_mask(X, Y, X + 250, Y + 250, r, B)
-    # 車が居てよい所: 車道の近く・駐車場
-    ok = np.zeros((n, n), np.uint8); RI = [(int((x - X) / r), int((Y + 250 - y) / r), int(((w or 4) / 2 + 3.0) / r)) for x, y, t, w, a in RD if a > 0]
-    for x, y, w in RI: cv2.circle(ok, (x, y), w, 1, -1)
-    for q in LOT:
-        for z in PK.polys(shapely.affinity.translate(q, -X, -Y)): cv2.fillPoly(ok, [np.int32(np.c_[np.array(z.exterior.coords)[:, 0] / r, (250 - np.array(z.exterior.coords)[:, 1]) / r])], 1)
-    ok[cv2.dilate(ft, cv2.getStructuringElement(2, (2 * int(1.7 / r) + 1,) * 2)) > 0] = 0; best = np.full((n, n), -1, np.float32); arg = np.zeros((n, n, 3), np.float32); T = cKDTree(RD[:, :2]) if len(RD) else None; ys, xs = np.mgrid[0:n, 0:n]; th = np.zeros((n, n), np.float32)
-    if T is not None: d, i = T.query(np.c_[X + (xs.ravel() + .5) * r, Y + 250 - (ys.ravel() + .5) * r], workers=1); th = (RD[i, 2] % np.pi).reshape(n, n).astype(np.float32)
-    m = 15; g = (np.mgrid[-m:m + 1, -m:m + 1] * r).astype(np.float32); sub = lambda u, v, l, w: np.clip((l / 2 - abs(u)) / r + .5, 0, 1) * np.clip((w / 2 - abs(v)) / r + .5, 0, 1)
-    for k in range(36):
-        a = k * np.pi / 36; u, v = g[1] * np.cos(a) - g[0] * np.sin(a), g[1] * np.sin(a) + g[0] * np.cos(a); da = np.abs((th - a + np.pi / 2) % np.pi - np.pi / 2); pr = np.where((da < .18) | (da > 1.39), 1, np.where((da > .5) & (da < 1.2), .88, .74))
-        for l, w in ((4.1, 1.75), (4.7, 1.85), (5.4, 2.0)):
-            i_ = sub(u, v, l, w); o_ = np.clip(sub(u, v, l + 1.0, w + 1.0) - sub(u, v, l + .2, w + .2), 0, 1); q = lambda k_: cv2.filter2D(fg, -1, k_[::-1, ::-1] / k_.sum(), borderType=cv2.BORDER_CONSTANT) / np.maximum(c := cv2.filter2D(K, -1, k_[::-1, ::-1] / k_.sum(), borderType=cv2.BORDER_CONSTANT), .3); a_ = q(i_); kn = cv2.filter2D(K, -1, i_[::-1, ::-1] / i_.sum(), borderType=cv2.BORDER_CONSTANT); s = (a_ - .75 * q(o_)) * pr * (kn > .72) - .02 * (l > 4.5); t = s > best; best = np.where(t, s, best); arg[t] = (a, l, w)
-    best[ok == 0] = -1; out = []; o = np.argsort(-best, axis=None)[:40000]; im = np.exp(np.log(TR.ortho('pcrs', X, Y, 0, .125).astype(np.float32) + 6))
-    for p in o:
-        y, x = divmod(int(p), n)
-        if best[y, x] < .40: break
-        a, l, w = arg[y, x]; cx, cy = X + (x + .5) * r, Y + 250 - (y + .5) * r; bad = False
-        for q in out:
-            d = np.array([cx - q[0], cy - q[1]])
-            if np.hypot(*d) > 6: continue
-            e = q[2]; dl, dw = abs(d @ (np.cos(e), np.sin(e))), abs(d @ (-np.sin(e), np.cos(e))); da = abs((a - e + np.pi / 2) % np.pi - np.pi / 2)
-            if da < .5 and dl < (l + q[3]) / 2 * .93 and dw < (w + q[4]) / 2 * .93 or da >= .5 and np.hypot(*d) < 3.0: bad = True; break
-        if not bad: out.append((cx, cy, a, l, w, best[y, x]))
-    R = []
-    for cx, cy, a, l, w, s in out:
-        u, v = [q.ravel() for q in np.meshgrid(np.linspace(-l * .42, l * .42, 34), np.linspace(-w * .3, w * .3, 9))]; px, py = cx + u * np.cos(a) - v * np.sin(a), cy + u * np.sin(a) + v * np.cos(a); q = im[np.clip(((Y + 250 - py) / .125).astype(int), 0, im.shape[0] - 1), np.clip(((px - X) / .125).astype(int), 0, im.shape[1] - 1)][:, ::-1]; sh = I[min(n - 1, max(0, int((Y + 250 - cy) / r))), min(n - 1, max(0, int((cx - X) / r))), 2] / 255; br = q.sum(1); c = np.median(q[br >= np.percentile(br, 40)], 0) * np.exp(.9 * sh); R.append((cx, cy, a, l, w, s, np.clip(c, 0, 255)))
-    return R
+tile = lambda r_, g_, b_: 1.10 * g_ < r_ < 1.75 * g_ and g_ > 1.05 * b_ and r_ > 1.30 * b_ and r_ > 70      # 通りの上へ傾いて写った、かわら屋根のはし
+
+def zebras():
+    """横断歩道の線（OSM の footway=crossing）を 1.3 m 太らせた面の索引"""
+    if 'zeb' not in _C:
+        L = [e for e in json.load(open(RAW + '/vec/osm_ways.json'))['elements'] if 'crossing' in (e.get('tags', {}).get('footway'), e.get('tags', {}).get('highway'), e.get('tags', {}).get('cycleway')) and len(e.get('geometry') or []) > 1]; Z = []
+        for e in L: g = e['geometry']; x, y = to_l93(np.float64([q['lon'] for q in g]), np.float64([q['lat'] for q in g])); Z.append(shapely.geometry.LineString(np.c_[x, y]).buffer(1.3, cap_style=2))
+        _C['zeb'] = shapely.STRtree(Z)
+    return _C['zeb']
 
 def rect(q):
     (cx, cy), (w, h), a = cv2.minAreaRect(np.float32(q)); a = np.radians(a)
@@ -182,12 +159,33 @@ def cell(X, Y, V=None):
         if RT is not None:
             d, i = RT.query((cx, cy)); da = abs((RD[i, 2] - a + np.pi / 2) % np.pi - np.pi / 2); rw = RD[i, 3] or 5; mv = int(d < min(.30 * rw, 2.6) and da < .3 and rw > 3.4)
         q = col(cx, cy, a, L_ * .8, 1.3); br = q.sum(1); q = np.median(q[br >= np.percentile(br, 45)], 0); out['car'].append([round(cx, 2), round(cy, 2), round(gz1(cx, cy), 2), round(float(np.degrees(a)), 1), round(min(L_, 5.9), 2), round(float(np.clip(W, 1.55, 2.15)), 2), round(float(hm), 2), [int(v) for v in q], mv])
-    Q = cars_photo(X, Y, B, RD, LOT)
-    if Q is not None:
-        out['car'] = []
-        for cx, cy, a, l, w, sc, c in Q:
-            d, i = RT.query((cx, cy)) if RT is not None else (99, 0); da = abs((RD[i, 2] - a + np.pi / 2) % np.pi - np.pi / 2) if RT is not None else 9; rw = RD[i, 3] or 5 if RT is not None else 5; k = np.array(T.query_ball_point((cx, cy), 1.4), int); t = h[k][(h[k] > .9) & (h[k] < 2.6)]; hm = float(np.percentile(t, 92)) if len(t) > 25 else 0
-            out['car'].append([round(cx, 2), round(cy, 2), round(gz1(cx, cy), 2), round(float(np.degrees(a)), 1), round(float(l), 2), round(float(w), 2), round(hm, 2), [int(v) for v in c], int(d < min(.30 * rw, 2.6) and da < .3 and rw > 3.4)])
+    # 2 つの日の車を合わせる: 5cm 写真（vehicles.py が見つけた車）と LiDAR（木の下の車も見える）。印 1 = 写真（弱い） 4 = 写真（確か） 2 = LiDAR 3 = 両方。撮影車が通った所は走る車線なので、置かない
+    import tracks as TK; LC = [(*c, 2) for c in out['car']]; PC = []; out['car'] = []; CX = osm(); CX = CX[CX[:, 2] == KIND.index('crossing')]; CX = cKDTree(CX[:, :2]) if len(CX) else None; ZB = zebras()
+    import vehicles as VH; pc = TR.ortho('pcrs', X, Y, m, .125); colp = lambda x, y, a, l, w: pc[tuple(np.clip(q, 0, pc.shape[0] - 1) for q in (lambda u, v: (((Y + 250 + m - (y + u * np.sin(a) + v * np.cos(a))) / .125).astype(int), ((x + u * np.cos(a) - v * np.sin(a) - X + m) / .125).astype(int)))(*[q.ravel() for q in np.meshgrid(np.linspace(-l / 2, l / 2, 34), np.linspace(-w / 2, w / 2, 10))]))].astype(np.float32)[:, ::-1]
+    for cx, cy, a, l, w, sc, big in VH.get(X, Y):
+        if sc < .25 or not 2.3 < l < 8.6 or not 1.2 < w < 3.2 or not inn(cx, cy) or wall(cx, cy) < .35: continue        # 屋根の上・バスなどは置かない
+        a = np.radians(a); l, w = max(l, 3.9) if l < 5.2 else l, float(np.clip(w, 1.65, 2.2)); d, i = RT.query((cx, cy)) if RT is not None else (99, 0); da = abs((RD[i, 2] - a + np.pi / 2) % np.pi - np.pi / 2) if RT is not None else 9; rw = RD[i, 3] or 5 if RT is not None else 5; k = np.array(T.query_ball_point((cx, cy), 1.4), int); t = h[k][(h[k] > .9) & (h[k] < 2.6)]; hm = float(np.percentile(t, 92)) if len(t) > 25 else 0; q = colp(cx, cy, a, min(l, 5.) * .8, 1.2); br = q.sum(1); q = np.median(q[br >= np.percentile(br, 40)], 0)
+        PC.append((round(cx, 2), round(cy, 2), round(gz1(cx, cy), 2), round(float(np.degrees(a)), 1), round(float(l), 2), round(w, 2), round(hm, 2), [int(v) for v in q], int(d < min(.30 * rw, 2.6) and da < .3 and rw > 3.4), 4 if sc > .42 else 1))
+    def paint(c):
+        """車の色: 写真の色を、まわりの路面の明るさと色みで割って、日なたの色に直す。写っていない・木の下なら、フランスの街でふつうの割合で選ぶ"""
+        f = col if c[9] == 2 else colp; x, y, a, w = c[0], c[1], np.radians(c[3]), c[5]; g_ = [f(x - k * np.sin(a), y + k * np.cos(a), a, c[4] * .7, .5) for k in (-w / 2 - .9, w / 2 + .9)]; r_ = np.maximum(np.median(np.concatenate(g_), 0), 4); g_ = [np.median(v, 0) for v in g_]; m_ = max(8., float(max(v.mean() for v in g_)))
+        e = float(np.clip(112 / m_, .85, 4.)) * (np.clip(r_.mean() / r_, .7, 1.45) if r_[2] > r_[0] else 1); P_ = f(x, y, a, min(c[4], 5.) * .84, 1.3) * e; mx = P_.max(1); sa = (mx - P_.min(1)) / np.maximum(mx, 1); hot = (sa > .36) & (mx > 48); br = P_.sum(1); q = np.median(P_[br >= np.percentile(br, 42)], 0); b = min((v * e for v in g_), key=lambda v: abs(v - q).mean())      # e: 影の中は、青い空の光の色みも除く
+        if c[9] != 2 or abs(q - b).mean() > 17 and q[1] < 1.05 * max(q[0], q[2]) and not tile(*q):
+            if hot.mean() > .28 and (P_[hot].argmax(1) == np.bincount(P_[hot].argmax(1), minlength=3).argmax()).mean() > .8: return [int(z) for z in np.clip(np.median(P_[hot], 0) * .92, 0, 250)]       # 赤・青などの車
+            q = q.mean() + (q - q.mean()) * .4; v = max(1., float(q.mean())); return [int(z) for z in np.clip(q * ((v / 108) ** .55 if v < 108 else (min(240., v + (v - 150) * .55) if v > 150 else v) / v), 0, 250)]      # 黒い車は、屋根に空が映って灰色に写る
+        k = (int(round(x * 7)) * 73856093 ^ int(round(y * 7)) * 19349663) % 1000 / 1000; t = (k * 997) % 1 * 14 - 7
+        for f, v in ((.24, (222, 223, 225)), (.40, (166, 169, 173)), (.62, (104, 107, 111)), (.84, (42, 43, 46)), (.92, (44, 60, 92)), (.97, (138, 38, 34)), (1.01, (141, 127, 108))):
+            if k < f: return [int(np.clip(z + t, 0, 255)) for z in v]
+    rc = lambda c: shapely.affinity.translate(shapely.affinity.rotate(shapely.geometry.box(-c[4] / 2, -c[5] / 2, c[4] / 2, c[5] / 2), c[3], origin=(0, 0)), c[0], c[1]); GO = []
+    for c in PC + LC:
+        q = rc(c); hit = [g for g in GO if abs(g[1][0] - c[0]) < 7 and abs(g[1][1] - c[1]) < 7 and g[0].intersection(q).area > .06 * min(g[0].area, q.area)]
+        if hit:
+            for u_ in hit:
+                if c[9] == 2 and u_[1][9] != 2 and min(abs(u_[1][3] - c[3]) % 180, 180 - abs(u_[1][3] - c[3]) % 180) < 16: u_[1][9] = 3       # 別の日にも同じ所に車
+            continue
+        if TK.hits(*c[:2], *c[3:6]) or CX is not None and CX.query(c[:2])[0] < 2.6 or len(ZB.query(q, predicate='intersects')): continue
+        c = list(c); c[7] = paint(c); c[8] = 0 if TK.beside(*c[:2], c[3]) is not None else c[8]; GO.append((q, c))
+    out['car'] = [c for _, c in GO]
     cars = np.float64([[c[0], c[1]] for c in out['car']] or [[-1e9, -1e9]]); CT = cKDTree(cars)
     old, oldw = shapely.prepared.prep(OLD), shapely.prepared.prep(OLDW); onb = lambda x, y: bg.max() > 0 and bool((bg[max(0, int((Y + 252 + m - y) / .25) - 6):int((Y + 252 + m - y) / .25) + 7, max(0, int((x - X + m + 2) / .25) - 6):int((x - X + m + 2) / .25) + 7] > 0).mean() > .3)
     # ---- 日よけのうち、車（バンやバス）でないもの
