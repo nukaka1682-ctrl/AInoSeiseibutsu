@@ -1,6 +1,6 @@
 """点群（2022 年）のあとに植えられた物を、いまの 360° 写真から見つける: 花壇・植えこみ（低い緑）と、若い木。
 .5 m の升目ごとに、地面からの高さ別の点を近くの写真に映して「木・草」の割合を数え、いくつもの向きから緑に見える所を残す。点群にもともと緑がある所は除く。
-使い方: python3 beds.py <並列> X,Y …   → $OUT/bed/X_Y.json {bed: [[x, y, 高さ], …], tree: [[x, y, 高さ, 半径], …]}（x, y は L93 の m）"""
+使い方: python3 beds.py <並列> [prune] X,Y …   → $OUT/bed/X_Y.json（trees.py と同じ形。種類 7 = 花壇、1 = 若い木）。prune: できている升目の若い木だけ確かめなおす"""
 import sys, os, json, math, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np, cv2, shapely
@@ -64,6 +64,25 @@ def keep_tree(t):
     j, i, a, w, nv, p, ring, hi, wl, vs, lo, od = t
     return ring < .5 and hi < .3 and wl > .8 and (lo >= .5 or od > 6 and (w >= .83 or a >= 2))
 
+def beside(V, x, y, z):
+    """若い木の候補を、写真ごとに「木の所」と「左右 3 m」で見くらべる → (木の所の緑, 左右の緑, 写真の数, 左右より緑が濃い写真の数, その向きの広がり [度])。遠くの大木を見まちがえた物は、左右も緑になる"""
+    import panolib as PL
+    o = []; p = np.array([x, y]); r = np.hypot(*(np.array(V.C)[:, :2] - p).T)
+    for j in np.nonzero((r < 15) & (r > 2.2))[0]:
+        c = V.C[j]; e = (p - c[:2]) / r[j]; n = np.array([-e[1], e[0]]); f = []
+        if V.scene.blocked(c[None], np.array([[x, y, z + 2.6]]), eps=.5)[0]: continue
+        a = V.seg(j)
+        for off in ((-.3, 0, .3), (-3.4, -2.9, -2.4), (2.4, 2.9, 3.4)):
+            u = (np.array([[*(p + n * q), z + w] for q in off for w in (2.6, 3.2, 3.8)]) - c) @ V.R[j]; l = np.linalg.norm(u, axis=1); g = a[np.clip(((.5 - np.arcsin(u[:, 2] / l) / np.pi) * PL.SEG_W / 2).astype(int), 0, PL.SEG_W // 2 - 1), ((np.arctan2(u[:, 0], u[:, 1]) / (2 * np.pi) + .5) * PL.SEG_W).astype(int) % PL.SEG_W]; k = g < 19; f.append((g[k] == 8).mean() if k.sum() > 3 else np.nan)
+        if np.isfinite(f).all(): o.append((*f, 1 / (1 + (r[j] / 7) ** 2), np.degrees(np.arctan2(*e)) % 180))
+    if not o: return 0., 1., 0, 0, 0.
+    A = np.array(o); s = (A[:, 1] + A[:, 2]) / 2; g = A[:, 0] - s > .4; z_ = A[g, 4]; return float(np.average(A[:, 0], weights=A[:, 3])), float(np.average(s, weights=A[:, 3])), len(A), int(g.sum()), max([min(abs(a - b), 180 - abs(a - b)) for a in z_ for b in z_], default=0.)
+
+def true_trees(V, L):
+    """L = [(x, y, z), …]（原点からの m）→ 残す番号。はっきりした木と、その 16 m 以内に並ぶ少し弱い木"""
+    B = [beside(V, *q) for q in L]; st = [a >= .85 and g >= 2 and g >= .6 * n and w >= 45 for a, s, n, g, w in B]
+    return [i for i, (a, s, n, g, w) in enumerate(B) if st[i] or a >= .77 and g >= 1 and s <= .6 and any(st[k] and np.hypot(L[k][0] - L[i][0], L[k][1] - L[i][1]) < 16 for k in range(len(L)))]
+
 def tint(V, P, z):
     """近くの写真に写った葉の色（明るさは決まった値にそろえ、色あいだけ半分まぜる）"""
     import panolib as PL
@@ -93,8 +112,8 @@ def cell(X, Y):
             for l in range(int(2.2 / .25) + 1): v = k & (H[ii, jj] > (l + .45) * .25) & (g.random(len(x)) < .93); P.append(np.c_[x[v], y[v], G[ii, jj][v] + H0 + (l + .5) * .25])
             P = np.concatenate(P)
             if len(P) >= 4: o.append(entry(7, P, vs, (x[k].mean(), y[k].mean(), float(G[ii, jj][k].mean()) + H0), float(np.percentile(P[:, 2], 98) - G[ii, jj][k].mean() - H0) + .12, 2, c + g.integers(-8, 9)))
-    n = 0
-    for t in filter(keep_tree, T):
+    n = 0; T = list(filter(keep_tree, T)); T = [T[i] for i in true_trees(V, [(X + (t[0] + .5) * RES - E0, Y + 250 - (t[1] + .5) * RES - N0, float(zg[int(t[1]), int(t[0])])) for t in T])] if T else T
+    for t in T:
         j, i, a, w, nv, p = t[:6]; x, y = X + (j + .5) * RES, Y + 250 - (i + .5) * RES; z = float(zg[int(i), int(j)]) + H0; r = float(np.clip(.55 + .75 * math.sqrt(a / math.pi), .9, 2.)); pk = 6 + int(np.argmax(p[6:9])); l = pk
         while l + 1 < len(H_) and p[l + 1] >= .4: l += 1
         h = H_[l] + .45; lo = 1.75 if t[10] >= .5 or p[5] < .5 else 1.2; lo = min(lo, h - 1.6); e = .3; n_ = int(math.ceil(2 * r / e)) + 1; P = []
@@ -110,8 +129,14 @@ def safe(a):
     except Exception as e:
         import traceback; traceback.print_exc(); return a, 'ERR', repr(e)[:200]
 
+def prune(a):
+    """できている升目の若い木だけを、もう一度たしかめる"""
+    p = f'{OUT}/bed/{a[0]}_{a[1]}.json'; J = json.load(open(p)); T = [q for q in J if q[0] == 1]
+    if not T: return a, 0, 0
+    V = setup(*a)[0]; k = true_trees(V, [(q[1] - E0, q[2] - N0, q[3] - H0) for q in T]); json.dump([q for q in J if q[0] != 1] + [T[i] for i in k], open(p + '~', 'w'), separators=(',', ':')); os.replace(p + '~', p); return a, len(T), len(k)
+
 if __name__ == '__main__':
     from multiprocessing import Pool
-    os.makedirs(OUT + '/bed', exist_ok=True); L = [tuple(map(int, q.split(','))) for q in sys.argv[2:]]
+    os.makedirs(OUT + '/bed', exist_ok=True); pr = sys.argv[2] == 'prune'; L = [tuple(map(int, q.split(','))) for q in sys.argv[2 + pr:]]
     with Pool(int(sys.argv[1])) as p:
-        for r in p.imap_unordered(safe, L): print(*r, flush=True)
+        for r in p.imap_unordered(prune if pr else safe, L): print(*r, flush=True)
