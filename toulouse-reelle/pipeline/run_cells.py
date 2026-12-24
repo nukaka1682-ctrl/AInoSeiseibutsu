@@ -84,11 +84,11 @@ def step(tag, X, Y, out):
     if not ok: open(f'{LG}/fail.txt', 'a').write(f'{tag} {X} {Y} {c}\n')
     return ok, round(t)
 
-def first(n, L):
+def first(n, L, r=9999):
     """となりの升目からも読まれるので、先に全部作っておく段: 塀と柵（と、まちがいの塀を外す段）、写真で見つける柱、標識、縁石、車止め"""
-    for tag, d, ext in (('fences', 'fen', 'pkl'), ('fenveto', 'fveto', 'json'), ('poles', 'pole', 'json'), ('signs', 'sign', 'pkl'), ('kerbs', 'kerb', 'json'), ('posts', 'post', 'json')):
-        q = [f'{x},{y}' for x, y in L if not os.path.exists(f'{OUT}/{d}/{x}_{y}.{ext}')]
-        if q: print(tag, len(q), sh(tag, 0, 0, tag + '.py', n, *q), flush=True)
+    for tag, d, ext in (('fences', 'fen', 'pkl'), ('fenveto', 'fveto', 'json'), ('poles', 'pole', 'json'), ('lanterns', 'lant', 'json'), ('signs', 'sign', 'pkl'), ('kerbs', 'kerb', 'json'), ('posts', 'post', 'json'), ('things sweep', 'thing/raw', 'json'), ('things zoom', 'thing/raw2', 'json')):
+        q = [f'{x},{y}' for x, y in L if not os.path.exists(f'{OUT}/{d}/{x}_{y}.{ext}')]; k, *op = tag.split(); os.environ['DETM'] = 's' if op or r > 1180 else 'm'
+        if q: print(tag, len(q), sh(tag.replace(' ', '_'), 0, 0, k + '.py', *op, n, *q), flush=True)
 
 def posed(need, t0):
     """写真の向きが、この半径まで決まるのを待つ（poses_smooth.py が radius.txt に書く）"""
@@ -103,7 +103,7 @@ def main(n, cx, cy, R, out, rings=(700, 1180, 1640)):
     for r in [q for q in rings if q < R - 200] + [R]:
         L = FO.cells(cx, cy, r); A = set(L); W = [c for c in FO.cells(cx, cy, min(r + 380, R)) if any((c[0] + a, c[1] + b) in A for a in (-250, 0, 250) for b in (-250, 0, 250))]
         if all(os.path.exists(goal(STAGE[-1], *c, out)) for c in L): continue
-        posed(min(r + 420, R), t0); print('RING', r, len(L), 'cells, with border', len(W), round(time.time() - t0), 's', flush=True); first(n, W); ring(n, cx, cy, L, W, out, t0)
+        posed(min(r + 420, R), t0); print('RING', r, len(L), 'cells, with border', len(W), round(time.time() - t0), 's', flush=True); first(n, W, r); ring(n, cx, cy, L, W, out, t0)
     print('MAIN DONE', round(time.time() - t0), 's', flush=True)
 
 def ring(n, cx, cy, L, W, out, t0):

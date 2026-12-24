@@ -11,7 +11,7 @@ for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '
 import json, time, numpy as np, cv2, pickle
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
-import facades as F, trees as TR, pack as PK, charts as CH, shapely, shapely.affinity, shapely.prepared
+import facades as F, trees as TR, pack as PK, charts as CH, shapely, shapely.affinity, shapely.prepared, shapely.ops
 from scipy.spatial import cKDTree
 from scipy.ndimage import map_coordinates, distance_transform_edt
 cv2.setNumThreads(1)
@@ -223,8 +223,15 @@ def cell(X, Y, V=None):
     K = lamps(); K = K[(abs(K[:, 0] - X - 125) < 131) & (abs(K[:, 1] - Y - 125) < 131)]; Q_ = PO.load(X, Y); MT = PO.match(K - [E0, N0], Q_); done = []; KT = cKDTree(K) if len(K) else None; PM = {}
     for (x, y), k in zip(K, MT):
         if k >= 0: PM.setdefault(int(k), []).append((x, y))
+    import lanterns as LA; LN = LA.load(X, Y) or []; LNT = cKDTree(np.float64([o_['k'] for o_ in LN])) if LN else None; LU = shapely.STRtree([shapely.make_valid(shapely.Polygon(p)) for p in PO.foot(X, Y)])
     for (x, y), k in zip(K, MT):
         if k >= 0 or not inn(x, y): continue
+        o_ = LN[LNT.query((x, y))[1]] if LNT is not None and LNT.query((x, y))[0] < .06 else None
+        if o_ and o_['p']:                                                                  # 写真で見つけた壁の灯（lanterns.py）: いちばん近い壁から腕をのばす
+            q_ = shapely.Point(o_['p'][0] + E0, o_['p'][1] + N0); f_ = LU.geometries[LU.nearest(q_)]; b_ = shapely.ops.nearest_points(f_.boundary, q_)[0]; e_ = np.float64([q_.x - b_.x, q_.y - b_.y]); r_ = np.hypot(*e_); r_, e_ = (r_, e_ / r_) if r_ > .12 and not f_.contains(q_) else (.6, -e_ / max(r_, .01)); z_ = gz1(b_.x + e_[0] * .8, b_.y + e_[1] * .8)
+            if r_ < 2.8 and 2.2 < o_['p'][2] + H0 - z_ < 11 and not any(q[6] == 1 and np.hypot(q[0] + q[4] * np.cos(np.radians(q[7])) - q_.x, q[1] + q[4] * np.sin(np.radians(q[7])) - q_.y) < 1.2 for q in out['lamp']): out['lamp'].append([round(b_.x, 2), round(b_.y, 2), round(z_, 2), round(o_['p'][2] + H0 - z_ + .13, 2), round(float(np.clip(r_, .4, 1.6)), 2), 0, 1, round(float(np.degrees(np.arctan2(e_[1], e_[0]))), 1)]); done.append((x, y))
+            continue
+        if o_ and o_['v'] >= 2: continue                                                     # 2 枚以上の写真に写るはずなのに、灯がない（建物を照らす灯・地面の灯・古いデータ）
         nv = V.nview(x - E0, y - N0, gz1(x, y) - H0) if V is not None else 0; spot = len(KT.query_ball_point((x, y), 7.)) >= 3
         if done and min(np.hypot(q[0] - x, q[1] - y) for q in done) < .8: continue
         done.append((x, y)); z = gz1(x, y); w = 50. if onb(x, y) else lwall(x, y, z); j = np.array(T.query_ball_point((x, y), 2.6), int) if T else np.array([], int); j = j[(h[j] > 2.6) & (h[j] < 14)]
@@ -239,6 +246,7 @@ def cell(X, Y, V=None):
             if nv >= 2 or old.contains(shapely.Point(x, y)) and not CROS(x, y) and not (pole and w > 2.): continue      # 教会や建物を照らす灯を、柱にしない
             top = np.percentile(h[j], 96); hd = j[h[j] > top - .7]; c = np.median(P[hd, :2], 0); b = np.float64(pole[1:]) if pole else np.float64((x, y)); d = c - b; d = d if .35 < np.hypot(*d) < 3.2 else d * 0; out['lamp'].append([round(float(b[0]), 2), round(float(b[1]), 2), round(gz1(*b), 2), round(float(top), 2), round(float(d[0]), 2), round(float(d[1]), 2), 0, 0])
         elif w < 4.5:
+            if not len(LU.geometries) or LU.query_nearest(shapely.Point(x, y), return_distance=True)[1][0] > 5.2 or any(q[6] == 1 and np.hypot(q[0] - x, q[1] - y) < 8.5 for q in out['lamp']): continue      # 建物の壁だけ（岸の石垣を照らす灯は除く）。写真で確かめられない灯は、つめて並べない
             r0, c0 = int((Y + 250 + m - y) / .25), int((x - X + m) / .25); iy, ix = np.gradient(cv2.GaussianBlur((dr if dr[int(np.clip(r0, 0, dr.shape[0] - 1)), int(np.clip(c0, 0, dr.shape[1] - 1))] < 4.6 else dw).astype(np.float32), (0, 0), 1.5)[max(0, r0 - 3):r0 + 4, max(0, c0 - 3):c0 + 4]); a = np.arctan2(-iy.mean(), ix.mean()); hh = float(np.clip(np.median(h[j]), 3.6, 8.)) if len(j) >= 3 else 5.2; ar = float(np.clip(w, .5, 2.2)); bx, by = x - np.cos(a) * w, y - np.sin(a) * w; out['lamp'].append([round(float(bx), 2), round(float(by), 2), round(z, 2), round(hh, 2), round(ar, 2), 0, 1, round(float(np.degrees(a)), 1)])
         elif nv < 2 and not spot: out['lamp'].append([round(x, 2), round(y, 2), round(z, 2), 5.0 if min(w, wall(x, y)) < 6 else 7.0, 0, 0, 0, 0])
     L0 = [q for q in out['lamp'] if q[6] == 0]; L1 = [q for q in out['lamp'] if q[6] == 1]; seen = set(); G = []
@@ -375,10 +383,14 @@ def cell(X, Y, V=None):
             if inn(x + E0, y + N0): a = np.arange(0, 6.28, .4); z = np.median([gz1(x + E0 + 2.1 * math.cos(v), y + N0 + 2.1 * math.sin(v)) for v in a]); out['item'].append([k, round(x + E0, 2), round(y + N0, 2), round(float(z), 2), 0]); out['post'] = [q for q in out['post'] if np.hypot(q[0] - x - E0, q[1] - y - N0) > 1.7]; out['item'] = [q for q in out['item'] if q[0] in ('seat', 'ring') or np.hypot(q[1] - x - E0, q[2] - y - N0) > 1.3]
     return out
 
+def ground(X, Y, m=12):
+    """地面の標高（L93 の位置から）"""
+    g = F.fill_nan(ras_window('gnd', X - m, Y - m, X + 250 + m, Y + 250 + m)).astype(np.float32); return lambda x, y: float(map_coordinates(g, [[(Y + 250 + m - y) / .5 - .5], [(x - X + m) / .5 - .5]], order=1, mode='nearest')[0])
+
 def run(a):
     X, Y = a; p = f'{OUT}/prop/{X}_{Y}.json'
     if os.path.exists(p): return a, 0
-    import votes, facades_run as FR, kerbs as KB, barriers as BA, capitole as CAP; t = time.time(); BA.safe((X, Y)); V = votes.Votes(X, Y, FR.charts_of(X, Y)[0]); V = V if V.on else None; o = cell(X, Y, V); o = CAP.props(votes.check(X, Y, o, KB.classes(X, Y)), X, Y); json.dump(o, open(p + '.tmp', 'w'), separators=(',', ':')); os.replace(p + '.tmp', p); return a, {k: len(v) for k, v in o.items()}, round(time.time() - t, 1)
+    import votes, facades_run as FR, kerbs as KB, barriers as BA, capitole as CAP; t = time.time(); BA.safe((X, Y)); V = votes.Votes(X, Y, FR.charts_of(X, Y)[0]); V = V if V.on else None; o = cell(X, Y, V); o = votes.check(X, Y, o, KB.classes(X, Y)); import things as TG; o = CAP.props(TG.apply(X, Y, o, V, ground(X, Y)), X, Y); json.dump(o, open(p + '.tmp', 'w'), separators=(',', ':')); os.replace(p + '.tmp', p); return a, {k: len(v) for k, v in o.items()}, round(time.time() - t, 1)
 
 if __name__ == '__main__':
     from multiprocessing import Pool

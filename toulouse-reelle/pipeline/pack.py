@@ -543,7 +543,7 @@ def trees(t):
     """タイルの木（trees.py の出力）。位置は cm"""
     X = int((t[0] * TS + E0) // 250 * 250); Y = int((t[1] * TS + N0) // 250 * 250); p = f'{OUT}/tree/{X}_{Y}.json'; x0, y0 = t[0] * TS + E0, t[1] * TS + N0
     if not os.path.exists(p): return []
-    r = []; J = json.load(open(p)); q = f'{OUT}/prop/{X}_{Y}.json'; V = json.load(open(q)).get('tree') if os.path.exists(q) else None        # V: 写真での確かめ（votes.py）
+    r = []; J = json.load(open(p)); q = f'{OUT}/prop/{X}_{Y}.json'; PJ = json.load(open(q)) if os.path.exists(q) else {}; V = PJ.get('tree')        # V: 写真での確かめ（votes.py）
     if V is None or len(V) != len(J): V = [1] * len(J)
     import trees as TR; EG = TR.evergreen([q[1] for q in J], [q[2] for q in J]) if J else []
     for q, e in zip(J, EG):
@@ -555,7 +555,18 @@ def trees(t):
             if len(i) < 8: continue
             ids = TR.vint(np.diff(i, prepend=0))
         r.append([k, round((x - x0) * 100), round((y - y0) * 100), round((z - H0) * 100), round(h * 10), d, vs, [round(lo[0] * vs - x0 * 100), round(lo[1] * vs - y0 * 100), round(lo[2] * vs - H0 * 100)], D, ids, c])
-    return r + CAP.trees(x0, y0, TS)
+    return r + CAP.trees(x0, y0, TS) + [shrub(q, x0, y0) for q in PJ.get('shrub', []) if x0 <= q[0] < x0 + TS and y0 <= q[1] < y0 + TS]
+
+def shrub(q, x0, y0):
+    """植木箱や鉢の植えこみ [x, y, 下の z, 長さ, 幅, 高さ, 向き] → 小さな「木」（種類 7、升目 14〜24 cm）"""
+    import trees as TR
+    x, y, z, l, w, h, d = q; vs = 14 if max(l, w, h) < .7 else 18 if max(l, w, h) < 1.4 else 24; e = vs / 100; R = math.hypot(l, w) / 2 + e; n = int(math.ceil(2 * R / e)); m = max(1, int(round(h / e))); a = math.radians(d); g = np.random.default_rng(int(x * 7 + y * 13) % 2 ** 31); I = []
+    for k in range(m):
+        for j in range(n):
+            for i in range(n):
+                u, v = (i + .5) * e - R, (j + .5) * e - R; s, t = u * math.cos(a) + v * math.sin(a), -u * math.sin(a) + v * math.cos(a); f = (abs(s) / (l / 2)) ** 3 + (abs(t) / (w / 2)) ** 3 + ((k + .5) / m) ** 3 * .8
+                if f < 1.15 and g.random() < .93: I.append((k * n + j) * n + i)
+    I = I or [(0 * n + n // 2) * n + n // 2]; c = [int(v) for v in np.array([92, 112, 58]) + g.integers(-14, 15, 3)]; return [7, round((x - x0) * 100), round((y - y0) * 100), round((z - H0) * 100), round(h * 10), 2, vs, [round((x - x0 - R) * 100), round((y - y0 - R) * 100), round((z - H0) * 100)], [n, n, m], TR.vint(np.diff(np.array(I), prepend=0)), c]
 
 # 歩道に置く物: 種類 → 車道からの最小の距離（m）。地図の点は車道の上にずれていることがある
 CURB = dict(bus_stop=1.25, bench=.5, waste_basket=.4, bicycle_parking=.9, bicycle_rental=1.0, poster_box=.4, street_cabinet=.5, recycling=1.0, post_box=.4, drinking_water=.5, telephone=.5, vending_machine=.5)
@@ -570,7 +581,7 @@ def curb(X, Y, L):
     c, D, r = q; n = c.shape[0]; o = []
     for k, x, y, z, a, *s in L:
         m = CURB.get(k)
-        if m and X <= x < X + 250 and Y <= y < Y + 250:
+        if m and len(s) < 3 and X <= x < X + 250 and Y <= y < Y + 250:                       # 大きさつきの物は、写真で位置を確かめてある
             i, j = min(n - 1, int((Y + 250 - y) / r)), min(n - 1, int((x - X) / r)); w = int(7 / r); y0, x0 = max(0, i - w), max(0, j - w); S = D[y0:i + w + 1, x0:j + w + 1]; K = c[y0:i + w + 1, x0:j + w + 1]
             if D[i, j] < m:
                 ok = (S >= m) & (K == 2) if ((S >= m) & (K == 2)).any() else S >= m; v, u = np.nonzero(ok)
