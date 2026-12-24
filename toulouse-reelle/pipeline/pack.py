@@ -583,7 +583,21 @@ def trees(t):
             if len(i) < 8: continue
             ids = TR.vint(np.diff(i, prepend=0))
         r.append([k, round((x - x0) * 100), round((y - y0) * 100), round((z - H0) * 100), round(h * 10), d, vs, [round(lo[0] * vs - x0 * 100), round(lo[1] * vs - y0 * 100), round(lo[2] * vs - H0 * 100)], D, ids, leafy(c)])
-    return r + CAP.trees(x0, y0, TS) + [shrub(q, x0, y0) for q in PJ.get('shrub', []) if x0 <= q[0] < x0 + TS and y0 <= q[1] < y0 + TS]
+    return r + CAP.trees(x0, y0, TS) + [shrub(q, x0, y0) for q in PJ.get('shrub', []) if x0 <= q[0] < x0 + TS and y0 <= q[1] < y0 + TS] + planted(X, Y, x0, y0, PJ.get('shrub', []))
+
+def planted(X, Y, x0, y0, sh):
+    """測量のあとに植えられた花壇と若い木（beds.py）。写真で見つけた植木箱と重なる所は抜く"""
+    f = f'{OUT}/bed/{X}_{Y}.json'; r = []; import votes, trees as TR
+    for q in json.load(open(f)) if os.path.exists(f) else []:
+        k, x, y, z, h, d, vs, lo, D, ids, c = q
+        if not (x0 <= x < x0 + TS and y0 <= y < y0 + TS) or CAP.inside(x - E0, y - N0): continue
+        near = [b for b in sh if math.hypot(b[0] - x, b[1] - y) < 14]
+        if near and k == 7:
+            i, P = votes.unvox(q); i = i[~np.any([np.hypot(P[:, 0] - b[0], P[:, 1] - b[1]) < max(b[3], b[4]) / 2 + .3 for b in near], 0)]
+            if len(i) < 4: continue
+            ids = TR.vint(np.diff(i, prepend=0))
+        r.append([k, round((x - x0) * 100), round((y - y0) * 100), round((z - H0) * 100), round(h * 10), d, vs, [round(lo[0] * vs - x0 * 100), round(lo[1] * vs - y0 * 100), round(lo[2] * vs - H0 * 100)], D, ids, c])
+    return r
 
 def shrub(q, x0, y0):
     """植木箱や鉢の植えこみ [x, y, 下の z, 長さ, 幅, 高さ, 向き] → 小さな「木」（種類 7、升目 14〜24 cm）"""

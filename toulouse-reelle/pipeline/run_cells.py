@@ -91,9 +91,9 @@ def step(tag, X, Y, out):
     if not ok: open(f'{LG}/fail.txt', 'a').write(f'{tag} {X} {Y} {c}\n')
     return ok, round(t)
 
-FIRST = (('fences', 'fen', 'pkl'), ('fenveto', 'fveto', 'json'), ('rails', 'rail', 'pkl'), ('poles', 'pole', 'json'), ('signals', 'signal', 'json'), ('lanterns', 'lant', 'json'), ('signs', 'sign', 'pkl'), ('kerbs', 'kerb', 'json'), ('posts', 'post', 'json'), ('things sweep', 'thing/raw', 'json'), ('things zoom', 'thing/raw2', 'json'))
+FIRST = (('fences', 'fen', 'pkl'), ('fenveto', 'fveto', 'json'), ('rails', 'rail', 'pkl'), ('poles', 'pole', 'json'), ('signals', 'signal', 'json'), ('lanterns', 'lant', 'json'), ('signs', 'sign', 'pkl'), ('kerbs', 'kerb', 'json'), ('posts', 'post', 'json'), ('things sweep', 'thing/raw', 'json'), ('things zoom', 'thing/raw2', 'json'), ('beds', 'bed', 'json'))
 def first(n, L, r=9999, steps=FIRST):
-    """となりの升目からも読まれるので、先に全部作っておく段: 塀と柵（と、まちがいの塀を外す段、透ける柵を見分ける段）、写真で見つける柱、信号機、壁の街灯、標識、縁石、車止め、街の小物"""
+    """となりの升目からも読まれるので、先に全部作っておく段: 塀と柵（と、まちがいの塀を外す段、透ける柵を見分ける段）、写真で見つける柱、信号機、壁の街灯、標識、縁石、車止め、街の小物、新しい花壇と若い木"""
     for tag, d, ext in steps:
         q = [f'{x},{y}' for x, y in L if not os.path.exists(f'{OUT}/{d}/{x}_{y}.{ext}')]; k, *op = tag.split(); os.environ['DETM'] = 's' if op or r > 1180 else 'm'
         if q: print(tag, len(q), sh(tag.replace(' ', '_'), 0, 0, k + '.py', *op, n, *q), flush=True)
