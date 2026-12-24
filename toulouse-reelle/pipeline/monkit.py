@@ -1,7 +1,7 @@
 """泉・像・記念碑を組み立てる部品。長さは m。x = 右（東）、y = 前（北）、z = 上。
 ろくろ形（lathe）、角ばった台（box）、丸みのある像（Sculpt: 距離の場 → 面）。"""
 import math, base64, numpy as np
-KIND = dict(lime=0, grey=1, ochre=2, brick=3, marble=4, bronze=5, green=6, black=7, gold=8, water=9, red=10, concrete=11, sand=12, pink=13, patina=14)
+KIND = dict(lime=0, grey=1, ochre=2, brick=3, marble=4, bronze=5, green=6, black=7, gold=8, water=9, red=10, concrete=11, sand=12, pink=13, patina=14, beige=15, trou=16, bleu=17, blanc=18, fonte=19)
 
 def rotz(d): a = math.radians(d); return np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1.]])
 

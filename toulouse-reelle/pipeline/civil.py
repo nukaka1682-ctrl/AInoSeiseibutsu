@@ -373,12 +373,12 @@ def load(X, Y):
 
 def near_walls(x0, y0, x1, y1, m=3.):
     """範囲（原点からの m）にかかる壁"""
-    R = []
+    import capitole as CAP; R = []
     for X in range(int((x0 - m + E0) // 250) * 250, int(x1 + m + E0) + 1, 250):
         for Y in range(int((y0 - m + N0) // 250) * 250, int(y1 + m + N0) + 1, 250):
             for w in load(X, Y)['walls']:
                 a, b = w['P'].min(0), w['P'].max(0)
-                if a[0] < x1 + m and b[0] > x0 - m and a[1] < y1 + m and b[1] > y0 - m: R.append(w)
+                if a[0] < x1 + m and b[0] > x0 - m and a[1] < y1 + m and b[1] > y0 - m and not CAP.wall(w['P']): R.append(w)
     return R
 
 def wall_field(XX, YY, W, reach=2.2):
@@ -413,7 +413,7 @@ def shape_ground(XX, YY, z, cut=.5, phys=False):
         a = g.bounds
         if a[0] > x1 or a[2] < x0 or a[1] > y1 or a[3] < y0: continue
         k = shapely.contains_xy(g, XX, YY); d = c[1] - c[0]; t = np.clip(((XX - c[0][0]) * d[0] + (YY - c[0][1]) * d[1]) / (d @ d), 0, 1); z = np.where(k, h[0] + (h[1] - h[0]) * t, z)
-    return z, under, wet
+    import capitole as CAP; return CAP.sink(XX, YY, z), under, wet
 
 def shelves(x0, y0, x1, y1, wd=2.0):
     """壁の上の縁の床（地形の段差のすき間をふさぐ）: [(4 隅 (4,3))]"""

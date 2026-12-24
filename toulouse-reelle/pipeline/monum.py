@@ -161,6 +161,70 @@ def bassin(k): k.lathe([(2.96, -.3), (2.96, .47), (2.60, .47), (2.60, .2)], 'lim
 def stele(k): k.box(.95, .42, -.3, 2.72, 'pink', rot=18, top=.48)
 def buste(k): k.steps([(.36, .18), (.27, .24), (.24, 1.42), (.30, 1.48), (.30, 1.56)], 'lime', 4); k.put(Sculpt(.03).ell((0, 0, .12), (.25, .16, .20)).cone((0, 0, .25), (0, .02, .40), .08, .07).ell((0, .03, .50), (.10, .12, .145)).cone((0, 0, 0), (0, 0, -.06), .13, .10), 'marble', .02, 700, (0, 0, 1.60))
 
+# ---- カピトール広場の地下駐車場: 坂を囲む角の丸い石の台と、階段の柵（capitole.py の RAMPS / STAIRS と同じ座標）
+def outw(V, I, m):
+    """三角形を外向きにそろえる（m 個ずつの頂点が 1 つの断面。となり合う 2 断面の中心から見て外へ）"""
+    V = np.asarray(V, float); I = np.asarray(I, int); j = I.min(1) // m; j = np.minimum(j, len(V) // m - 2); c = V.reshape(-1, m, 3).mean(1); c = (c[j] + c[j + 1]) / 2; T = V[I]; n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]); f = (n * (T.mean(1) - c)).sum(1) < 0; I[f] = I[f][:, ::-1]; return I
+def sweep(k, P, S, kind, caps=True):
+    """断面 S = [(横, 高さ) …]（進む向きの右が +、反時計まわり）を、折れ線 P = [(x, y, z) …] にそって動かした形"""
+    P, S = np.array(P, float), np.array(S, float); d = np.diff(P[:, :2], axis=0); d /= np.hypot(*d.T)[:, None]; n = np.c_[d[:, 1], -d[:, 0]]; N = np.r_[n[:1], [(a + b) / max((a + b) @ (a + b) / 2, .3) for a, b in zip(n[:-1], n[1:])], n[-1:]] if len(P) > 2 else np.r_[n[:1], n[-1:]]; m = len(S)
+    V = np.concatenate([np.c_[p[0] + S[:, 0] * q[0], p[1] + S[:, 0] * q[1], p[2] + S[:, 1]] for p, q in zip(P, N)]); I = [(j * m + i, j * m + (i + 1) % m, (j + 1) * m + (i + 1) % m) for j in range(len(P) - 1) for i in range(m)] + [(j * m + i, (j + 1) * m + (i + 1) % m, (j + 1) * m + i) for j in range(len(P) - 1) for i in range(m)]
+    if caps: I += [(0, i, i + 1) for i in range(1, m - 1)] + [(len(V) - m, len(V) - m + i, len(V) - m + i + 1) for i in range(1, m - 1)]
+    k.add(V, outw(V, I, m), kind)
+def cope(w, h=.24, r=.10, r2=.03): a = w / 2; return [(-a + r2, -h), (a - r2, -h), (a, -h + r2), (a, -r), (a - r * .3, -r * .3), (a - r, 0), (-a + r, 0), (-a + r * .3, -r * .3), (-a, -r), (-a, -h + r2)]
+def rampe(k):
+    import capitole as CP
+    O = (4.2, -48.); inn, out = [lambda u, q=q: float(CP.slope(q, u)) for q in CP.RAMPS]; q = lambda L: [(a - O[0], b - O[1], z) for a, b, z in L]; mid = lambda u: float(np.interp(u, [-8.2, -3.4, -2.6, -1.5, 0, 1.4, 6, 7.5, 9.2], [14.08, 14.08, 13.93, 13.72, 13.5, 13.42, 13.42, 13.57, 13.74])); nor = lambda u: float(np.interp(u, [-8.2, 16.6], [13.955, 13.72]))
+    ux = lambda a, b, s=1.: np.linspace(a, b, max(2, int(abs(b - a) / s) + 1))
+    def wall(a, b, v0, v1, bot, top, kind='beige', s=2.):                                      # u にそう壁: 下の端と上の端が u で変わる
+        U = ux(a, b, s); V = np.array([(u - O[0], v - O[1], z) for u in U for v, z in ((v0, bot(u)), (v1, bot(u)), (v1, top(u)), (v0, top(u)))]); n = len(U); I = []
+        for j in range(n - 1):
+            for i in range(4): p, r, t, w = j * 4 + i, j * 4 + (i + 1) % 4, j * 4 + 4 + (i + 1) % 4, j * 4 + 4 + i; I += [(p, r, t), (p, t, w)]
+        k.add(V, outw(V, I + [(0, 1, 2), (0, 2, 3), (n * 4 - 4, n * 4 - 2, n * 4 - 3), (n * 4 - 4, n * 4 - 1, n * 4 - 2)], 4), kind)
+    lo = lambda f: (lambda u: f(u) - .35)
+    # 北: 外がわは足のついた長い台（下に物が入る）、内がわは坂へ落ちる壁
+    sweep(k, q([(u, -41.68, nor(u)) for u in ux(-8.22, 16.62, 2.)]), cope(1.12, .23, .15), 'beige'); wall(-8.2, 15.9, -42.22, -41.72, lo(inn), lambda u: nor(u) - .22)
+    for u in list(np.arange(-8.03, 16., 2.95)) + [16.42]: wall(u - .17, u + .17, -41.75, -41.17, lambda _: 12.7, lambda u: nor(u) - .22, s=9)
+    # まんなか・南・西・東
+    sweep(k, q([(u, -48.06, mid(u)) for u in list(ux(-7.5, -3.4, 2)) + [-2.6, -1.5, 0, 1.4] + list(ux(2.9, 6, 1.5)) + [7.5, 9.2] + list(ux(11, 15.9, 2))]), cope(.88), 'beige'); wall(-7.45, 15.85, -48.44, -47.68, lambda u: min(inn(u), out(u)) - .35, lambda u: mid(u) - .22, s=.8)
+    sweep(k, q([(u, -54.38, 14.08) for u in ux(-7.5, 16.42, 3)]), cope(.84), 'beige'); sweep(k, q([(-7.82, v, 14.085) for v in (-54.80, -51.2, -47.62)]), cope(.80), 'beige'); sweep(k, q([(16.21, v, 13.735) for v in (-41.15, -45, -48.50)]), cope(.82), 'beige')
+    wall(-7.45, 16.4, -54.74, -54.02, lo(out), lambda u: 13.50, s=1.5); wall(15.87, 16.55, -48.44, -41.2, lambda u: 9.7, lambda u: 13.52); wall(-8.16, -7.48, -54.74, -47.68, lambda u: 9.7, lambda u: 13.50)
+    for u in np.arange(-7.2, 16.5, 2.93): wall(u - .22, u + .22, -54.70, -54.06, lambda _: 13.4, lambda _: 13.86, s=9)
+    for v in np.linspace(-54.5, -47.95, 4): wall(-8.12, -7.52, v - .2, v + .2, lambda _: 13.4, lambda _: 13.86, s=9)
+    for z in (13.60, 13.72): k.beam((-7.3 - O[0], -54.62 - O[1], z), (16.3 - O[0], -54.62 - O[1], z), .017, 'beige', 5); k.beam((-8.06 - O[0], -54.5 - O[1], z), (-8.06 - O[0], -47.9 - O[1], z), .017, 'beige', 5)
+    for V in ([(15.86, -47.62, 10.0), (15.86, -42.26, 10.0), (15.86, -42.26, 12.36), (15.86, -47.62, 12.36)], [(-7.47, -48.48, 10.0), (-7.47, -53.98, 10.0), (-7.47, -53.98, 12.36), (-7.47, -48.48, 12.36)]): k.add(q(V), [(0, 2, 1), (0, 3, 2)], 'trou')      # 地下へ入る口
+    for u0, u1, v0, v1 in ((2.95, 5.1, -56.0, -54.85),):                                        # 荷物用の昇降口
+        for u in (u0, u1): k.box(.07, v1 - v0, 13.1, 14.05, 'green', (u - O[0], (v0 + v1) / 2 - O[1]))
+        for v in (v0, v1): k.box(u1 - u0, .07, 13.1, 14.05, 'green', ((u0 + u1) / 2 - O[0], v - O[1]))
+        k.box(u1 - u0, v1 - v0, 13.8, 13.84, 'black', ((u0 + u1) / 2 - O[0], (v0 + v1) / 2 - O[1]))
+    k.V = [V @ rotz(7.75).T for V in k.V]
+def escalier(k, i):
+    import capitole as CP
+    a, b, c, d, h0, h1, hg = CP.STAIRS[i]; s = np.sign(d - c); u0, v0 = (a + b) / 2, (c + d) / 2; L = abs(d - c); f = lambda u, t, z: (u - u0, c + s * t - v0, z); hb = hg + .06; A_, B_ = a - .42, b + .34
+    def bx(ua, ub, ta, tb, za, zb, kind): y = sorted((c + s * ta - v0, c + s * tb - v0)); k.box(ub - ua, y[1] - y[0], za, zb, kind, ((ua + ub) / 2 - u0, (y[0] + y[1]) / 2))
+    bx(A_, a, -.1, L + .42, hg - .5, hb, 'beige'); bx(b, B_, -.1, L + .42, hg - .5, hb, 'beige'); bx(a, b, L, L + .42, hg - .5, hb, 'beige')
+    n = 16; q = L / n; dz = (h0 - h1) / n
+    for j in range(n): bx(a, b, j * q, (j + 1) * q + .02, h0 - (j + 1) * dz - .5, h0 - j * dz - (0 if j == 0 else dz * .02), 'grey')
+    for u, e in ((a, 1), (b, -1)): V = [f(u + e * .012, 0, hb), f(u + e * .012, L, hb), f(u + e * .012, L, h1 - .3), f(u + e * .012, 0, h0 - .5)]; k.add(V, [(0, 1, 2), (0, 2, 3), (0, 2, 1), (0, 3, 2)], 'concrete')
+    V = [f(a, L - .012, h1 - .3), f(b, L - .012, h1 - .3), f(b, L - .012, h1 + 1.95), f(a, L - .012, h1 + 1.95)]; k.add(V, [(0, 1, 2), (0, 2, 3), (0, 2, 1), (0, 3, 2)], 'trou'); V = [f(a, L - .010, h1 + 1.95), f(b, L - .010, h1 + 1.95), f(b, L - .010, hb), f(a, L - .010, hb)]; k.add(V, [(0, 1, 2), (0, 2, 3), (0, 2, 1), (0, 3, 2)], 'concrete')
+    ra, rb, rl = a - .24, b + .17, L + .24; R = [(ra, -.02), (ra, rl), (rb, rl), (rb, -.02)]; H = .93                                    # 柵: 緑がかった鉄。上に 2 本の手すり、細いたて棒
+    for (p, t), (p2, t2) in zip(R[:-1], R[1:]):
+        for h, r in ((H, .024), (H - .13, .013), (.09, .013)): k.beam(f(p, t, hb + h), f(p2, t2, hb + h), r, 'fonte', 6)
+        l = math.hypot(p2 - p, t2 - t); m = int(l / .118)
+        for j in range(1, m): e = j / m; big = j % 10 == 0; k.beam(f(p + (p2 - p) * e, t + (t2 - t) * e, hb), f(p + (p2 - p) * e, t + (t2 - t) * e, hb + (H if big else H - .13)), .02 if big else .0075, 'fonte', 5 if big else 4)
+    for p, t in R: k.box(.075, .075, hb, hb + H + .02, 'fonte', f(p, t, 0)[:2]); k.lathe([(.05, 0), (.055, .03), (.0, .10)], 'fonte', 8, f(p, t, hb + H + .02))
+    for u in (a + .10, b - .10): k.beam(f(u, -.05, h0 + .92), f(u, L - .1, h1 + .95), .02, 'fonte', 6)
+    x, y, z = f(ra - .035, 2.15, hb + .42); w = .29
+    k.box(.02, 2 * w, z - w, z + w, 'bleu', (x, y))
+    for y0, y1, z0, z1 in ((-.28, .28, .235, .28), (-.13, -.07, -.17, .17), (-.07, .06, .12, .17), (-.07, .06, -.02, .03), (.05, .10, .0, .15)): y0, y1 = -y1, -y0; k.box(.026, y1 - y0, z + z0, z + z1, 'blanc', (x, y + (y0 + y1) / 2))
+    k.V = [V @ rotz(7.75).T for V in k.V]
+def escalier0(k): escalier(k, 0)
+def escalier1(k): escalier(k, 1)
+def cap_places():
+    import capitole as CP; o = [('rampe', *CP.xy(4.2, -48.), 0., 0)]
+    for i, q in enumerate(CP.STAIRS): o.append((f'escalier{i}', *CP.xy((q[0] + q[1]) / 2, (q[2] + q[3]) / 2), 0., 0))
+    return o
+
 # 名前: 形, 東, 北, 足もとを測る半径, 当たりの半径（0 = なし）, 向き
 M = [('trinite', 337.3, 90.55, 5.6, 5.0), ('olivier', -432.72, -57.68, 4.8, 4.4), ('rouaix', 452.25, 48.18, 2.0, 1.55), ('scarbes', 720.8, -75.45, 2.0, 1.63), ('griffoul', 745.8, 92.3, 2.4, 1.95), ('dupuy', 1117.3, 108.8, 6.2, 5.0), ('jeanne', 504.3, 1073.95, 4.0, 1.9), ('goudouli', 614.7, 654.9, 6.2, 5.4),
      ('boulbonne', 628.4, 280.4, 4.6, 2.1), ('garonne', 383.5, -777.3, 5.2, 0), ('croix', -469.93, 32.5, 1.8, .9), ('groupe', 1006.43, -239.62, 3.2, 1.7), ('pomme', 771.5, 784.2, 1.2, .5), ('bassin', 104.34, 1033.39, 3.6, 2.95), ('stele', 464.4, 597.0, 1.5, .5), ('buste', 609.4, 633.9, 1.2, .35)] + [('wallace', *p, 1.0, .42) for p in ((-264.2, -68.1), (-427.5, 94.7), (649., 349.2), (961.4, -291.5), (-915.7, 37.1), (874.2, -728.4), (1061.7, -1574.4))]
@@ -174,7 +238,7 @@ def pack(name):
 def show(name, out, S=420):
     """できた形を、4 つの向きから見た図"""
     from embreex import rtcore_scene as rtcs; from embreex.mesh_construction import TriangleMesh
-    P, N, a, k, I = made(name); C = np.array([(.74, .70, .62), (.60, .58, .53), (.66, .50, .30), (.60, .34, .25), (.86, .85, .82), (.17, .15, .13), (.07, .19, .16), (.08, .08, .09), (.80, .58, .20), (.25, .34, .33), (.62, .13, .11), (.66, .65, .62), (.80, .66, .42), (.80, .62, .52), (.36, .33, .24)]); sc = rtcs.EmbreeScene(); TriangleMesh(sc, P[I].astype(np.float32)); lo, hi = P.min(0), P.max(0); W = max(np.hypot(*(np.abs(np.r_[lo[:2], hi[:2]]).reshape(2, 2).max(0))) * 2, hi[2] - max(lo[2], 0)) * 1.04; W = min(W, (hi[2] + .4) * 1.5); R = []; sun = np.array([-.5, -.55, .67])
+    P, N, a, k, I = made(name); C = np.array([(.74, .70, .62), (.60, .58, .53), (.66, .50, .30), (.60, .34, .25), (.86, .85, .82), (.17, .15, .13), (.07, .19, .16), (.08, .08, .09), (.80, .58, .20), (.25, .34, .33), (.62, .13, .11), (.66, .65, .62), (.80, .66, .42), (.80, .62, .52), (.36, .33, .24), (.70, .61, .51), (.02, .02, .02), (.05, .22, .60), (.92, .92, .92), (.17, .22, .21)]); sc = rtcs.EmbreeScene(); TriangleMesh(sc, P[I].astype(np.float32)); lo, hi = P.min(0), P.max(0); W = max(np.hypot(*(np.abs(np.r_[lo[:2], hi[:2]]).reshape(2, 2).max(0))) * 2, hi[2] - max(lo[2], 0)) * 1.04; W = min(W, (hi[2] + .4) * 1.5); R = []; sun = np.array([-.5, -.55, .67])
     for az in (0, 60, 150, 250):
         f = np.array([math.sin(math.radians(az)), math.cos(math.radians(az)), -.12]); f /= np.linalg.norm(f); r = np.cross(f, [0, 0, 1]); r /= np.linalg.norm(r); u = np.cross(r, f); t = (np.arange(S) + .5) / S - .5; X, Y = np.meshgrid(t * W, -t * W); c = np.array([0, 0, W / 2 - .3 if W > hi[2] else hi[2] / 2]); O = (c - f * 40 + r * X[..., None] + u * Y[..., None]).reshape(-1, 3); D = np.broadcast_to(f, O.shape); q = sc.run(O.astype(np.float32), D.astype(np.float32), output=1); h = q['primID']; m = h >= 0; T = I[h[m]]; w1, w2 = q['u'][m], q['v'][m]; w = np.c_[1 - w1 - w2, w1, w2]; n = (N[T] * w[..., None]).sum(1); n *= np.where((n @ f) > 0, -1, 1)[:, None]; ao = (a[T] * w).sum(1); H = O[m] + f * q['tfar'][m][:, None] - f * .02; s2 = rtcs_hit(sc, H, sun / np.linalg.norm(sun)); d = np.maximum(n @ (sun / np.linalg.norm(sun)), 0) * ~s2; im = np.full((S * S, 3), .80); im[m] = C[k[T[:, 0]]] * ((.30 + .25 * n[:, 2:]) * ao[:, None] + .95 * d[:, None]); R.append(im.reshape(S, S, 3))
     o = np.clip(np.hstack(R), 0, 1) ** (1 / 1.4); o = (o[..., ::-1] * 255).astype(np.uint8); cv2.putText(o, f'{name} {len(I)} tris {len(P)} v  h {hi[2]:.2f} W {W:.1f}', (6, 16), 0, .5, (0, 0, 0), 1); cv2.imwrite(out, o, [1, 90]); return o
@@ -189,4 +253,5 @@ if __name__ == '__main__':
         for n, E, N, R, c in M:
             if n not in G: G[n], t = pack(n); tot += t; print(n, t, 'tris', G[n]['n'], 'v', flush=True)
             z = base(E, N, R)[2]; L.append([n, round(E, 2), round(N, 2), round(float(z), 2), c])
+        for n, x, y, z, c in cap_places(): G[n], t = pack(n); tot += t; print(n, t, 'tris', G[n]['n'], 'v', flush=True); L.append([n, round(x, 2), round(y, 2), z, c])
         o = json.dumps(dict(v=1, g=G, m=L), separators=(',', ':')); p = f'{OUT}/game/t/mons.json'; open(p, 'w').write(o); print(p, len(o) // 1000, 'KB', tot, 'tris', len(L))

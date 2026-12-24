@@ -5,9 +5,9 @@ import { mk, U, matDepth } from './mats.js';
 const mat = () => mk(/* glsl */`in vec4 position, nrm; in float kind; out vec3 vW, vN, vL; out float vA; flat out int vK;
 void main() { vec4 w = modelMatrix * vec4(position.xyz, 1.); vW = w.xyz; vL = position.xyz * length(modelMatrix[1].xyz); vec3 n = floor(nrm.xyz * 255. + .5); n -= step(127.5, n) * 256.; vN = mat3(modelMatrix) * n; vA = nrm.w; vK = int(kind + .5); gl_Position = projectionMatrix * viewMatrix * w; }`,
 /* glsl */`in vec3 vW, vN, vL; in float vA; flat in int vK;
-// 色: 0 石灰岩 1 灰色の石 2 黄土色の石 3 れんが 4 大理石 5 青銅 6 緑の鋳物 7 黒い鉄 8 金 9 水 10 赤 11 コンクリート 12 黄色い砂岩 13 桃色の石 14 古びた青銅
-const vec3 C[15] = vec3[](vec3(.77, .73, .66), vec3(.63, .61, .57), vec3(.67, .53, .35), vec3(.63, .39, .30), vec3(.84, .83, .80), vec3(.20, .18, .15), vec3(.08, .20, .17), vec3(.10, .10, .11), vec3(.80, .60, .24), vec3(.20, .27, .22), vec3(.68, .15, .12), vec3(.68, .67, .64), vec3(.80, .69, .49), vec3(.80, .64, .55), vec3(.38, .36, .27));
-const float S[15] = float[](.0, .0, .02, .0, .05, .45, .30, .22, .85, 1., .16, .0, .0, .0, .30);
+// 色: 0 石灰岩 1 灰色の石 2 黄土色の石 3 れんが 4 大理石 5 青銅 6 緑の鋳物 7 黒い鉄 8 金 9 水 10 赤 11 コンクリート 12 黄色い砂岩 13 桃色の石 14 古びた青銅 15 薄茶の石 16 暗い穴 17 青 18 白 19 灰緑の鋳物
+const vec3 C[20] = vec3[](vec3(.77, .73, .66), vec3(.63, .61, .57), vec3(.67, .53, .35), vec3(.63, .39, .30), vec3(.84, .83, .80), vec3(.20, .18, .15), vec3(.08, .20, .17), vec3(.10, .10, .11), vec3(.80, .60, .24), vec3(.20, .27, .22), vec3(.68, .15, .12), vec3(.68, .67, .64), vec3(.80, .69, .49), vec3(.80, .64, .55), vec3(.38, .36, .27), vec3(.70, .61, .51), vec3(.012), vec3(.05, .22, .60), vec3(.92), vec3(.17, .22, .21));
+const float S[20] = float[](.0, .0, .02, .0, .05, .45, .30, .22, .85, 1., .16, .0, .0, .0, .30, .02, .0, .25, .2, .22);
 void main() {
   vec3 n = normalize(vN), v = normalize(vW - uCam); if (dot(n, v) > 0.) n = -n; float d = distance(vW, uCam), ao = vA; vec3 c = C[vK]; vec2 h = normalize(vec2(-n.z, n.x) + 1e-5), t = abs(n.y) > .8 ? vL.xz : vec2(dot(vL.xz, h), vL.y); float g = vn(t * 3.1) * .5 + vn(t * 11.) * .3 + vn(t * 41.) * .2, up = max(n.y, 0.);
   if (vK == 9) {                                           // 泉の水
@@ -15,7 +15,7 @@ void main() {
     vec3 L = uSunCol * max(uSunDir.y, 0.) * s + ambient(vec3(0., 1., 0.), ao); c = toLin(vec3(.30, .36, .30) * (.8 + .4 * g)) * L * (1. - k) + mix(uSkyHor, uSkyUp, clamp(f.y, 0., 1.)) * k * mix(.35, 1., ao) + uSunCol * pow(max(dot(f, uSunDir), 0.), 500.) * 6. * s; oC = done(c, vW); return; }
   if (vK == 3) { vec2 b = t / vec2(.42, .065); b.x += .5 * mod(floor(b.y), 2.); vec2 e = abs(fract(b) - .5); float w = clamp(1.4 - d / 14., 0., 1.); c *= .86 + .28 * h21(floor(b)); c = mix(c, vec3(.70, .62, .53), (1. - smoothstep(.5, .46, e.x) * smoothstep(.5, .36, e.y)) * w * .8); }
   // 石は上の面とくぼみに汚れ、雨のすじ。青銅は上の面が緑がかる
-  float st = vn(vec2(t.x * 7., t.y * .7)); if (vK < 5 || vK > 10 && vK < 14) { c *= .76 + .42 * g; c = mix(c, c * vec3(.62, .61, .58), smoothstep(.45, .9, st) * .45 * (1. - up)); c = mix(c, vec3(.42, .41, .36), (1. - ao) * .35 + smoothstep(.75, 1., up) * .18 * g); } else if (vK == 5 || vK == 14) c = mix(c, vec3(.33, .43, .37), smoothstep(.15, .95, up * .8 + st * .45 - .1) * .55) * (.8 + .4 * g); else c *= .85 + .3 * g;
+  float st = vn(vec2(t.x * 7., t.y * .7)); if (vK < 5 || vK > 10 && vK < 14 || vK == 15) { c *= .76 + .42 * g; c = mix(c, c * vec3(.62, .61, .58), smoothstep(.45, .9, st) * .45 * (1. - up)); c = mix(c, vec3(.42, .41, .36), (1. - ao) * .35 + smoothstep(.75, 1., up) * .18 * g); } else if (vK == 5 || vK == 14) c = mix(c, vec3(.33, .43, .37), smoothstep(.15, .95, up * .8 + st * .45 - .1) * .55) * (.8 + .4 * g); else c *= .85 + .3 * g;
   float nl = max(dot(n, uSunDir), 0.), s = nl > 0. ? shadowAt(vW, n) : 0.; vec3 a = ambient(n, ao); vec3 l = toLin(c) * (uSunCol * nl * s + a + vec3(1., .69, .37) * uNight * .10 * exp(-max(vL.y - 1.5, 0.) * .2)); float gl = S[vK]; if (gl > 0.) { vec3 f = reflect(v, n); float k = gl * (.12 + .5 * pow(1. - max(dot(n, -v), 0.), 4.)); vec3 tint = vK == 8 ? toLin(C[8]) * 1.6 : vec3(1.); l += (mix(uBounce * .8, mix(uSkyHor, uSkyUp, clamp(f.y, 0., 1.)), smoothstep(-.2, .2, f.y)) * k * ao + uSunCol * s * nl * gl * pow(max(dot(f, uSunDir), 0.), 28.) * .55) * tint; }
   oC = done(l, vW); }`, {});
 
