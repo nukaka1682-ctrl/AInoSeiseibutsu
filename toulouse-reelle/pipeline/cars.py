@@ -11,7 +11,7 @@ cv2.setNumThreads(1)
 import ground as GR
 from ground import gb, nblur, RL, N, MG
 from common import *
-CD = OUT + '/car'; NCH = 14
+CD = OUT + '/car'; NCH = 14; KEEP = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'carnet.npz')      # 覚えた結果（リポジトリに置く。消えたら困るもの）
 
 def feats(kind, X, Y, q, S, blur=False):
     """学習器への入力 (14, N, N) uint8: 12.5 cm の対数の絵を 2×2 ずつ束ね、周り 10 m の平均を引いた物 + 影 + 明るさ"""
@@ -97,12 +97,12 @@ def train(steps, bs=8, cs=128, seed=1):
         if t % 50 == 0 or t == steps:
             z = np.concatenate([np.asarray(f(P, a))[b != 255] for a, b in VB]); y = np.concatenate([b[b != 255] for _, b in VB]); h = z > 0; q = [round(float(h[y == v].mean()), 3) for v in (1, 2, 0)]; print(t, 'loss', round(np.mean(r), 4), 'hit obj/roof/ground', q, round(time.time() - t0), 's', flush=True); r = []
             np.savez(CD + '/net.npz', **{n + '_w': np.asarray(P[n][0]) for n in P}, **{n + '_b': np.asarray(P[n][1]) for n in P})
-    export()
+    np.savez_compressed(KEEP, **{n + k: np.asarray(P[n][i]).astype(np.float16) for n in P for i, k in enumerate(('_w', '_b'))}); export()
 
 def export():
     """onnx にする（学習器の部品がなくても、onnxruntime だけで使える）"""
     import onnx; from onnx import helper as H, numpy_helper as NH_, TensorProto as TP
-    Z = np.load(CD + '/net.npz'); nd = []; ini = [NH_.from_array(np.float32([1, 1, 2, 2]), 'sc')]; k = [0]
+    os.makedirs(CD, exist_ok=True); Z = {k: v.astype(np.float32) for k, v in np.load(KEEP).items()}; nd = []; ini = [NH_.from_array(np.float32([1, 1, 2, 2]), 'sc')]; k = [0]
     def cv(n, x, act=True):
         ini.extend([NH_.from_array(Z[n + '_w'].transpose(3, 2, 0, 1), n + 'w'), NH_.from_array(Z[n + '_b'], n + 'b')]); nd.append(H.make_node('Conv', [x, n + 'w', n + 'b'], [n], kernel_shape=[3, 3], pads=[1, 1, 1, 1]))
         if act: nd.append(H.make_node('Relu', [n], [n + 'r'])); return n + 'r'
@@ -112,17 +112,18 @@ def export():
         if i: nd.append(H.make_node('MaxPool', [x], [f'p{i}'], kernel_shape=[2, 2], strides=[2, 2])); x = f'p{i}'
         x = cv(f'a{i}', x); x = cv(f'b{i}', x) if i else x; s.append(x)
     for i in (2, 1, 0): nd.append(H.make_node('Resize', [x, '', 'sc'], [f'q{i}'], mode='nearest', coordinate_transformation_mode='asymmetric', nearest_mode='floor')); nd.append(H.make_node('Concat', [f'q{i}', s[i]], [f'c{i}'], axis=1)); x = cv(f'u{i}', f'c{i}')
-    x = cv('o', x, False); nd.append(H.make_node('Sigmoid', [x], ['y'])); g = H.make_graph(nd, 'cars', [H.make_tensor_value_info('x', TP.FLOAT, [1, NCH, None, None])], [H.make_tensor_value_info('y', TP.FLOAT, [1, 1, None, None])], ini); md = H.make_model(g, opset_imports=[H.make_opsetid('', 17)], ir_version=9); onnx.checker.check_model(md); onnx.save(md, CD + '/net.onnx')
+    x = cv('o', x, False); nd.append(H.make_node('Sigmoid', [x], ['y'])); g = H.make_graph(nd, 'cars', [H.make_tensor_value_info('x', TP.FLOAT, [1, NCH, None, None])], [H.make_tensor_value_info('y', TP.FLOAT, [1, 1, None, None])], ini); md = H.make_model(g, opset_imports=[H.make_opsetid('', 17)], ir_version=9); onnx.checker.check_model(md); t = f'{CD}/net.{os.getpid()}.tmp'; onnx.save(md, t); os.replace(t, CD + '/net.onnx')
 
 _se = None
 def mask(kind, X, Y, q, S):
     """一時的な物の確からしさ (N, N) 0..1"""
     global _se
     if _se is None:
-        if not os.path.exists(CD + '/net.onnx'): _se = False
-        else: import onnxruntime as ort; o = ort.SessionOptions(); o.intra_op_num_threads = 2; o.enable_cpu_mem_arena = o.enable_mem_pattern = False; _se = ort.InferenceSession(CD + '/net.onnx', o, providers=['CPUExecutionProvider'])
-    if _se is False: return np.zeros((N, N), np.float32)
-    x = (feats(kind, X, Y, q, S).astype(np.float32) - 128) / 64; return _se.run(None, {'x': x[None]})[0][0, 0]
+        import onnxruntime as ort
+        if not os.path.exists(CD + '/net.onnx'): export()                                       # 学習の結果がなければ、ここで止まる（黙って素通りさせない）
+        o = ort.SessionOptions(); o.intra_op_num_threads = 2; o.enable_cpu_mem_arena = o.enable_mem_pattern = False; _se = ort.InferenceSession(CD + '/net.onnx', o, providers=['CPUExecutionProvider'])
+    x = (feats(kind, X, Y, q, S).astype(np.float32) - 128) / 64; z = _se.run(None, {'x': x[None]})[0][0, 0]
+    return np.maximum(z, boxes(X, Y, .3, .25).astype(np.float32)) if kind == 'pcrs' else z      # 5 cm 写真では、向きつきの検出器が見つけた車も必ず除く
 
 if __name__ == '__main__':
     os.makedirs(CD, exist_ok=True); m = sys.argv[1]

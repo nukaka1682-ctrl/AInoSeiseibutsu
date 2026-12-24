@@ -185,6 +185,9 @@ def cell(X, Y, V=None):
             continue
         if TK.hits(*c[:2], *c[3:6]) or CX is not None and CX.query(c[:2])[0] < 2.6 or len(ZB.query(q, predicate='intersects')): continue
         c = list(c); c[7] = paint(c); c[8] = 0 if TK.beside(*c[:2], c[3]) is not None else c[8]; GO.append((q, c))
+    for _, c in GO:                                                                           # 前の向き。前後の車輪の下の高さ → 車の高さと傾き
+        t_ = TK.front(*c[:2], c[3]); v_ = np.random.default_rng(int(c[0] * 10) * 7919 + int(c[1] * 10)).random(); c[3] = round((c[3] + (180 if t_ < 0 and v_ < .9 or t_ > 0 and v_ > .9 or t_ == 0 and v_ < .5 else 0)) % 360, 1); a_ = np.radians(c[3]); ux, uy = np.cos(a_), np.sin(a_); hl, hw = c[4] * .30, c[5] * .38
+        W4 = [float(np.mean(gz(np.r_[c[0] + s_ * hl * ux - hw * uy, c[0] + s_ * hl * ux + hw * uy], np.r_[c[1] + s_ * hl * uy + hw * ux, c[1] + s_ * hl * uy - hw * ux]))) for s_ in (1, -1)]; c[2] = round(sum(W4) / 2, 2); c.append(round(float(np.clip((W4[0] - W4[1]) / (2 * hl), -.16, .16)), 3))
     out['car'] = [c for _, c in GO]
     cars = np.float64([[c[0], c[1]] for c in out['car']] or [[-1e9, -1e9]]); CT = cKDTree(cars)
     old, oldw = shapely.prepared.prep(OLD), shapely.prepared.prep(OLDW); onb = lambda x, y: bg.max() > 0 and bool((bg[max(0, int((Y + 252 + m - y) / .25) - 6):int((Y + 252 + m - y) / .25) + 7, max(0, int((x - X + m + 2) / .25) - 6):int((x - X + m + 2) / .25) + 7] > 0).mean() > .3)
@@ -318,6 +321,26 @@ def cell(X, Y, V=None):
         if not (X - 4 < x < X + 254 and Y - 4 < y < Y + 254): continue
         out['lamp'] = [q for q in out['lamp'] if d2(q) > (3.6 if q[6] in (1, 5) else 2.4)]; out['mast'] = [q for q in out['mast'] if d2(q) > 1.8]; out['post'] = [q for q in out['post'] if d2(q) > 1.5]; out['item'] = [q for q in out['item'] if q[0] != 'waste_basket' or d2(q, 1) > 1.6]
         if inn(x, y): out['lamp'].append([round(x, 2), round(y, 2), round(gz1(x, y), 2), 9.03, round(math.cos(math.radians(a)), 3), round(math.sin(math.radians(a)), 3), 11, 2, 1])
+    # ---- 止めてある二輪（bikes.py: 写真で見つけた列 + 市の公式の位置と台数）
+    import bikes as BK
+    def rdp(x, y, full=False):
+        if RT is None: return (x, y - 9, 0.) if full else (x, y - 9)
+        i = RT.query((x, y))[1]; return (RD[i, 0], RD[i, 1], RD[i, 2]) if full else (RD[i, 0], RD[i, 1])
+    TW = BK.place(X, Y, V, P0, P0[:, 2] - gz(P0[:, 0], P0[:, 1]), lambda x, y: wall(x, y) > .12, rdp); tw = [q for q in TW if q[0] != 'arceau']
+    for c in list(out['car']):                                                                   # 車と重なる所: 二輪が 2 台以上あれば車のほうがまちがい（写真 2 種で確かな車は残す）
+        e = math.radians(c[3]); k = [q for q in tw if abs((q[1] - c[0]) * math.cos(e) + (q[2] - c[1]) * math.sin(e)) < c[4] / 2 + .3 and abs(-(q[1] - c[0]) * math.sin(e) + (q[2] - c[1]) * math.cos(e)) < c[5] / 2 + .3]
+        if len(k) > 1 and c[9] != 3: out['car'].remove(c)
+        elif k: TW = [q for q in TW if q not in k]
+    if TW:
+        TT = cKDTree(np.float64([q[1:3] for q in TW])); out['post'] = [q for q in out['post'] if TT.query(q[:2])[0] > .75]; near_ = lambda q, r: TT.query(q[1:3])[0] < r
+    else: near_ = lambda q, r: False
+    ph = lambda q: V is not None and np.hypot(V.C[:, 0] + E0 - q[1], V.C[:, 1] + N0 - q[2]).min() < 12; I_ = []
+    for q in out['item']:
+        if q[0] == 'bicycle_rental' or q[0] == 'bicycle_parking' and near_(q, 9): continue
+        if q[0] == 'bicycle_parking' and ph(q):                                                  # 写真に自転車がない: 空いた柵だけ
+            a = math.radians(q[4]); I_ += [['arceau', round(q[1] + math.cos(a) * t, 2), round(q[2] - math.sin(a) * t, 2), q[3], q[4]] for t in (-1.35, -.45, .45, 1.35) if wall(q[1] + math.cos(a) * t, q[2] - math.sin(a) * t) > .3]; continue
+        I_.append(q)
+    out['item'] = I_ + [[k, round(x, 2), round(y, 2), round(gz1(x, y), 2), round(d)] for k, x, y, d in TW if inn(x, y)]
     if X + 250 > 452 + E0 and X < 498 + E0:                                                     # 同じ通りの、丸いベンチと、植え込みの輪
         import alsace as AL
         J = json.load(open(f'{OUT}/tree/{X}_{Y}.json')) if os.path.exists(f'{OUT}/tree/{X}_{Y}.json') else []; ev = TR.evergreen([q[1] for q in J], [q[2] for q in J]) if J else []; L = [('seat', x, y) for x, y in AL.SEATS] + [('ring', x, y) for x, y in AL.rings([(q[1] - E0, q[2] - N0) for q, e in zip(J, ev) if e and q[0] != 7])]
