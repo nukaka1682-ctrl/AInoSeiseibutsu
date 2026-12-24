@@ -119,12 +119,12 @@ def quiet(im, cl, ft, ev, sun, src, eu, ref=None, dbg=None, shade=None):
     if dbg is not None: dbg.update(K=K, g=g, su=su, B=B, B0=B0, T=T, A=A, W=W, kf=kf, mk=mk, rough=rough, mark=mark, WI=WI, PE=PE, gain=gain, bad=bad)
     return o
 
-def repaint(im, H, ev, sun, cl, dbg=None):
+def repaint(im, H, ev, sun, cl, dbg=None, lane=None):
     """欠けている白い標示（車線の破線・横断歩道など）を、日なたの路面が写っている 20 cm 航空写真から補う。
-    im: 仕上げた絵（4096² BGR）、H: 同じ範囲の 20 cm 写真（もとの細かさ、BGR）、ev, sun: quiet と同じ。すでに見えている標示と、もっと新しい撮影車の写真に無い標示は描かない"""
+    im: 仕上げた絵（4096² BGR）、H: 同じ範囲の 20 cm 写真（もとの細かさ、BGR）、ev, sun: quiet と同じ。すでに見えている標示と、もっと新しい撮影車の写真に無い標示は描かない。lane: 色の塗装の濃さ（2048²）。塗装のふちの白線は、色の違いがあってもよい"""
     NH = im.shape[0]; m = NH // 2; n = cl.shape[0]; px = 250. / m; el = lambda r: cv2.getStructuringElement(2, (2 * int(round(r / px)) + 1,) * 2); up = lambda a, i=cv2.INTER_LINEAR: cv2.resize(np.asarray(a, np.float32), (m, m), interpolation=i)
     h = cv2.resize(np.log(H.astype(np.float32) + 6), (m, m), interpolation=cv2.INTER_CUBIC); y = h.mean(-1); op = cv2.morphologyEx(y, cv2.MORPH_OPEN, el(.55)); op = cv2.GaussianBlur(op, (0, 0), .5 / px); t = y - op; cr = np.stack([h[..., 2] - h[..., 1], h[..., 0] - h[..., 1]], -1); cr = np.abs(cr - cv2.blur(cr, (int(2.4 / px) | 1,) * 2)).max(-1)
-    lit = up(cv2.erode(sun[1].astype(np.float32), np.ones((3, 3), np.uint8))); road = cv2.dilate((cl == 1).astype(np.uint8), np.ones((3, 3), np.uint8)); road = cv2.resize(road, (m, m), interpolation=cv2.INTER_NEAREST); q = ((t > .10) & (lit > .55) & (road > 0) & (cr < .16)).astype(np.uint8); k, lb, s, c = cv2.connectedComponentsWithStats(q, connectivity=8)
+    lit = up(cv2.erode(sun[1].astype(np.float32), np.ones((3, 3), np.uint8))); road = cv2.dilate((cl == 1).astype(np.uint8), np.ones((3, 3), np.uint8)); road = cv2.resize(road, (m, m), interpolation=cv2.INTER_NEAREST); lk = None if lane is None else cv2.dilate((lane > .3).astype(np.uint8), el(.5)); q = ((t > .10) & (lit > .55) & (road > 0) & (cr < (.16 if lk is None else np.where(lk > 0, .34, .16)))).astype(np.uint8); k, lb, s, c = cv2.connectedComponentsWithStats(q, connectivity=8)
     if k < 2: return im
     a = cv2.resize(np.log(cv2.resize(im, (m, m), interpolation=cv2.INTER_AREA).astype(np.float32) + 6), (m, m)); ya = a.mean(-1); oa = cv2.GaussianBlur(cv2.morphologyEx(cv2.GaussianBlur(ya, (0, 0), .8), cv2.MORPH_OPEN, el(.55)), (0, 0), .5 / px); hv = cv2.dilate(cv2.GaussianBlur(ya, (0, 0), 1.) - oa, el(.30))                      # いまの絵に見えている標示（30 cm のずれまで許す）
     f = lb.ravel(); ar = s[:, 4].astype(np.float32); mean = lambda v: np.bincount(f, v.ravel().astype(np.float64), k) / np.maximum(ar, 1); pk = mean(t); have = mean(hv); no = np.zeros(k, bool)
