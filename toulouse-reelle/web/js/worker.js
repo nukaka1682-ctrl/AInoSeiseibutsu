@@ -110,6 +110,6 @@ const JOB = {
   // 1 枚の絵をそのまま
   async pic({ url, fmt }) { const bm = await bitmap(url), M = pack(pixels(bm, bm.width, bm.height), bm.width, bm.height, fmt); bm.close(); return [M, M.map(m => m.data.buffer)]; },
   // 1 つの絵の中の、決まった場所の四角（紙）を切り分ける。L = [[番号, 大きさ, x, y]…]
-  async sheets({ url, L, size, fmt }) { const bm = url.endsWith('.json') ? await b64((await cell(url)).w, 'image/webp') : await bitmap(url), R = L.map(([k, s, x, y]) => { const w = Math.min(size || s, s); return [k, pack(pixels(bm, w, w, x, y, s, s), w, w, fmt)]; }); bm.close(); return [R, R.flatMap(r => r[1]).map(m => m.data.buffer)]; }
+  async sheets({ url, buf, L, size, fmt }) { const bm = buf ? await createImageBitmap(new Blob([buf], { type: 'image/webp' }), BO) : url.endsWith('.json') ? await b64((await cell(url)).w, 'image/webp') : await bitmap(url), R = L.map(([k, s, x, y]) => { const w = Math.min(size || s, s); return [k, pack(pixels(bm, w, w, x, y, s, s), w, w, fmt)]; }); bm.close(); return [R, R.flatMap(r => r[1]).map(m => m.data.buffer)]; }
 };
 onmessage = async e => { const { id, job, a } = e.data; try { const [r, t] = await JOB[job](a); postMessage({ id, r }, t); } catch (x) { postMessage({ id, err: String(x) }); } };

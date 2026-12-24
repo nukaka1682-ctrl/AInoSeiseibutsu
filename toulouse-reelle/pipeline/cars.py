@@ -123,6 +123,7 @@ def mask(kind, X, Y, q, S):
         if not os.path.exists(CD + '/net.onnx'): export()                                       # 学習の結果がなければ、ここで止まる（黙って素通りさせない）
         o = ort.SessionOptions(); o.intra_op_num_threads = 2; o.enable_cpu_mem_arena = o.enable_mem_pattern = False; _se = ort.InferenceSession(CD + '/net.onnx', o, providers=['CPUExecutionProvider'])
     x = (feats(kind, X, Y, q, S).astype(np.float32) - 128) / 64; z = _se.run(None, {'x': x[None]})[0][0, 0]
+    if 'calm' in q: z = np.where(cv2.morphologyEx(q['calm'].astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)) > 0, np.minimum(z, .15), z)      # せまい通りの日かげは、両がわの屋根とまちがわれやすい
     return np.maximum(z, boxes(X, Y, .3, .25).astype(np.float32)) if kind == 'pcrs' else z      # 5 cm 写真では、向きつきの検出器が見つけた車も必ず除く
 
 if __name__ == '__main__':
