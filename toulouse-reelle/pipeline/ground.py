@@ -9,7 +9,7 @@ from multiprocessing import Pool
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
 import panolib as PL, facades as F, facades_run as FR, sun, tone as T, fetch_ortho as FO, festival as FS
-import pack as PK
+import pack as PK, quiet as QT
 cv2.setNumThreads(1)
 GD = OUT + '/gnd'; RL = .25; NH = 4096; RH = 250 / NH; MG = 16; N = int((250 + 2 * MG) / RL); GH = int(round(MG / RH)); NF = NH + 2 * GH
 BG = np.ones(20, np.float32); BG[[0, 1]] = 0; BG[9] = .1; BG[3] = .7                        # 地面でない度合い
@@ -308,7 +308,7 @@ def change(p, h, mp, mh, mx, cx):
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1): t = np.roll(b, (dy, dx), (0, 1)); ab, bb = m(a * t), m(t * t); q = np.clip(ab / np.maximum(bb, 1e-5), .7, 1.4); best = np.minimum(best, np.sqrt(np.maximum(aa - 2 * q * ab + q * q * bb, 0)))
         return best, np.clip(wv * 1.5, 0, 1)
-    r1, c1 = resid(p['Lc'], vp, h['Lc'], vh, 1.2, .6); r2, c2 = resid(mx, vx, p['Lc'], vp, 1., 1.); r3, c3 = resid(mx, vx, h['Lc'], vh, 1., .4); k = np.minimum(c2, c3); a = np.clip((r1 - .055) / .03, 0, 1) * np.clip(c1 * 2, 0, 1); b = np.clip((r2 - r3) / .02 + .3, 0, 1) * np.clip((r2 - .045) / .02, 0, 1); return np.clip(gb((a * (1 - k) + b * k).astype(np.float32), .75 / RL) * 1.3, 0, 1)
+    r1, c1 = resid(p['Lc'], vp, h['Lc'], vh, 1.2, .6); r2, c2 = resid(mx, vx, p['Lc'], vp, 1., 1.); r3, c3 = resid(mx, vx, h['Lc'], vh, 1., .4); k = np.minimum(c2, c3); a = np.clip((r1 - .055) / .03, 0, 1) * np.clip(c1 * 2, 0, 1); b = np.clip((r2 - r3 - .004) / .02, 0, 1) * np.clip((r2 - .05) / .02, 0, 1); return np.clip(gb((a * (1 - k) + b * k).astype(np.float32), .75 / RL) * 1.3, 0, 1)
 
 def shades(X, Y, mp=None, mh=None, ft=None):
     """カフェのテラスで隠れた地面 0〜1: 点群の日よけ（ghosts.py）と、別の日の航空写真 2 枚のどちらでも物が見える所（カフェのそばの、車道の外）"""
@@ -457,9 +457,15 @@ def cell(X, Y, n, dbg=None):
         # 写真どうしのずれを直す: まず航空写真に、次に多数決に合わせる
         for v in V: v['L0'], v['ok0'], v['bw0'] = v['L'], v['ok'], v['bw']
         wp_ = p['base'] * (1 - .9 * tp) * (1 - .7 * p['u'] * (p['m'] > .05)); wh_ = h['base'] * (1 - .9 * th) * (1 - h['near']) * (1 - .7 * h['u'] * (h['m'] > .05)); wn = lambda a, v: lerp_win(a, v, 0); chg = np.zeros((N, N), np.float32); mx = None
+        def edge():
+            """撮影車の写真が、影のふち・木もれ日にかかっている割合（同じ時刻の写真どうしは同じ影を写すので、多数決では消えない）"""
+            a = np.zeros((N, N), np.float32); b = np.full((N, N), 1e-3, np.float32)
+            for v in V:
+                if v['X']: q = v['ok'][v['sl']].astype(np.float32); b[v['sg']] += q; a[v['sg']] += q * (v['u'][v['sl']] if 'u' in v else 0)
+            return a / b
         for it in range(3):
             for v in V: register(v, [(lerp_win(h['Lc'], v), wn(wh_, v)), (lerp_win(p['Lc'], v), wn(wp_ * (1 - .9 * chg), v) * (.6 if it == 0 else 1))] + ([(lerp_win(mx, v), wn(cx, v) * 1.5)] if it else []), (3., 1.6) if it == 0 else (1.2, .8))
-            mx, wx, _ = vote(lambda v: v['X'], (), 5); cx = np.clip(wx * 5, 0, 1); chg = change(p, h, mp, mh, mx, cx)
+            mx, wx, _ = vote(lambda v: v['X'], (), 5); cx = np.clip(wx * 5, 0, 1); chg = change(p, h, mp, mh, mx, cx * (1 - .85 * edge()))
         odd_ = odd(V, p, h, tp, th, X, Y, ft); mx, wx, _ = vote(lambda v: v['X'], (), 5); cx = np.clip(wx * 5, 0, 1)
         o = 1 - .85 * cx
         mu, ws, wt = vote(lambda v: True, ((p['base'] * (1 - .9 * tp) * (1 - .5 * p['m']) * .6 * o * (1 - .9 * chg), p['Lc']), (h['base'] * (1 - .9 * th) * (1 - .5 * h['m']) * (1 - h['near']) * .3 * o, h['Lc'])), 6); cm = np.clip(ws * 1.6, 0, 1); ws = wt
@@ -486,10 +492,10 @@ def cell(X, Y, n, dbg=None):
             """大きな濃淡を見本に合わせる差。影だった所は細かく、日なたはゆるやかに"""
             w_ = q['base'] * (1 - .9 * t) + 1e-3; e = RF - nblur(q['Lc'], w_, SL)[0]; o = w_ * wr + 1e-4; b = nblur(e, o, 3 / RL)[0]; b = nblur(e, o / (1 + (np.abs(e - b).max(-1) / .15) ** 4), 3 / RL)[0]; k = np.clip(gb((q['m'] > .05).astype(np.float32), 2.5) * 1.6, 0, 1)[..., None]; e = e * k + b * (1 - k); e[wr < .02] = 0; return e
         gp, gh = field(p, tp), field(h, th); HOLE = 2.7
-        up = np.where(p['have'] > 0, .45 + 4 * p['can'] + 2.4 * (p['fe'] & ~ft) + 3.4 * tp + .15 * p['m'] + 1.5 * chg, 9.); uh = np.where(h['have'] > 0, 1.1 + 4 * h['can'] + 1.8 * h['near'] + 4 * th, 9.); lab = np.full((N, N), -1, np.int32); cu = np.full((N, N), HOLE, np.float32); cf = RF.copy(); l0 = .30
+        up = np.where(p['have'] > 0, np.where(p['m'] > .05, .60, .12) + .3 * p['u'] * (p['m'] > .05) + 4 * p['can'] + 2.4 * (p['fe'] & ~ft) + 3.4 * tp + 1.5 * chg, 9.); uh = np.where(h['have'] > 0, 1.1 + 4 * h['can'] + 1.8 * h['near'] + 4 * th, 9.); lab = np.full((N, N), -1, np.int32); cu = np.full((N, N), HOLE, np.float32); cf = RF.copy(); l0 = .30
         cand = [(-2, up.astype(np.float32), p['Lc'] + gp, None), (-3, uh.astype(np.float32), h['Lc'] + gh, None)]
         for j, v in enumerate(V):
-            m = v['ok'].astype(np.float32); e = lerp_win(RF, v) - v['L']; q = m * (.1 + .9 * lerp_win(have, v)) + 1e-4; sv = (1.8 if v['X'] else .9) / RL; d0 = nblur(e, q, sv)[0]; d0 = nblur(e, q / (1 + (np.abs(e - d0).max(-1) / .2) ** 4), sv)[0]; d0 = d0 if v['X'] else d0 + .7 * nblur(e - d0, q / (1 + (np.abs(e - d0).max(-1) / .5) ** 4), .5 / RL)[0]; d0 = np.clip(d0, -1.6, 1.6); v['f'] = d0; v['L'] = v['L'] + d0; v['U'] = np.where(m > .4, (.10 if v['X'] else .80) + (v['r'].astype(np.float32) / v['rad']) ** 1.5 * (.9 if v['X'] else 1.2) + 2.4 * np.clip(dif(v['L'], m, lerp_win(hm, v)) - .04, 0, .6) + 1.2 * (1 - m) + (0 if v['X'] else .1), 9.).astype(np.float32); cand.append((j, v['U'], v['L'], v))
+            m = v['ok'].astype(np.float32); e = lerp_win(RF, v) - v['L']; q = m * (.1 + .9 * lerp_win(have, v)) + 1e-4; sv = (1.8 if v['X'] else .9) / RL; d0 = nblur(e, q, sv)[0]; d0 = nblur(e, q / (1 + (np.abs(e - d0).max(-1) / .2) ** 4), sv)[0]; d0 = d0 if v['X'] else d0 + .7 * nblur(e - d0, q / (1 + (np.abs(e - d0).max(-1) / .5) ** 4), .5 / RL)[0]; d0 = np.clip(d0, -1.6, 1.6); v['f'] = d0; v['L'] = v['L'] + d0; v['U'] = np.where(m > .4, (.10 if v['X'] else .80) + (v['r'].astype(np.float32) / v['rad']) ** 1.5 * (.9 if v['X'] else 1.2) + 2.4 * np.clip(dif(v['L'], m, lerp_win(hm, v)) - .04, 0, .6) + 1.2 * (1 - m) + (0 if v['X'] else .1) + (.55 * v['u'] if 'u' in v else 0), 9.).astype(np.float32); cand.append((j, v['U'], v['L'], v))
         nw_ = 1.2 * (cv2.distanceTransform((~ft).astype(np.uint8), cv2.DIST_L2, 5) * RL < .4).astype(np.float32)
         for v in V: v['U'][:] = np.where(v['bw'] > .3, 9., np.minimum(v['U'] + lerp_win(nw_, v), 9.))              # 壁のすぐ下は、壁の写真が混ざりやすい
         for sw in range(2):
@@ -512,6 +518,9 @@ def cell(X, Y, n, dbg=None):
             if j not in lo_: continue
             if v: e = np.zeros(v['f'].shape, np.float32); e[v['sl']] = lpw[v['sg']] - lo_[j][v['sl']]; o = np.zeros(e.shape[:2], np.float32); o[v['sl']] = wpw[v['sg']] > .02; e = nblur(e, o + 1e-4, 1.)[0]; v['f'] = v['f'] + np.clip(e, -.6, .6)
             else: e = np.clip(np.where(wpw[..., None] > .02, lpw - lo_[j], 0), -.6, .6); (gp if j == -2 else gh).__iadd__(e.astype(np.float32))
+        cert = lambda q, t: (q['base'] * (1 - t) * (1 - .9 * np.clip(q['u'] * (q['m'] > .05), 0, 1)) * (1 - .25 * np.clip(q['m'], 0, 1))).astype(np.float32)      # 確かさ: 影のふち・木もれ日・車を除く
+        mo, wo_, _ = vote(lambda v: not v['X'], (), 4); ed_ = edge(); EV = QT.evidence([(p['Lc'] + gp, cert(p, tp) * (1 - .6 * chg)), (h['Lc'] + gh, .8 * cert(h, th) * (1 - h['near'])), (mx, cx * (1 - .85 * ed_)), (mo, .6 * np.clip(wo_ * 4, 0, 1))], np.where(ft, 9, kd).astype(np.uint8)); SU = [(p['base'] * (p['m'] < .05) * (1 - tp) * (1 - chg)).astype(np.float32), (h['base'] * (h['m'] < .05) * (1 - th) * (1 - h['near'])).astype(np.float32)]; del mo, wo_
+        REF = RI.astype(np.float16); XV = np.array([v['X'] for v in V] + [False]); SRC = np.where(lab == -2, 0, np.where(lab == -3, 1, np.where(lab == -1, 4, np.where(XV[np.maximum(lab, -1)], 2, 3)))).astype(np.uint8); EU = np.where(SRC == 0, p['u'] * (p['m'] > .05), np.where(SRC == 1, h['u'] * (h['m'] > .05), np.where(SRC == 2, ed_, 0))).astype(np.float32)
         t2 = time.time()
         # 本番の細かさ: 選んだ写真を貼る
         out = np.zeros((NF, NF, 3), np.float32); wo = np.zeros((NF, NF), np.float32); oa = np.zeros((NF, NF), np.float32); lw = lambda a, a0=0, a1=NF, e0=0, e1=NF, ox=0, oy=0: cv2.warpAffine(a, np.float32([[RH / RL, 0, (a0 + .5) * RH / RL - .5 - ox], [0, RH / RL, (e0 + .5) * RH / RL - .5 - oy]]), (a1 - a0, e1 - e0), flags=17, borderMode=cv2.BORDER_REPLICATE); mkw = lambda a: np.clip((a - .5) * 2.6 + .5, 0, 1) + 1e-4 * (a > .05)
@@ -560,7 +569,9 @@ def cell(X, Y, n, dbg=None):
     im = im[GH:GH + NH, GH:GH + NH]
     q = int(MG / RL); cl = kd[q:-q, q:-q]
     if os.environ.get('GRAW'): cv2.imwrite(p_ + '_r.webp', im, [cv2.IMWRITE_WEBP_QUALITY, 95]); np.savez_compressed(p_ + '_r.npz', ap=(np.clip(ap, 0, 1) * 255).astype(np.uint8), ft=ft[q:-q, q:-q])
-    im = clean(im, ft[q:-q, q:-q], cl, ap, None, (lab == -3)[q:-q, q:-q]); im = recolor(im, cl, (S['ft'] > 0)[q:-q, q:-q], ch(RF)[q:-q, q:-q], gb(pk_, 1.)[q:-q, q:-q]); im = tuck(im, (S['ft'] > 0)[q:-q, q:-q]); cv2.imwrite(p_ + '.tmp.webp', im, [cv2.IMWRITE_WEBP_QUALITY, 92]); os.replace(p_ + '.tmp.webp', p_ + '.webp'); cv2.imwrite(p_ + '_c.png', cl); cv2.imwrite(p_ + '_s.png', np.where(lab >= 0, 4, lab + 4).astype(np.uint8)[q:-q, q:-q]); fr = ~ft; st = [round(float((lab[fr] == j).mean()), 2) for j in (-2, -3, -1)]
+    im = clean(im, ft[q:-q, q:-q], cl, ap, None, (lab == -3)[q:-q, q:-q]); im = recolor(im, cl, (S['ft'] > 0)[q:-q, q:-q], ch(RF)[q:-q, q:-q], gb(pk_, 1.)[q:-q, q:-q]); ec = lambda a: a[q:-q, q:-q]; EV = [tuple(ec(a) for a in e) for e in EV]; SU = [ec(a) for a in SU]; fq = (S['ft'] > 0)[q:-q, q:-q]
+    if dbg is not None or os.environ.get('GRAW'): np.savez(OUT + f'/log/quiet_{X}_{Y}.npz', im=im, cl=cl, ft=fq, sun=np.stack(SU), src=ec(SRC), eu=ec(EU), ref=ec(REF), n=len(EV), **{'dwb'[j] + str(i): a for i, e in enumerate(EV) for j, a in enumerate(e)})
+    im = QT.quiet(im, cl, fq, EV, SU, ec(SRC), ec(EU), ec(REF)); im = tuck(im, fq); cv2.imwrite(p_ + '.tmp.webp', im, [cv2.IMWRITE_WEBP_QUALITY, 92]); os.replace(p_ + '.tmp.webp', p_ + '.webp'); cv2.imwrite(p_ + '_c.png', cl); cv2.imwrite(p_ + '_s.png', np.where(lab >= 0, 4, lab + 4).astype(np.uint8)[q:-q, q:-q]); fr = ~ft; st = [round(float((lab[fr] == j).mean()), 2) for j in (-2, -3, -1)]
     # 5 cm 写真にあって、仕上げた路面にない物（車・人・日よけ）の図。B = 差、G = 木や影で分からない所
     lo = np.log(cv2.resize(im, (N - 2 * q, N - 2 * q), interpolation=cv2.INTER_AREA).astype(np.float32) + 6); df = np.abs((p['Lc'] + gp)[q:-q, q:-q] - lo).max(-1); un = (p['can'] | (p['have'] <= 0) | ft)[q:-q, q:-q]; cv2.imwrite(p_ + '_f.png', np.dstack([np.where(un, 0, np.clip(df * 200, 0, 255)), un * 255., (p['m'] * 255)[q:-q, q:-q]]).astype(np.uint8))
     print(X, Y, 'n', nv, 'pcrs/hr/hole', st, 'pano', round(float((lab[fr] >= 0).mean()), 2), 't', round(t1 - t0, 1), round(t2 - t1, 1), round(t3 - t2, 1), round(time.time() - t3, 1), 's MB', round(os.path.getsize(p_ + '.webp') / 1e6, 1), flush=True)

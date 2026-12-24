@@ -255,16 +255,22 @@ def cell(X, Y, V=None):
             if q[6] == 3 and onb(*q[:2]) and np.hypot(q[0] - PONT_NEUF[0], q[1] - PONT_NEUF[1]) < 190: q[7] = 1; q[3] = max(q[3], 8.6) if q[3] < 11 else 9.
         elif q[6] == 1: q[6] = PO.wallstyle(q[0] - E0, q[1] - N0, 1 if oldw.contains(shapely.Point(q[0], q[1])) else 5)
     import signs as SI; MV = SI.moved(X, Y)
-    out['lamp'] = G + L1; out['mast'] = []; out['item2'] = []
+    out['lamp'] = G + L1; out['mast'] = []; out['item2'] = []; GW = {}
     for k, q in enumerate(Q_):                                                               # 写真で見つけた柱: 街灯・信号・標識
         p = MV.get((q['x'], q['y'])) or (q['x'], q['y']); x, y = p[0] + E0, p[1] + N0; z = gz1(x, y); H = q['H']; tn = PO.tone(q); ro = PO.role(q); nl = len(PM.get(k, []))
         if RT is not None: d, i = RT.query((x, y)); v = RD[i, :2] - (x, y); v = v / max(d, .1); t = RD[i, 2]; f = 1 if (v[0] * np.sin(t) - v[1] * np.cos(t)) < 0 else -1; az = (90 - np.degrees(t if f < 0 else t + np.pi)) % 360      # 右側通行: 道の右に立つ物は、来る車の方を向く
         else: v = np.array([1., 0]); az = 0
         if nl and (ro == 'pole' or H >= 5.6):
-            if H >= 5.7: H = max(H, 8.) if H < 7.2 else min(H, 11.)                              # 葉にかくれて低く測られた高い柱
-            ty = PO.style(q['x'], q['y'], H, tn, V.width(q['x'], q['y'], z - H0) if V is not None and H < 5.7 else 0); H = min(H, 5.) if ty == 4 else H; out['lamp'].append([round(x, 2), round(y, 2), round(z, 2), round(H, 2), round(float(v[0]), 2), round(float(v[1]), 2), ty, nl, tn])
+            gw = (0., 0., 0)
+            if H < 5.7 and V is not None and V.on: gw = V.girth(q['x'], q['y'], z - H0)
+            if H < 5.7 and (nl >= 2 or H >= 5.) and (gw[2] == 0 or gw[1] >= .2): H = 8.          # 腕に灯が 2 つ、または 5 m より上まで続く柱（葉にかくれて低く測られた高い柱）
+            if H >= 5.7: H = max(H, 8.) if H < 7.2 else min(H, 11.)
+            ty = PO.style(q['x'], q['y'], H, tn, gw[0]); H = min(H, 5.) if ty == 4 else H; out['lamp'].append([round(x, 2), round(y, 2), round(z, 2), round(H, 2), round(float(v[0]), 2), round(float(v[1]), 2), ty, nl, tn])
+            if ty in (4, 10) and gw[2]: GW[(round(x, 2), round(y, 2))] = float(np.clip((gw[0] - .1) / .025, -2, 2))
         elif ro == 'light': out['item2'].append(['traffic_signals', round(x, 2), round(y, 2), round(z, 2), round(float(az))])
         else: out['mast'].append([round(x, 2), round(y, 2), round(z, 2), round(min(H, 9.), 2), tn])
+    LW = [q for q in out['lamp'] if (q[0], q[1]) in GW and q[6] in (4, 10)]; ls = np.array([GW[(q[0], q[1])] for q in LW])      # 低い灯は、通りごとに同じ形: まわりの測った太さと合わせて決める
+    for i_, q in enumerate(LW): dl = np.array([np.hypot(p[0] - q[0], p[1] - q[1]) + 99 * (abs(p[3] - q[3]) > .9) for p in LW]); wl = np.where(dl < 25, 1., np.where(dl < 50, .5, 0.)); wl[i_] = 0; q[6] = 4 if ls[i_] + (np.clip(ls, -1, 1) * wl).sum() > 0 else 10
     if V is not None: out['lamp'] = [q for q in out['lamp'] if len(q) > 8 or not any(np.hypot(q[0] - p[0], q[1] - p[1]) < 3. for p in out['lamp'] if len(p) > 8) or q[6] in (1, 5)]
     out['lamp'] = [q for q in out['lamp'] if q[6] >= 0]                                      # -1: 地面にうめこまれた灯の広場（アルフォンス・ジュルダン広場）
     PO.vote([q for q in out['lamp'] if len(q) > 8 and q[6] in (4, 10)])

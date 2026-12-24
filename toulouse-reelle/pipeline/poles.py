@@ -157,7 +157,7 @@ def style(x, y, H, tn, w):
         d = np.hypot(a[0] - x, a[1] - y)
         if d < a[3] and (len(a) < 6 or a[4] <= H <= a[5]) and (b is None or d < b[0]): b = (d, a[2])
     if b: return b[1]
-    return 0 if H >= 5.7 else 4 if w > .275 or tn == 0 and w > .24 else 10             # 低い灯: 太い柱は上が光るガラスの筒、細い柱はさかさの円すいの灯
+    return 0 if H >= 5.7 else 4 if w > .10 else 10                                    # 低い灯: 太い柱（votes.girth）は上が光るガラスの筒、細い柱はさかさの円すいの灯
 
 WST = None
 def wallstyle(x, y, k):

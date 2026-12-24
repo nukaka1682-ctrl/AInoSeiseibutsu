@@ -12,8 +12,17 @@ def big_median(x, k):
 def guided(I, p, r, eps):
     f = lambda x: cv2.blur(x, (2 * r + 1, 2 * r + 1)); mI, mp = f(I), f(p); a = (f(I * p) - mI * mp) / (f(I * I) - mI * mI + eps); b = mp - a * mI; return f(a) * I + f(b)
 
-def wall_gain(low, ok, hlow, target=None, c=.38, cc=.45, keep=.5):
-    """low: 8 px/m の絵（BGR, 0..255）, ok: 有効（0..1）, hlow: 足元の帯の行数（下から）。戻り値: 対数の補正量 (h,w,3)、壁の明るさ"""
+def even(lt):
+    """写り方の差を消すための基準。lt: [カメラの種類, 日の当たっていた割合, 角度の余弦]（lit.py）
+    戻り値: その写り方での壁の明るさの中央値（対数）、明るさの差をどれだけ残すか、色のかたよりの直し (青, 緑, 赤)、色の濃さの倍率。数字は 1,250 枚の壁の写真の統計から"""
+    kd, f, nl = lt; t = min(1., max(0., (f - .03) / .35)); a = min(1., max(0., (nl - .2) / .3)); u = t * a; v = t * (1 - a)
+    if kd == 'X': return 4.73 * (1 - t) + (4.98 + .21 * a) * t, .8 + .3 * u, (-.05 * (1 - t) - .04 * v, 0., .01 * (1 - t) + .03 * u), 1 + .35 * u
+    if kd == 'Max': return 4.53 * (1 - t) + (4.45 + .20 * a) * t, .8, (.05, 0., 0.), 1.
+    return 4.68 * (1 - t) + 5.05 * t, .8 + .2 * u, (-.02, 0., .03 * (1 - t)), 1 + .25 * u
+
+def wall_gain(low, ok, hlow, target=None, c=.38, cc=.45, keep=.5, lt=None):
+    """low: 8 px/m の絵（BGR, 0..255）, ok: 有効（0..1）, hlow: 足元の帯の行数（下から）。戻り値: 対数の補正量 (h,w,3)、壁の明るさ。
+    lt があれば、同じ写り方の壁の中央値との差（＝本当の明るさの差）を残して target にそろえる"""
     h, w = low.shape[:2]; L = np.log(low.astype(np.float32) + 6); Y = L.mean(-1); k = min(int(2.9 * DT), max(3, min(h, w) - 1)); pad = k
     P = lambda x: cv2.copyMakeBorder(x, pad, pad, pad, pad, cv2.BORDER_REFLECT); U = lambda x: x[pad:-pad, pad:-pad]
     M = np.stack([U(big_median(P(L[..., j]), k)) for j in range(3)], -1); M = np.stack([guided(Y, M[..., j], int(.5 * DT) + 1, .01) * .6 + M[..., j] * .4 for j in range(3)], -1)
@@ -24,7 +33,9 @@ def wall_gain(low, ok, hlow, target=None, c=.38, cc=.45, keep=.5):
     g = MY - mr; d = (M - MY[..., None]) - ch; p = (d[..., 2] - d[..., 0]) * .70711; q = (2 * d[..., 1] - d[..., 0] - d[..., 2]) * .40825
     pl = np.clip(p, np.minimum(0, .35 * g) - .05, np.maximum(0, .35 * g) + .05); t = np.clip((np.hypot(q, p - pl) - .07) / .14, 0, 1); mt = cv2.GaussianBlur(t * t * (3 - 2 * t), (0, 0), .25 * DT)
     G = (-(1 - (c + (.62 - c) * mt)) * g)[..., None] - (1 - cc) * (pl[..., None] * np.array([-.70711, 0, .70711]) * mt[..., None] + d * (1 - mt[..., None]))
-    if target is not None: G = G + (1 - keep) * (target - mr)
+    if target is not None and lt:
+        r0, s, dc, sat = even(lt); dc = np.float32(dc); G = G + (target + float(np.clip(s * (mr - r0), -.55, .21)) - mr) + (dc - dc.mean()) + (sat - 1) * (M - MY[..., None])
+    elif target is not None: G = G + (1 - keep) * (target - mr)
     return np.clip(G, -1.3, 1.3), mr, ch
 
 def soft_clip(x):

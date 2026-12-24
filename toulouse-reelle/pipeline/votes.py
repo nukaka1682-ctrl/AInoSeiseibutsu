@@ -45,6 +45,34 @@ class Votes:
             u = (pts - s.C[j]) @ s.R[j]; l = np.linalg.norm(u, axis=1); lon = np.arctan2(u[:, 0], u[:, 1]); lat = np.arcsin(np.clip(u[:, 2] / l, -1, 1)); a = s.seg(j); r.append((s.day[j], float(e), a[np.clip(((.5 - lat / np.pi) * PL.SEG_W / 2).astype(int), 0, PL.SEG_W // 2 - 1), ((lon / (2 * np.pi) + .5) * PL.SEG_W).astype(int) % PL.SEG_W]))
         return r
 
+    def girth(s, x, y, z, kmax=5):
+        """柱の本当の太さ (m) と、5.3 m より上まで柱が続いているか（0..1）、使えた写真の数。写真を柱に沿って切り出し、左右のふち（明るさの段差が縦にそろう所）を測る"""
+        i = np.array(s.t.query_ball_point((x, y), 12.), int)
+        if not len(i): return 0., 0., 0
+        d = np.hypot(*(s.C[i, :2] - (x, y)).T); o = np.argsort(np.abs(d - 5.5)); i, d = i[o], d[o]; k = d > 2.4; i, d = i[k][:kmax * 2], d[k][:kmax * 2]
+        if not len(i): return 0., 0., 0
+        v = ~s.scene.blocked(s.C[i], np.repeat(np.float64([[x, y, z + 2.4]]), len(i), 0), eps=.6); i, d = i[v][:kmax], d[v][:kmax]; w = np.arange(-1.4, 1.401, .0125); hs = np.arange(1.0, 7.8, .04); nl = int((hs < 3.).sum()); R = []; UP = []; n = 40
+        for j, e in zip(i, d):
+            t = np.array([x, y]) - s.C[j, :2]; t /= max(np.hypot(*t), 1e-6); P = np.stack(np.broadcast_arrays(x + t[1] * w[None], y - t[0] * w[None], z + hs[:, None]), -1); u = (P - s.C[j]) @ s.R[j]; l = np.linalg.norm(u, axis=-1); U = np.arctan2(u[..., 0], u[..., 1]) / (2 * np.pi) + .5; V_ = .5 - np.arcsin(u[..., 2] / l) / np.pi; m = s.M['M'][s.M['idx'][s.id[j]]]; f = PL.ppath(m, 'hd'); f = f if os.path.exists(f) else PL.ppath(m, 'sd'); I = cv2.imread(f) if os.path.exists(f) else None
+            if I is None: continue
+            a = cv2.remap(I, (U * I.shape[1] - .5).astype(np.float32), (V_ * I.shape[0] - .5).astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP); sg = s.seg(j)[np.clip((V_[:nl] * PL.SEG_W / 2).astype(int), 0, PL.SEG_W // 2 - 1), (U[:nl] * PL.SEG_W).astype(int) % PL.SEG_W]; po = np.isin(sg, (5, 6, 7)); po[:, np.abs(w) > .7] = False; c = [np.nonzero(r)[0].mean() if r.any() else np.nan for r in po]; ok = np.isfinite(c)
+            if ok.mean() < .5: continue
+            q = np.polyfit(hs[:nl][ok], np.array(c)[ok], 1)
+            if abs(q[0]) > 22: continue
+            cc = np.polyval(q, hs); g = np.stack([a[r, np.clip(np.round(cc[r] + np.arange(-n, n + 1)).astype(int), 0, a.shape[1] - 1)] for r in range(len(hs))]).astype(np.float32); g = np.log(cv2.GaussianBlur(g, (0, 0), 1.2) + 8); dg = np.diff(g, axis=1); D = np.median(dg[:nl], 0); e_ = np.abs(D).max(-1) + .5 * np.median(np.abs(dg[:nl]).max(-1), 0); best = None
+            for A in range(4, n + 6):                                                          # 左のふち A、右のふち B: 段差がいちばん大きい組（中心は印から .16 m 以内、太さ .05〜.55 m）
+                for B in range(A + 4, min(A + 45, 2 * n - 3)):
+                    if abs((A + B) / 2 - n + .5) > 13: continue
+                    q_ = min(e_[A], e_[B]) + .35 * max(e_[A], e_[B]) - .0009 * abs((A + B) / 2 - n + .5)
+                    if best is None or q_ > best[0]: best = (q_, A, B)
+            if not best or best[0] < .045: continue
+            _, A, B = best; R.append((B - A) * .0125); hit = []; sh = 0                         # 上へ .5 m ずつ、同じ太さの柱が続いているか
+            for h0 in np.arange(3., 7.6, .5):
+                r = (hs >= h0) & (hs < h0 + .5); M_ = np.abs(np.median(dg[r], 0)).max(-1); b_ = max(((min(M_[A + k], M_[B + k + dw]) - .002 * abs(k - sh), k) for k in range(max(-A, sh - 7), min(2 * n - 1 - B - 2, sh + 8)) for dw in (-2, 0, 2)), default=(0, sh)); bg = np.percentile(M_, 70); on = b_[0] > max(.022, 1.5 * bg); sh = b_[1] if on else sh
+                if h0 >= 5.3: hit.append(on)
+            UP.append(np.mean(hit))
+        return (float(np.median(R)), float(np.max(UP)), len(R)) if R else (0., 0., 0)
+
     def width(s, x, y, z, kmax=5):
         """柱の太さ (m): 近くの写真で「柱」の領域がどれだけ横に続くか（にじみ込み。細い柱 .15〜.35、木の幹 .45 以上）"""
         i = np.array(s.t.query_ball_point((x, y), 13.), int)

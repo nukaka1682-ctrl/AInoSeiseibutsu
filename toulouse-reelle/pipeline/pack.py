@@ -5,7 +5,7 @@ for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '
 import json, pickle, time, math, base64, numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
-import facades as F, facades_run as FR, charts as CH, tone as T, mesh as M, civil as CV, fmt as FM, alsace as AL, capitole as CAP, capfront as CF
+import facades as F, facades_run as FR, charts as CH, tone as T, mesh as M, civil as CV, fmt as FM, alsace as AL, capitole as CAP, capfront as CF, lit as LT
 import shapely, shapely.affinity, shapely.geometry as sg, mapbox_earcut as ec
 from scipy.ndimage import distance_transform_edt
 cv2.setNumThreads(1)
@@ -51,10 +51,14 @@ def master(r, W=None):
         h = max(2, int(round((b['zt'] - b['zb']) * T.DT))); b['a'] = cv2.imdecode(np.frombuffer(b['im'], np.uint8), 1); I.append(cv2.resize(b['a'], (w, h), interpolation=cv2.INTER_AREA)); K.append(cv2.resize(cv2.imdecode(np.frombuffer(b['cov'], np.uint8), 0), (w, h), interpolation=cv2.INTER_AREA) / 255.)
     return np.vstack(I), np.vstack(K), (I[-1].shape[0] if len(I) > 1 else 0)
 
-def toned(r, target=math.log(160)):
+def rows(r):
+    """master() の絵の、各行の高さ"""
+    return np.concatenate([b['zt'] - (np.arange(h) + .5) / h * (b['zt'] - b['zb']) for b in r['b'] for h in [max(2, int(round((b['zt'] - b['zb']) * T.DT)))]])
+
+def toned(r, target=math.log(138)):
     """光をならした帯の絵のリスト"""
     if r.get('fin'): return [cv2.imdecode(np.frombuffer(b['im'], np.uint8), 1) for b in r['b']]          # 仕上げずみの絵（橋）
-    a, ok, hl = master(r); G, mr, ch = T.wall_gain(a, ok, hl, target=target, keep=.45, cc=.30); y = 0; o = []
+    a, ok, hl = master(r); sh = r.get('sh'); a = a if sh is None else np.clip((a.astype(np.float32) + 6) * np.exp(sh) - 6, 0, 400); G, mr, ch = T.wall_gain(a, ok, hl, target=target, keep=.45, cc=.30, lt=r.get('lt')); G = G if sh is None else G + sh; y = 0; o = []
     for b in r['b']:
         im = b.pop('a').astype(np.float32); h = max(2, int(round((b['zt'] - b['zb']) * T.DT))); g = cv2.resize(G[y:y + h], (im.shape[1], im.shape[0]), interpolation=cv2.INTER_LINEAR); y += h; o.append(np.clip(T.soft_clip((im + 6) * np.exp(g) - 6), 0, 255).astype(np.uint8))
     return o
@@ -170,6 +174,10 @@ def cell_walls(X, Y, dens=(48., 28.)):
     B, W, C = FR.charts_of(X, Y); f = f'{FR.FD}/{X}_{Y}.pkl'; CF.cut(B, W); R = pickle.load(open(f, 'rb')) if os.path.exists(f) else {}; tiles = {}
     q = [(i, r) for i, r in R.items() if r and 'b' in r][::7]; w = [i >= len(C) or abs(cv2.imdecode(np.frombuffer(r['b'][0]['im'], np.uint8), 1).shape[1] / r['b'][0]['D'] - C[i]['len']) > .15 for i, r in q]
     if sum(w) > 2: raise SystemExit(f'fac/{X}_{Y}.pkl: 壁の番号がずれている ({sum(w)}/{len(w)})。tools の refac で合わせ直す')          # 建物の一覧を変えた後に起きる
+    sc = None
+    for i, v in LT.of(X, Y, B, C, R).items():                                                  # 撮影時の日当たり（色をそろえる）と、焼きついた影の境目
+        r = R[i]; r['lt'] = v
+        if .04 < v[1] < .97 and v[2] > .1 and r['miss'] < .55: sc = sc or F.Scene(B, X, Y); r['sh'] = LT.gain(C[i], r, sc, rows(r)); r['lt'] = [v[0], .19 if r['sh'] is not None else v[1], v[2]]
     i0, j0 = int((X - E0) // TS), int((Y - N0) // TS); own_t = lambda q: (min(i0 + 1, max(i0, int(q[0] // TS))), min(j0 + 1, max(j0, int(q[1] // TS))))   # 升目をはみ出す建物の壁も、持ち主の升目のタイルに入れる
     fine = lambda r: bool(r) and 'b' in r and r['miss'] < .25 and r['q'] > .55                       # 写真がはっきり合っている低い壁は、写真のまま使う
     LQ = {i for i, c in enumerate(C) if not fine(R.get(i)) and (lowq(B[c['b']], [W[k] for k in c['walls']]) or (B[c['b']]['rec'].get('attr') or {}).get('quay') and R.get(i) and R[i].get('zg') is not None and c['z1'] - float(np.median(R[i]['zg'])) < 1.7)}
@@ -491,7 +499,7 @@ def top_tex(t, B):
     a = flat_top(a, f); c = int(round(m * TOP / TS)); r = a[c:c + TOP, c:c + TOP]; g = gnd_tile(t)
     if g is None: return r
     # 屋根は建物の外形の中だけ。その外は、影と車を消した地面
-    k2 = cv2.dilate(f, np.ones((3, 3), np.uint8))[c:c + TOP, c:c + TOP].astype(np.float32); k2 = cv2.GaussianBlur(k2, (0, 0), .7)[..., None]; g = grade(g); g = kerb_clean(np.clip(g, 0, 255).astype(np.uint8), t); g = CAP.paint(AL.paint(np.clip(g, 0, 255).astype(np.uint8), t[0] * TS, (t[1] + 1) * TS, TS / TOP), t[0] * TS, (t[1] + 1) * TS, TS / TOP); return (r * k2 + g * (1 - k2)).astype(np.uint8)
+    k2 = cv2.dilate(f, np.ones((3, 3), np.uint8))[c:c + TOP, c:c + TOP].astype(np.float32); k2 = cv2.GaussianBlur(k2, (0, 0), .7)[..., None]; g = grade(g, road_tile(t)); g = kerb_clean(np.clip(g, 0, 255).astype(np.uint8), t); g = CAP.paint(AL.paint(np.clip(g, 0, 255).astype(np.uint8), t[0] * TS, (t[1] + 1) * TS, TS / TOP), t[0] * TS, (t[1] + 1) * TS, TS / TOP); return (r * k2 + g * (1 - k2)).astype(np.uint8)
 
 def kerb_clean(g, t):
     """写真の縁石の白い帯が、立体の縁石のわきに二重に見えるのを消す。線にそって 2 m 以上続く明るい帯だけを、すぐ外側の路面で置きかえる（横断歩道のしまは残す）"""
@@ -508,9 +516,19 @@ def kerb_clean(g, t):
     if W.max() < .2: return g
     h = n // 2; I = np.full((h, h), -1, np.int32); j, i = np.clip((S[:, 0] / TS * h).astype(int), 0, h - 1), np.clip(((TS - S[:, 1]) / TS * h).astype(int), 0, h - 1); I[i, j] = np.arange(len(S)); ds, (a, b) = edt(I < 0, return_indices=True); near = cv2.resize((ds * TS / h < .75).astype(np.uint8), (n, n), interpolation=cv2.INTER_NEAREST) > 0; yy, xx = np.nonzero(near); k = I[a, b][yy // 2, xx // 2]; x, y = (xx + .5) * r, TS - (yy + .5) * r; q = S[k]; t_ = (x - q[:, 0]) * q[:, 2] + (y - q[:, 1]) * q[:, 3]; e = np.clip((t_ + .96) / .06, 0, len(ts) - 1.001); m = e.astype(int); e = e - m; w = (W[k, m] * (1 - e) + W[k, m + 1] * e) * (np.abs(t_) < .5); t2 = np.sign(t_) * (.98 - np.minimum(np.abs(t_), .49)); mx, my = np.meshgrid(np.arange(n, dtype=np.float32), np.arange(n, dtype=np.float32)); mx[yy, xx] = (x + q[:, 2] * (t2 - t_)) / r - .5; my[yy, xx] = (TS - y - q[:, 3] * (t2 - t_)) / r - .5; A = np.zeros((n, n, 1), np.float32); A[yy, xx, 0] = w; o = np.clip(g * (1 - A) + cv2.remap(g, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE) * A, 0, 255).astype(np.uint8); return o
 
-def grade(g):
-    """地面の絵の調子を整える（航空写真のうすいもやを取り、日なたの明るさにする）"""
-    x = np.log(g.astype(np.float32) + 6); m = x.mean(-1, keepdims=True); x = m + (x - m) * 1.12; x = 4.60 + (x - 4.66) * 1.25; return np.clip(np.exp(x) - 6, 0, 255)
+def road_tile(t):
+    """車道の度合い（0..1、TOP の細かさ）"""
+    import kerbs as K
+    X, Y = int((t[0] * TS + E0) // 250) * 250, int((t[1] * TS + N0) // 250) * 250; a = K.classes(X, Y)
+    if a is None: return None
+    j = int(round((t[0] * TS + E0 - X) / TS)); i = 1 - int(round((t[1] * TS + N0 - Y) / TS)); return cv2.resize(cv2.GaussianBlur((a[i * 500:(i + 1) * 500, j * 500:(j + 1) * 500] == 1).astype(np.float32), (0, 0), 1.), (TOP, TOP), interpolation=cv2.INTER_LINEAR)
+
+def grade(g, road=None):
+    """地面の絵の調子を整える（航空写真のうすいもやを取り、日なたの明るさにする）。車道のアスファルトは、撮影車の写真と比べて明るすぎる分（約 1 割）だけ暗くする。白い標示はそのまま"""
+    x = np.log(g.astype(np.float32) + 6); m = x.mean(-1, keepdims=True); x = m + (x - m) * 1.12; x = 4.60 + (x - 4.66) * 1.25
+    if road is not None:
+        y = m[..., 0]; s = 8; lo = cv2.resize(y, None, fx=1 / s, fy=1 / s, interpolation=cv2.INTER_AREA); f = cv2.resize(cv2.GaussianBlur(lo, (0, 0), 2.), (y.shape[1], y.shape[0]), interpolation=cv2.INTER_LINEAR); w = road * (1 - np.clip((y - f - .07) / .12, 0, 1)) * (1 - np.clip((np.abs(x[..., 2] - x[..., 0]) - .14) / .14, 0, 1)); x = x - .12 * w[..., None]
+    return np.clip(np.exp(x) - 6, 0, 255)
 
 def flat_top(a, f):
     """航空写真の影と日なたの差を縮める（屋根と地面を別々に）"""
