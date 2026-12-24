@@ -5,14 +5,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np, pickle, glob, shapely, shapely.ops, shapely.affinity, shapely.geometry as sg
 from common import *
 # 実際の写真を壁の面に引きのばして読み取った口の形。(x, y): 線の真ん中。
-# off = (始点側, 終点側) 口の中心のずれ（外から見て右が正）、w 幅、h 高さ、top = 天井の形 cham 角を落とす / arc 半円 / round 角が丸い、r = その大きさ、skip = 門が閉まっている・建物の入口で道ではない
+# off = (始点側, 終点側) 口の中心のずれ（外から見て右が正）、w 幅、h 高さ、top = 天井の形 cham 角を落とす / arc 半円 / round 角が丸い、r = その大きさ、ok = 写真で通れると確かめた、skip = 門が閉まっている・建物の入口で道ではない
 FIX = {(-212, 465): dict(skip='門'), (-664, -185): dict(off=(2., -2.), w=3.4, h=3.15), (-158, 682): dict(w=4., h=4.), (-183, 698): dict(off=(-4., 4.), w=2.7, h=3.2), (-126, 558): dict(w=3.6, h=3.6),
        (749, 285): dict(off=(-.25, .25), w=5.1, h=5.5), (797, 284): dict(off=(.45, -1.4), w=5., h=5.3), (837, 225): dict(h=3.4), (-888, 696): dict(w=8.6, h=5.95, post=[(.03, -3.4, .33), (.03, 3.1, .36), (.97, -3.1, .35), (.97, 3.4, .35)]), (863, 378): dict(off=(-1.4, 1.4), w=8.2, h=3.6, post=[(.04, -.45, .25), (.5, -.45, .25), (.96, -.45, .25)]),
        (1019, 371): dict(w=3.2, h=3.5), (-1336, -79): dict(skip='車庫'), (-155, 1349): dict(off=(-.3, .3), w=4.6, h=5.3), (-943, 1127): dict(off=(-4.6, 4.6), w=4.2, h=4.3), (1234, 394): dict(skip='門'), (-260, -1372): dict(skip='ひさし'),
        (1366, -209): dict(h=4.1), (-17, -1509): dict(w=4.4, h=3.6), (-736, 1532): dict(off=(.7, -.7), w=4.6, h=5.4, top='cham', r=1.4), (4, -1565): dict(off=(.6, -.6), w=7.2, h=5.2), (-1809, -363): dict(off=(.5, -.5), w=8.4, h=3.9),
        (-1968, 395): dict(off=(-.15, .15), w=8.6, h=4.4, post=[(.1, .1, .1), (.5, .1, .1), (.9, .1, .1)]), (-1844, -764): dict(h=4.3), (-219, 2013): dict(off=(-2.8, 3.9), w=2.5, h=2.7), (-1122, 1899): dict(w=5.), (1693, -1187): dict(w=5.6, h=6.4, top='arc', r=2.8),
        (-820, 2358): dict(off=(-.4, .2), w=5., h=2.7), (1102, 2153): dict(h=4.6), (1236, 2094): dict(off=(.5, -.5), w=7.4, h=4.5), (-483, 2525): dict(off=(2.7, -2.7), w=5., h=3.7), (1439, 2042): dict(w=9.4, h=4.85, top='round', r=1.3), (-1911, -1782): dict(w=5.6, h=3.1),
-       (-351, 1340): dict(off=(-.9, .9), w=14., h=9.5), (1291, 1254): dict(off=(.25, -.25), w=14.5, h=24.6, z=(20.2, 20.4))}
+       (-351, 1340): dict(off=(-.9, .9), w=14., h=9.5), (1291, 1254): dict(off=(.25, -.25), w=14.5, h=24.6, z=(20.2, 20.4)), (-476, 117): dict(ok=1, off=(-1.4, 1.), w=4.8, h=5.1, top='cham', r=.65)}
 
 def _bld(R):
     import decks as DK; B = []
@@ -64,7 +64,7 @@ def find(R=2700., say=False):
         if fx is None:
             if not car: why = why or '写真で確かめていない歩道'
             w = min(w, 6.) if w < 9.6 else w; h = 3.6 if w < 7 else h; off = off if wide and w > 6 else 0.
-        else: h = fx.get('h', h); w = fx.get('w', w); off = 0. if 'off' in fx or 'w' in fx else off; why = fx.get('skip') or why; z = np.array(fx['z'], float) if 'z' in fx else z
+        else: h = fx.get('h', h); w = fx.get('w', w); off = 0. if 'off' in fx or 'w' in fx else off; why = fx.get('skip') or (None if fx.get('ok') else why); z = np.array(fx['z'], float) if 'z' in fx else z
         h = min(h, float(np.nanmedian(zk)) - float(z.mean()) - .5) if np.isfinite(zk).any() else h
         if why is None and min(u.boundary.distance(m), 9) < 1.1: why = '建物の端をかすめるだけ'
         cc = np.array(c.simplify(.3).coords) + n * off

@@ -6,7 +6,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np, shapely, shapely.geometry as sg
 from common import *
 NJ = OUT + '/newer.json'; _D = None
-LOST = [(-1882.3, 1119.9), (774.1, 104.4), (753.8, 90.8), (-1458.6, 471.7), (1606.0, -1491.0), (-634.7, -1606.0)]                                                                   # 測量の後に取り壊された建物（写真で確かめた物。真ん中の位置）
+LOST = [(-1882.3, 1119.9), (774.1, 104.4), (753.8, 90.8), (-1458.6, 471.7), (1606.0, -1491.0), (-634.7, -1606.0), (-1623.7, -649.4)]                                                                   # 測量の後に取り壊された建物（写真で確かめた物。真ん中の位置）
+
+TALL = {(-367.2, 1094.): 4.15}                                                                 # 点群では「草木」に分類されている壁など、高さを手で決めた物（城壁の残り）
 
 def lost(r):
     b = shapely.from_wkb(r['poly']).centroid; return any(abs(b.x - E0 - x) < 2 and abs(b.y - N0 - y) < 2 for x, y in LOST)
@@ -16,6 +18,8 @@ def fix(r):
     global _D
     if lost(r): return True
     if not r.get('new'): return False
+    b = shapely.from_wkb(r['poly']).centroid; t = [h for (x, y), h in TALL.items() if abs(b.x - E0 - x) < 2 and abs(b.y - N0 - y) < 2]
+    if t: r['h'] = t[0]; return False
     if _D is None: _D = json.load(open(NJ)) if os.path.exists(NJ) else {}
     h = _D.get(str(r['id']))
     if h is None: return False

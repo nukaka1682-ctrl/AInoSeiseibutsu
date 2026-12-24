@@ -1,5 +1,5 @@
 """升目を中心から順に、最後まで自動で作る（途中で止めても、続きから再開できる）。
-使い方: python3 run_cells.py pre  <並列> <E> <N> <半径>      航空写真・太陽・護岸・木（360° 写真を使わない段）
+使い方: python3 run_cells.py pre  <並列> <E> <N> <半径>      航空写真・太陽・護岸・木・生け垣（360° 写真を使わない段）
         python3 run_cells.py main <並列> <E> <N> <半径> [出力]  地面 → 小物 → 壁の写真 → 書き出し
 記録は $OUT/log/<段>_X_Y.log、済んだ印は出力ファイルそのもの。"""
 import sys, os, time, math, json, subprocess, threading, glob, signal, shutil
@@ -30,6 +30,8 @@ def pre(n, cx, cy, R):
     if q: print('civil', len(q), sh('civil', 0, 0, 'civil.py', n, *q), flush=True)
     q = [f'{x},{y}' for x, y in L if not os.path.exists(f'{OUT}/tree/{x}_{y}.json')]
     if q: print('trees', len(q), sh('trees', 0, 0, 'trees.py', n, *q), flush=True)
+    q = [f'{x},{y}' for x, y in L if not os.path.exists(f'{OUT}/leaf/{x}_{y}.json')]
+    if q: print('leafbox', len(q), sh('leafbox', 0, 0, 'leafbox.py', n, *q), flush=True)            # 建物に分類された生け垣や木
     print('PRE DONE', round(time.time() - t), 's', flush=True)
 
 def tidy(room=2.2e9):

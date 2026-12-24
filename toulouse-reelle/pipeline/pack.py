@@ -588,7 +588,8 @@ def trees(t):
 def planted(X, Y, x0, y0, sh):
     """測量のあとに植えられた花壇と若い木（beds.py）。写真で見つけた植木箱と重なる所は抜く"""
     f = f'{OUT}/bed/{X}_{Y}.json'; r = []; import votes, trees as TR
-    for q in json.load(open(f)) if os.path.exists(f) else []:
+    import leafbox as LB
+    for q in (json.load(open(f)) if os.path.exists(f) else []) + LB.load(X, Y)['tr']:                  # 後ろは、点群で建物に分類されていた生け垣や木
         k, x, y, z, h, d, vs, lo, D, ids, c = q
         if not (x0 <= x < x0 + TS and y0 <= y < y0 + TS) or CAP.inside(x - E0, y - N0): continue
         near = [b for b in sh if math.hypot(b[0] - x, b[1] - y) < 14]
