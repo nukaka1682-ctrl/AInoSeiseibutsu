@@ -244,6 +244,7 @@ def cell(X, Y, V=None):
         elif ro == 'light': out['item2'].append(['traffic_signals', round(x, 2), round(y, 2), round(z, 2), round(float(az))])
         else: out['mast'].append([round(x, 2), round(y, 2), round(z, 2), round(min(H, 9.), 2), tn])
     if V is not None: out['lamp'] = [q for q in out['lamp'] if len(q) > 8 or not any(np.hypot(q[0] - p[0], q[1] - p[1]) < 3. for p in out['lamp'] if len(p) > 8) or q[6] in (1, 5)]
+    out['lamp'] = [q for q in out['lamp'] if q[6] >= 0]                                      # -1: 地面にうめこまれた灯の広場（アルフォンス・ジュルダン広場）
     PO.vote([q for q in out['lamp'] if len(q) > 8 and q[6] in (4, 10)])
     # ---- 車止め: 写真で見つけた杭（posts.py）。写真が使えない所は、LiDAR のごく小さく低い塊が列になっているもの
     C = []; import posts as PS; PH = os.path.exists(f'{OUT}/post/{X}_{Y}.json') and V is not None
@@ -320,7 +321,7 @@ def cell(X, Y, V=None):
         out['lamp'] = [q for q in out['lamp'] if d2(q) > (3.6 if q[6] in (1, 5) else 2.4)]; out['mast'] = [q for q in out['mast'] if d2(q) > 1.8]; out['post'] = [q for q in out['post'] if d2(q) > 1.5]; out['item'] = [q for q in out['item'] if q[0] != 'waste_basket' or d2(q, 1) > 1.6]
         if inn(x, y): out['lamp'].append([round(x, 2), round(y, 2), round(gz1(x, y), 2), 9.03, round(math.cos(math.radians(a)), 3), round(math.sin(math.radians(a)), 3), 11, 2, 1])
     if X + 250 > 452 + E0 and X < 498 + E0:                                                     # 同じ通りの、丸いベンチと、植え込みの輪
-        import alsace as AL, trees as TR
+        import alsace as AL
         J = json.load(open(f'{OUT}/tree/{X}_{Y}.json')) if os.path.exists(f'{OUT}/tree/{X}_{Y}.json') else []; ev = TR.evergreen([q[1] for q in J], [q[2] for q in J]) if J else []; L = [('seat', x, y) for x, y in AL.SEATS] + [('ring', x, y) for x, y in AL.rings([(q[1] - E0, q[2] - N0) for q, e in zip(J, ev) if e and q[0] != 7])]
         for k, x, y in L:
             if inn(x + E0, y + N0): a = np.arange(0, 6.28, .4); z = np.median([gz1(x + E0 + 2.1 * math.cos(v), y + N0 + 2.1 * math.sin(v)) for v in a]); out['item'].append([k, round(x + E0, 2), round(y + N0, 2), round(float(z), 2), 0]); out['post'] = [q for q in out['post'] if np.hypot(q[0] - x - E0, q[1] - y - N0) > 1.7]; out['item'] = [q for q in out['item'] if q[0] in ('seat', 'ring') or np.hypot(q[1] - x - E0, q[2] - y - N0) > 1.3]

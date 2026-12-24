@@ -34,7 +34,7 @@ function kerbs(L) {
   return { t: 6, p: P, u: U, n: N, k: null, i: I };
 }
 function geoTop(J, h, n) {                                  // 地面 + 屋根 + 軒 を 1 つにまとめる。w = 種類。地面は滑らかな法線つき
-  const parts = [['t', 0], ['r', 1], ['e', 2], ['d', 5]].filter(q => J[q[0]]).map(([k, t]) => { const g = J[k]; return { t, p: undelta(g.p, 3), u: g.u ? undelta(g.u, 2) : null, k: g.k ? undelta(g.k, 1) : null, i: unhwm(g.i) }; }); if (J.kb && J.kb.length) parts.push(kerbs(J.kb));
+  const parts = [['t', 0], ['r', 1], ['e', 2], ['d', 5], ['mk', 7]].filter(q => J[q[0]]).map(([k, t]) => { const g = J[k]; return { t, p: undelta(g.p, 3), u: g.u ? undelta(g.u, 2) : null, k: g.k ? undelta(g.k, 1) : null, i: unhwm(g.i) }; }); if (J.kb && J.kb.length) parts.push(kerbs(J.kb));
   let N = 0, m = 0; for (const q of parts) { N += q.p.length / 3; m += q.i.length; }
   const P = new Int16Array(N * 4), U = new Int16Array(N * 2), G = new Int8Array(N * 4), I = N < 65536 ? new Uint16Array(m) : new Uint32Array(m); let a = 0, b = 0; const at = { t: 0 }, z = (x, y) => h[Math.max(0, Math.min(n - 1, y)) * n + Math.max(0, Math.min(n - 1, x))];
   for (const q of parts) {

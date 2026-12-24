@@ -63,9 +63,9 @@ def _align(Q, C):
         e = np.array([math.hypot(X[j, 0] - X[i, 0] - dx, X[j, 1] - X[i, 1] - dy) for i, j, dx, dy, *_ in E]); W = 1 / (1 + (e / .10) ** 2)
     print('写真', m, '組', len(E), 'ずれ', X.std(0).round(3), '残り', np.percentile(e, [50, 75]).round(3)); return X
 
-def band(y):
-    """縁の帯の中心の x（なければ nan）。y = 配列"""
-    B = _data()['band']; o = np.full(np.shape(y), np.nan)
+def band(y, q=None):
+    """縁の帯の中心の x（なければ nan）。y = 配列。q = 1 区間だけの時"""
+    B = _data()['band'] if q is None else [q]; o = np.full(np.shape(y), np.nan)
     for q in B: a = np.float64(q); k = (y >= a[0, 0]) & (y <= a[-1, 0]); o = np.where(k, np.interp(y, a[:, 0], a[:, 1]), o)
     return o
 
@@ -161,6 +161,59 @@ def level(g, x0, y1, res=.5):
         if k.sum() < 12: continue
         A = np.c_[xx[k], yy[k], np.ones(k.sum())]; q = g[a:b, c:d]; m = np.abs(q[k] - np.median(q[k])) < .15; f = np.linalg.lstsq(A[m], q[k][m], rcond=None)[0]; g = g.copy(); g[a:b, c:d] = np.where(r_ < 1.75, xx * f[0] + yy * f[1] + f[2], q)
     return g
+
+def kerb(R, O, TS):
+    """縁石の線 R（pack.kerb_runs の形）のうち、この通りの縁の帯にそうものを、写真で測ったまっすぐな帯の車道がわの線に置きかえる。高さは元の線から借りる"""
+    if not near(O[0], O[1], O[0] + TS, O[1] + TS): return R
+    keep, H = [], []
+    for P, N, zl, zh in R:
+        x, y = P[:, 0] + O[0], P[:, 1] + O[1]; b = band(y); k = (np.abs(x - np.nan_to_num(b, nan=1e9)) < 1.3) & (np.abs(N[:, 0]) > .75); i = 0; H += np.c_[y, zl, zh, np.sign(N[:, 0])][k].tolist()
+        while i < len(P):
+            j = i
+            while j + 1 < len(P) and k[j + 1] == k[i]: j += 1
+            if not k[i] and j > i: keep.append((P[i:j + 1], N[i:j + 1], zl[i:j + 1], zh[i:j + 1]))
+            i = j + 1
+    if len(H) < 6: return R
+    H = np.float64(H); sg = 1. if np.median(H[:, 3]) >= 0 else -1.
+    for q in _data()['band']:
+        q = np.float64(q); q = q[np.argsort(q[:, 0])]; y0, y1 = max(q[0, 0], O[1]), min(q[-1, 0], O[1] + TS)
+        if y1 - y0 < 1.5: continue
+        y = np.linspace(y0, y1, max(2, int(np.ceil((y1 - y0) / 1.1)) + 1)); x = band(y, q) - .19; zl, zh = np.full(len(y), np.nan), np.full(len(y), np.nan)
+        for i, v in enumerate(y):
+            m = np.abs(H[:, 0] - v) < 6
+            if m.sum() >= 3: zl[i], zh[i] = np.median(H[m, 1] - .0), np.median(H[m, 2])
+        ok = np.isfinite(zl)
+        if ok.sum() < 3: continue
+        zl, zh = np.interp(y, y[ok], zl[ok]), np.interp(y, y[ok], zh[ok]); A = np.polyfit(y - y.mean(), (zl + zh) / 2, 2); m = np.polyval(A, y - y.mean()); d = np.clip(np.median(zh - zl), .03, .08); e = np.clip(np.minimum(y - q[0, 0], q[-1, 0] - y) / .6, .06, 1); P = np.c_[x - O[0], y - O[1]]
+        if sg < 0: P, m, e = P, m, e; N = np.tile([-1., 0.], (len(y), 1))
+        else: P, m, e = P[::-1], m[::-1], e[::-1]; N = np.tile([1., 0.], (len(y), 1))
+        in_ = (P[:, 0] > 0) & (P[:, 0] < TS)
+        if in_.all(): keep.append((P, N, m - d / 2 * e, m + d / 2 * e))
+    return keep
+
+def decals(O, TS, zg):
+    """タイル（左下 O）の地面に置く、くっきりした石と印: 頂点 [x, y, z, たて m, よこ m, 種類]・三角形。種類 0 帯石 / 1 オレンジの印 / 2 丸い石 / 3 縁の帯。zg(点) = 地面の三角形の高さ"""
+    if not near(O[0], O[1], O[0] + TS, O[1] + TS): return None
+    J = _data(); V, I = [], []; t = math.radians(ANG); d, n = np.float64([math.cos(t), math.sin(t)]), np.float64([-math.sin(t), math.cos(t)]); inn = lambda x, y: O[0] <= x < O[0] + TS and O[1] <= y < O[1] + TS
+    def quad(a, b, c, e, L, w, k, u0=0.):
+        i = sum(len(q) for q in V); V.append(np.c_[np.float64([a, b, c, e]), [u0, u0 + L, u0 + L, u0], [0, 0, w, w], [k] * 4]); I.append(np.array([[0, 1, 2], [0, 2, 3]]) + i)
+    for x1, y1, x2, y2 in J['strip']:
+        a, b = np.float64([x1, y1]), np.float64([x2, y2]); m = (a + b) / 2
+        if inn(*m) and Y0 + 8 < m[1] < Y1 - 12 and np.hypot(*(SEATS - m).T).min() > 1.5:
+            L = np.hypot(*(b - a)) / 2; e = n * .063; quad(a - e, m - e, m + e, a + e, L, .126, 0); quad(m - e, b - e, b + e, m + e, L, .126, 0, L)
+    for x, y in J['mark']:
+        if inn(x, y): quad((x - .12, y - .25), (x + .12, y - .25), (x + .13, y + .25), (x - .11, y + .25), .24, .5, 1)
+    for x, y in DISCS:
+        if inn(x, y):
+            for r, k in ((1.08, 2),):
+                i = sum(len(q) for q in V); a = np.arange(40) * 2 * math.pi / 40; V.append(np.c_[np.r_[x, x + r * np.cos(a)], np.r_[y, y + r * np.sin(a)], np.r_[0, r * np.cos(a)], np.r_[0, r * np.sin(a)], np.full(41, k)]); I.append(np.array([[0, j + 1, (j + 1) % 40 + 1] for j in range(40)]) + i)
+    for q in J['band']:
+        q = np.float64(q); q = q[np.argsort(q[:, 0])]; y0, y1 = max(q[0, 0], O[1]), min(q[-1, 0], O[1] + TS)
+        if y1 - y0 < .5 or not inn(band(np.float64([(y0 + y1) / 2]), q)[0], (y0 + y1) / 2): continue
+        y = np.linspace(y0, y1, max(2, int(np.ceil((y1 - y0) / 1.0)) + 1)); x = band(y, q)
+        for i in range(len(y) - 1): quad((x[i] - .05, y[i]), (x[i] + .19, y[i]), (x[i + 1] + .19, y[i + 1]), (x[i + 1] - .05, y[i + 1]), .24, y[i + 1] - y[i], 3)
+    if not V: return None
+    V = np.concatenate(V); I = np.concatenate(I); P = V[:, :2] - O; z = zg(np.clip(P, .01, TS - .01)); ok = np.isfinite(z); z = np.where(ok, z, 0); I = I[ok[I].all(1)]; return np.c_[P, z + np.where(V[:, 4] == 1, .024, .014), V[:, 2:]], I
 
 def _mask(polys, n, res, x0, y1, k=4):
     m = np.zeros((n * k, n * k), np.uint8)

@@ -138,6 +138,8 @@ def lendable(r):
 def cell_walls(X, Y, dens=(48., 28.)):
     """250 m の升目の壁 → タイルごとの (紙のリスト, 形)"""
     B, W, C = FR.charts_of(X, Y); f = f'{FR.FD}/{X}_{Y}.pkl'; R = pickle.load(open(f, 'rb')) if os.path.exists(f) else {}; tiles = {}
+    q = [(i, r) for i, r in R.items() if r and 'b' in r][::7]; w = [i >= len(C) or abs(cv2.imdecode(np.frombuffer(r['b'][0]['im'], np.uint8), 1).shape[1] / r['b'][0]['D'] - C[i]['len']) > .15 for i, r in q]
+    if sum(w) > 2: raise SystemExit(f'fac/{X}_{Y}.pkl: 壁の番号がずれている ({sum(w)}/{len(w)})。tools の refac で合わせ直す')          # 建物の一覧を変えた後に起きる
     i0, j0 = int((X - E0) // TS), int((Y - N0) // TS); own_t = lambda q: (min(i0 + 1, max(i0, int(q[0] // TS))), min(j0 + 1, max(j0, int(q[1] // TS))))   # 升目をはみ出す建物の壁も、持ち主の升目のタイルに入れる
     LQ = {i for i, c in enumerate(C) if lowq(B[c['b']], [W[k] for k in c['walls']]) or (B[c['b']]['rec'].get('attr') or {}).get('quay') and R.get(i) and R[i].get('zg') is not None and c['z1'] - float(np.median(R[i]['zg'])) < 1.7}
     for i in LQ:
@@ -276,7 +278,7 @@ def kerb_runs(t):
             while j + 1 < len(u) and inn[j + 1]: j += 1
             if j > i: R.append((P[i:j + 1], N[i:j + 1], zl[i:j + 1], zh[i:j + 1]))
             i = j + 1
-    return R
+    return AL.kerb(R, O, TS)
 
 def near_ground(R, zg, tol=.5):
     """縁石の線のうち、地面からはなれた所（上を渡る橋の縁石など）を外す"""
@@ -304,12 +306,21 @@ def kerb_mesh(V, R, smp):
             A.append(np.c_[a, z])
     A = np.concatenate(A); A[:, :2] = np.clip(np.round(A[:, :2], 2), 0, TS); _, i = np.unique(np.round(A[:, :2] * 100).astype(int), axis=0, return_index=True); A = A[np.sort(i)]; I = Delaunay(A[:, :2], qhull_options='Qbb Qc Qz Q12').simplices; e1, e2 = A[I[:, 1], :2] - A[I[:, 0], :2], A[I[:, 2], :2] - A[I[:, 0], :2]; cr = e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]; I = I[np.abs(cr) > 1e-4]; cr = cr[np.abs(cr) > 1e-4]; I[cr < 0] = I[cr < 0][:, ::-1]; return A, I
 
+def mesh_z(V, I, Q):
+    """地面の三角形（頂点 V、番号 I）の、点 Q (n, 2) での高さ。外は nan"""
+    T = V[I]; lo, hi = T[..., :2].min(1) - 1e-3, T[..., :2].max(1) + 1e-3; o = np.full(len(Q), np.nan); a, b, c = T[:, 0], T[:, 1], T[:, 2]; D = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1]); D = np.where(np.abs(D) < 1e-9, 1e-9, D)
+    for k in range(0, len(Q), 400):
+        q = Q[k:k + 400]; i, j = np.nonzero((q[:, None, 0] >= lo[None, :, 0]) & (q[:, None, 0] <= hi[None, :, 0]) & (q[:, None, 1] >= lo[None, :, 1]) & (q[:, None, 1] <= hi[None, :, 1])); p = q[i]; v = ((p[:, 0] - a[j, 0]) * (c[j, 1] - a[j, 1]) - (c[j, 0] - a[j, 0]) * (p[:, 1] - a[j, 1])) / D[j]; w = ((b[j, 0] - a[j, 0]) * (p[:, 1] - a[j, 1]) - (p[:, 0] - a[j, 0]) * (b[j, 1] - a[j, 1])) / D[j]; ok = (v > -1e-3) & (w > -1e-3) & (v + w < 1.002); z = a[j, 2] + v * (b[j, 2] - a[j, 2]) + w * (c[j, 2] - a[j, 2]); r = np.full(len(q), np.nan); r[i[ok]] = z[ok]; o[k:k + 400] = r
+    return o
+
 def terrain(t, foot, inside=None):
     x0, y0 = t[0] * TS + E0, t[1] * TS + N0; m = 8; g = AL.level(F.fill_nan(ras_window('gnd', x0 - m, y0 - m, x0 + TS + m, y0 + TS + m)).astype(np.float32), x0 - m - E0, y0 + TS + m - N0); fb = cv2.resize(foot.astype(np.float32), (g.shape[1], g.shape[0]), interpolation=cv2.INTER_AREA) if foot is not None else np.zeros_like(g); in_b = fb > .95; s = smooth_ground(g, in_b); wt = (~in_b).astype(np.float32); lo = cv2.GaussianBlur(s * wt, (0, 0), 6) / np.maximum(cv2.GaussianBlur(wt, (0, 0), 6), 1e-3); s = np.where(cv2.erode(in_b.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0, np.where(wt.sum() > 0, lo, s) - .1, s)
     n = 257; k = np.arange(n) / (n - 1) * TS; X, Y = np.meshgrid(k, k); smp = lambda X, Y: cv2.remap(s.astype(np.float32), ((X + m) / .5 - .5).astype(np.float32), ((TS + m - Y) / .5 - .5).astype(np.float32), cv2.INTER_LINEAR) - H0
     z, _, _ = CV.shape_ground(X + t[0] * TS, Y + t[1] * TS, smp(X, Y)); z = z.astype(np.float32); k1 = np.arange(126.) / 125 * TS; X1, Y1 = np.meshgrid(k1, k1); zp, un, we = CV.shape_ground(X1 + t[0] * TS, Y1 + t[1] * TS, smp(X1, Y1), cut=1.6)       # 走る計算用（壁ぎわは下の段の高さ）
     P, I = M.rtin(z, .05); V = np.c_[P * TS / (n - 1), z[P[:, 1], P[:, 0]]]; G = Geo(); KR = near_ground(kerb_runs(t), lambda a, b: CV.shape_ground(a[None] + t[0] * TS, b[None] + t[1] * TS, smp(a[None], b[None]))[0][0])
     if KR: V, I = kerb_mesh(V, KR, lambda a, b: CV.shape_ground(a[None] + t[0] * TS, b[None] + t[1] * TS, smp(a[None], b[None]))[0][0])
+    dc = AL.decals(np.array([t[0] * TS, t[1] * TS]), TS, lambda p: mesh_z(V, I, p)); mk = Geo()
+    if dc: mk.add(np.c_[C100(dc[0][:, :3]), np.round(dc[0][:, 3:5] * 100).astype(int), dc[0][:, 5]], dc[1])
     # 建物の中にすっぽり入る三角形は見えないので捨てる
     er = cv2.erode(in_b.astype(np.uint8), np.ones((3, 3), np.uint8)); q = lambda p: er[np.clip(((TS + m - p[:, 1]) / .5).astype(int), 0, er.shape[0] - 1), np.clip(((p[:, 0] + m) / .5).astype(int), 0, er.shape[1] - 1)] > 0; T3 = V[I][:, :, :2]; ins = np.ones(len(I), bool)
     for w in ((1, 0, 0), (0, 1, 0), (0, 0, 1), (.5, .5, 0), (0, .5, .5), (.5, 0, .5), (.33, .33, .34), (.6, .2, .2), (.2, .6, .2), (.2, .2, .6)): ins &= q(np.einsum('nij,i->nj', T3, np.float64(w)))
@@ -317,7 +328,7 @@ def terrain(t, foot, inside=None):
     # 縁のスカート（隣とのすき間を隠す）
     for ax, v in ((0, 0), (0, TS), (1, 0), (1, TS)):
         e = np.nonzero(np.abs(V[:, ax] - v) < 1e-6)[0]; e = e[np.argsort(V[e, 1 - ax])]; a = V[e]; lo = a - [0, 0, .5]; k = len(e); I2 = np.array([[j, j + 1, k + j] for j in range(k - 1)] + [[j + 1, k + j + 1, k + j] for j in range(k - 1)]); G.add(C100(np.r_[a, lo]), I2 if (ax == 1) == (v == 0) else I2[:, ::-1])
-    kb = [np.round(np.c_[a, zl, zh] * 100).astype(int) for a, _, zl, zh in KR]; return G.out(dict(p=3)), zp, un, we, kb
+    kb = [np.round(np.c_[a, zl, zh] * 100).astype(int) for a, _, zl, zh in KR]; return G.out(dict(p=3)), zp, un, we, kb, mk.out(dict(p=3, u=2, k=1)) if dc else None
 
 def eaves(t, B, W):
     """軒: 傾いた屋根が、見えている壁の上で外へ張り出す部分（上面・鼻先・軒裏）"""
@@ -515,8 +526,8 @@ def write_cell(a):
     X, Y, out, q = a; t0 = time.time(); os.makedirs(out, exist_ok=True); tl, B, W, C = cell_walls(X, Y); st = []; I0, J0 = int((X - E0) // TS), int((Y - N0) // TS); TT = {}; low = []; enc = lambda im, ext, *o: cv2.imencode(ext, im, list(o))[1].tobytes()
     for i in (I0, I0 + 1):
         for j in (J0, J0 + 1):
-            t = (i, j); d = tl.get(t) or dict(sheets=[], w=[], g=Geo()); x0, y0 = i * TS + E0, j * TS + N0; ft = foot_mask(x0 - 8, y0 - 8, x0 + TS + 8, y0 + TS + 8, .5, [b for b in B if b['rec']['key'][2] != 'f']); ter, z, un, we, kb = terrain(t, ft); un = cv2.erode(un.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0; dk, wa, gd = civil(t, d['g']); J = dict(d=dk, wa=wa, gd=gd, v=2, o=[i * TS, j * TS], sh=len(d['sheets']), w=d['w'], g=d['g'].out(dict(p=3, u=2, k=1)), r=roofs(t, B, W), e=eaves(t, B, W), t=ter, tr=trees(t), pr=props(t), c=[FM.enc(c) for c in outlines(t, B)]); sv, rh = aux_map(x0, y0, x0 + TS, y0 + TS); J['h'] = dict(n=126, d=M.delta(C100(z).reshape(-1, 1)))
-            J['kb'] = [FM.enc(M.delta(k)) for k in kb]; J = FM.shorten(J); mt = mat_tile(t)
+            t = (i, j); d = tl.get(t) or dict(sheets=[], w=[], g=Geo()); x0, y0 = i * TS + E0, j * TS + N0; ft = foot_mask(x0 - 8, y0 - 8, x0 + TS + 8, y0 + TS + 8, .5, [b for b in B if b['rec']['key'][2] != 'f']); ter, z, un, we, kb, mk = terrain(t, ft); un = cv2.erode(un.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0; dk, wa, gd = civil(t, d['g']); J = dict(d=dk, wa=wa, gd=gd, v=2, o=[i * TS, j * TS], sh=len(d['sheets']), w=d['w'], g=d['g'].out(dict(p=3, u=2, k=1)), r=roofs(t, B, W), e=eaves(t, B, W), t=ter, tr=trees(t), pr=props(t), c=[FM.enc(c) for c in outlines(t, B)]); sv, rh = aux_map(x0, y0, x0 + TS, y0 + TS); J['h'] = dict(n=126, d=M.delta(C100(z).reshape(-1, 1)))
+            J['kb'] = [FM.enc(M.delta(k)) for k in kb]; J.update(dict(mk=mk) if mk else {}); J = FM.shorten(J); mt = mat_tile(t)
             if mt is not None: J['M'] = base64.b64encode(enc(mt, '.png', cv2.IMWRITE_PNG_COMPRESSION, 9)).decode()
             J['A'] = base64.b64encode(enc(np.dstack([np.clip(rh * 5, 0, 255), ((un * 128 + we * 64)[:125, :125][::-1]).astype(np.float32) + surf(t) * 8., np.clip(sv * 255, 0, 255)]).astype(np.uint8), '.png', cv2.IMWRITE_PNG_COMPRESSION, 9)).decode()
             S = d['sheets'] + [top_tex(t, B)]; J['f'] = []; row = 512 * (len(low)); sz = 0; low.append(np.hstack([cv2.resize(s, (512, 512), interpolation=cv2.INTER_AREA) for s in S])); J['l'] = [512, *[[512 * k, row] for k in range(len(S))]]
