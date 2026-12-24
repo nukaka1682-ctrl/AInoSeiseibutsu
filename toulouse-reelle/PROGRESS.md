@@ -72,16 +72,16 @@
 - Mosaic X の時刻は正確な UTC。日なたと日かげの明るさの比（対数）は B .45 / G .55 / R .64。
 - ポン・ヌフ: 軸の向き (.97459, .22400)、軒は 2 段（床から −.03 / −.30 / −.55 m）、東の端は川岸の通りへ向かって外へ広がる。側面の写真は 2026-05-07 の GoPro（`pontneuf_side.json` に姿勢と輪かく）。
 
-## 状態（2026-12-24 09:30 UTC）
+## 状態（2026-12-24 10:10 UTC）
 
 - [x] 1 時間ごとの自動再開 / ネットワークの許可 / 元データの取得（5 km 分）
 - [x] 建物の形（2.5 km。5 km は `buildings.py` をあとで）、写真の向き（2.5 km 分。`facades.poses()` は `out/pose/cache.pkl` を使う）
 - [x] ゲーム本体が通しで動く（題字・走行・人と車・地図・手帳・写真・設定）。露出は `eye.js` が自動で合わせる
 - [x] 地面: 縁石 `kerbs.py`・車止め `posts.py`・舗装の種類 `mater.py`（`pave_labels.json` = 写真を見て決めた手本）・日かげの色・テラスの下。仕上げは `quiet.py`（ほかの写真で裏づけのない模様は消す。白線は同じか新しい写真だけが取り消せる）
-- [x] 壁: `tone.py even()` + `lit.py`（撮影時の日当たりとカメラの種類ごとの明るさ・色の差を引く。焼きついた影の境目も消す）、写真の足りない壁は同じ高さの本物の写真を借りる（`pack.py own/bor`）、足場 `scaff.py`、別の時期の建物 `newer.py`
+- [x] 壁: `tone.py even()` + `lit.py`（撮影時の日当たりとカメラの種類ごとの明るさ・色の差を引く。焼きついた影の境目も消す）、写真の足りない壁は同じ高さの本物の写真を借りる（`pack.py own/bor`）、写真の中の大きな欠けは窓の並びの繰り返しで埋める（`regular.py`）、足場 `scaff.py`、別の時期の建物 `newer.py`
 - [x] 橋・通路・記念物: `pontneuf.py`・`arches.py`・`porches.py`・`notches.py`・`decks.py`・`civil.py`、`monum.py`+`monkit.py`（泉・像。`mons.json`）、カピトール広場 `capitole.py`（舗装・段・坂・屋台なし）と市庁舎の正面 `capfront.py`（写真 dd01 を立体に貼る）、アルザス・ロレーヌ通り `alsace.py`
 - [x] 小物: 車 `vehicles.py`（航空写真と点群、`obb_model.py`）、自転車 `bikes.py`、日よけ `awnings.py`、標識 `signs.py`、街灯 `poles.py`（低い灯は太さで形を決める）・壁の灯 `lanterns.py`（`yoloe_model.py` のモデルで写真から見つけ、視線の交わりで位置を決める）、街の小物さがし `things.py`（`sweep` = 360° 写真から箱・いす・ごみ箱・車止め・植木鉢などをさがす → `zoom` = テラスのありそうな所を大きく切り出してもう一度 → `apply` = 種類を `thingnet.py` で見分けて `props.py` の一覧に入れる。券売機は市の公式の一覧の場所。`thingnet.npz` = 自分で名前を付けた 778 枚で学習した小さい層、手本は `$WORK/out/thing/lab/`）
 - [ ] 2.5 km の本番の計算 `run_cells.py main 4 573886 6279052 <半径> out/game/s25`（`raw/main25.log`）← **計算中**。半径 1180（91 升）の地面と小物さがし（`things.py`・`lanterns.py`）は済み、壁・小物・書き出しへ進む。止まったら `WORK/tools/up.sh` を `MAINN=4 MAINR=1180`（終わったら 1640 → 2560）で。全部終わったら `raw/main25.done` を作る。そのあと `far.py 2` → `gamedata.py`・`horizon.py`・`compare.py set`・`fmt.py index`
 - [ ] 本物の写真との撮り比べ（`$WORK/tools/qa.sh`、`classcmp.py` = 同じ場所・同じ時刻の色の統計）と直し
 - [ ] 公開: 共有用（2.5 km）の置き場所 = claude.ai のアーティファクト `765ec557-f404-4e67-9406-212ddd2839d8`（https://claude.ai/artifact/Fcn7AFujMT9MEtH2pUGukb 、いまは自分だけに見える。中心 9 升の試作が入っている）。`site.py build out/game/s25 s 2500` → `site.py plan s` → `publish_files` を 256 個・64 MB ずつ。合計の大きさの上限は、少しずつ入れて確かめる
-- [ ] 5 km 版（自分用、別のアーティファクト）。外がわ 2.5〜5 km は、まず写真なし（建物・木・地面は航空写真、壁は中心部の写真を貸す）で作り、時間があれば写真を足す。航空写真は `tools/ortho5.py` が取得ずみ
+- [ ] 5 km 版（自分用、別のアーティファクト）。外がわ 2.5〜5 km は、まず写真なし（建物・木・地面は航空写真、壁は中心部の写真を貸す）で作り、時間があれば写真を足す。航空写真は `tools/ortho5.py` が取得ずみ。写真のない壁には `faclib.py`（本物の壁の写真集。`pack.py lendout` が升目ごとに候補を `out/lib/X_Y.pkl` に書き、`faclib.py build` が 2048 px の絵 `lib_k.webp` に並べる。使う壁は JSON の `L`）。橋は `civil.py outer`（2.9〜5.3 km を `bridges.pkl` に足す）。写真を使わない段は `NOPOSE=1` をつけて `run_cells.py` を動かす。試しの升 577000_6278000 では全部の段が動いた（1 升 200 CPU 秒ほど、2.1 MB）

@@ -93,6 +93,7 @@ def first(n, L, r=9999):
 def posed(need, t0):
     """写真の向きが、この半径まで決まるのを待つ（poses_smooth.py が radius.txt に書く）"""
     f = OUT + '/pose/radius.txt'; said = False
+    if os.environ.get('NOPOSE'): return                                                        # 外がわ（写真を使わない段）
     while os.path.exists(f) and float(open(f).read() or 0) < need:
         if not said: print('wait poses', need, round(time.time() - t0), 's', flush=True); said = True
         time.sleep(20)

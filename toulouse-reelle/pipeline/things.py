@@ -47,14 +47,15 @@ RULE = dict(bin=((.5, 2.1), (.22, 2.2), .8, .5), bench=((.3, 1.3), (.35, 3.6), 1
 
 def rawf(X, Y): return [o for d in (RAWD, 'raw2') for f in (f'{OUT}/thing/{d}/{X}_{Y}.json',) if os.path.exists(f) for o in json.load(open(f))]
 
+def _cafes():
+    q = [f['geometry']['coordinates'] for f in json.load(open(RAW + '/vec/city_terrasses-autorisees-ville-de-toulouse.json'))['features'] if f['geometry']]; J = json.load(open(RAW + '/vec/osm_poi.json')); J = J.get('elements') or J.get('features'); r = []
+    for e in J:
+        t = e.get('tags') or e.get('properties') or {}
+        if t.get('amenity') in ('restaurant', 'bar', 'pub', 'cafe', 'fast_food', 'ice_cream') and ('lon' in e or e.get('geometry')): r.append((e['lon'], e['lat']) if 'lon' in e else e['geometry']['coordinates'][:2])
+    a = np.float64(q + r); x, y = to_l93(a[:, 0], a[:, 1]); return np.c_[x, y, np.arange(len(a)) < len(q)]
 def cafes(X, Y, m=6):
     """テラスがありそうな所: 市の許可のあるテラス、OSM の飲食店 → L93 の点"""
-    if 'c' not in _C:
-        q = [f['geometry']['coordinates'] for f in json.load(open(RAW + '/vec/city_terrasses-autorisees-ville-de-toulouse.json'))['features'] if f['geometry']]; J = json.load(open(RAW + '/vec/osm_poi.json')); J = J.get('elements') or J.get('features'); r = []
-        for e in J:
-            t = e.get('tags') or e.get('properties') or {}
-            if t.get('amenity') in ('restaurant', 'bar', 'pub', 'cafe', 'fast_food', 'ice_cream') and ('lon' in e or e.get('geometry')): r.append((e['lon'], e['lat']) if 'lon' in e else e['geometry']['coordinates'][:2])
-        a = np.float64(q + r); x, y = to_l93(a[:, 0], a[:, 1]); _C['c'] = np.c_[x, y, np.arange(len(a)) < len(q)]
+    if 'c' not in _C: _C['c'] = kept('cafes.npy', _cafes)
     c = _C['c']; return c[(c[:, 0] > X - m) & (c[:, 0] < X + 250 + m) & (c[:, 1] > Y - m) & (c[:, 1] < Y + 250 + m)]
 _C = {}
 

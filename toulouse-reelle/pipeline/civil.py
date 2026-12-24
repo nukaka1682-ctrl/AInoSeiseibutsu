@@ -289,9 +289,19 @@ def heal(m, u, g, r):
         if st[i, 4] * r * r > 1.5: o[lab == i] = 1
     o = cv2.morphologyEx(cv2.copyMakeBorder(o, 9, 9, 9, 9, cv2.BORDER_CONSTANT), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))[9:-9, 9:-9]; o = cv2.morphologyEx(o, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)); k, lab, st, _ = cv2.connectedComponentsWithStats(o, connectivity=4); return (lab == 1 + int(st[1:, 4].argmax())).astype(np.uint8)
 
-def bridges(R=2900.):
+def outer(R0=2900., R1=5300., S=2500, m=500):
+    """外がわ（R0〜R1）の橋を、2.5 km 四方ずつ作って bridges.pkl に足す"""
+    cx, cy = PONT_NEUF; f = f'{OUT}/bridges.pkl'; O = [b for b in pickle.load(open(f, 'rb')) if b['dist'] <= R0]; k = int(R1 // S) + 1
+    for i in range(-k, k):
+        for j in range(-k, k):
+            a = [math.floor(v / 250) * 250 for v in (cx + i * S, cy + j * S)]; d = math.hypot(max(a[0] - cx, 0, cx - a[0] - S), max(a[1] - cy, 0, cy - a[1] - S))
+            if d > R1: continue
+            B = bridges(R1, (a[0] - m, a[1] - m, a[0] + S + m, a[1] + S + m)); B = [b for b in B if a[0] <= b['c'][0] < a[0] + S and a[1] <= b['c'][1] < a[1] + S and R0 < b['dist'] <= R1]; O += B; print(i, j, len(B), len(O), flush=True)
+    pickle.dump(O, open(f + '~', 'wb')); os.replace(f + '~', f)
+
+def bridges(R=2900., win=None):
     """点群の「橋」の点のかたまり → 床版の形・高さ・下の地面。全体を 1 度に作って $OUT/bridges.pkl に置く"""
-    r = .5; cx, cy = PONT_NEUF; x0, y0, x1, y1 = [math.floor((v) / 250) * 250 for v in (cx - R, cy - R, cx + R + 250, cy + R + 250)]; n = int(round((y1 - y0) / r)), int(round((x1 - x0) / r)); b = np.full(n, np.nan, np.float32)
+    r = .5; cx, cy = PONT_NEUF; x0, y0, x1, y1 = win or [math.floor((v) / 250) * 250 for v in (cx - R, cy - R, cx + R + 250, cy + R + 250)]; n = int(round((y1 - y0) / r)), int(round((x1 - x0) / r)); b = np.full(n, np.nan, np.float32)
     for X in range(x0, x1, 250):
         for Y in range(y0, y1, 250):
             q = ras_window('brg', X, Y, X + 250, Y + 250); q = np.fmax(np.fmax(q[::2, ::2], q[1::2, ::2]), np.fmax(q[::2, 1::2], q[1::2, 1::2])); i, j = int((y1 - Y - 250) / r), int((X - x0) / r); b[i:i + 500, j:j + 500] = q
@@ -330,9 +340,11 @@ def bridges(R=2900.):
             S.append((zz, dd))
         (za, da), (zb, db) = S; w_ = np.where(np.isnan(za), 0, np.where(np.isnan(zb), 1, db / (da + db))); un = np.nan_to_num(za) * w_ + np.nan_to_num(zb) * (1 - w_); un[np.isnan(za) & np.isnan(zb)] = np.nan; G = np.full((H, W), np.nan, np.float32); G[ii, jj] = un; G = np.where(m2 > 0, nn_fill(G), np.nan) if np.isfinite(un).any() else G; un = np.fmin(G[ii, jj], z[ii, jj] - .45); G[ii, jj] = un; w_ = np.isfinite(G).astype(np.float32); G = np.where(w_ > 0, cv2.GaussianBlur(np.nan_to_num(G), (0, 0), 2.5) / np.maximum(cv2.GaussianBlur(w_, (0, 0), 2.5), 1e-3), np.nan).astype(np.float32); un = np.minimum(G[ii, jj], z[ii, jj] - .45); G[ii, jj] = un; cl = z[ii, jj] - un; pt = pg.representative_point()
         out.append(dict(a=a, poly=pg, u=u, type=ty, z=(z - H0).astype(np.float32), under=G - H0, m=m, clear=float(np.nanpercentile(cl, 90)) if np.isfinite(cl).any() else 0., name=next((q.get('nom_collaboratif_gauche') or q.get('nom_voie_ban_gauche') for _, q in L if q.get('nom_collaboratif_gauche') or q.get('nom_voie_ban_gauche')), None), c=(pt.x, pt.y), dist=math.hypot(pt.x - cx, pt.y - cy)))
-    pickle.dump(out, open(f'{OUT}/bridges.pkl', 'wb')); return out
+    if win is None: pickle.dump(out, open(f'{OUT}/bridges.pkl', 'wb'))
+    return out
 
-if __name__ == '__main__' and sys.argv[1] == 'bridges':
+if __name__ == '__main__' and sys.argv[1] == 'outer': outer()
+elif __name__ == '__main__' and sys.argv[1] == 'bridges':
     t = time.time(); B = bridges(float(sys.argv[2]) if len(sys.argv) > 2 else 2900.); print(len(B), round(time.time() - t), 's')
     for b in sorted(B, key=lambda b: b['dist'])[:int(sys.argv[3]) if len(sys.argv) > 3 else 70]: print(round(b['dist']), b['type'], round(b['poly'].area), 'clear', round(b['clear'], 1), b['name'], [round(v) for v in b['c']])
 

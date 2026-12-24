@@ -5,6 +5,23 @@ x = 東 (E - E0), z = 南 (N0 - N), y = 標高 (IGN69) - H0
 import os, json, math, subprocess
 import numpy as np
 from pyproj import Transformer
+try:                                                          # 大きな JSON を速く読む（あれば）
+    import orjson
+    _jl = json.load
+    def _fast(f, **k):
+        s = f.read()
+        try: return orjson.loads(s) if not k else json.loads(s, **k)
+        except orjson.JSONDecodeError: return json.loads(s, **k)
+    json.load = _fast
+except ImportError: pass
+
+def kept(name, fn):
+    """作るのに時間のかかる表を $OUT/<name> に取っておく（.npy か .pkl）"""
+    import pickle; f = f'{OUT}/{name}'; np_ = f.endswith('.npy')
+    if os.path.exists(f): return np.load(f) if np_ else pickle.load(open(f, 'rb'))
+    v = fn(); t = f'{f}.{os.getpid()}~'
+    with open(t, 'wb') as o: np.save(o, v) if np_ else pickle.dump(v, o)
+    os.replace(t, f); return v
 
 WORK = os.environ.get('TLS_WORK', '/tmp/claude-0/s/116566822573/scratchpad')
 RAW = WORK + '/raw'

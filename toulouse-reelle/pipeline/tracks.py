@@ -35,9 +35,9 @@ def beside(x, y, a, R=11.):
     s = S[k]; d = s[:, 2:] - s[:, :2]; L = np.hypot(*d.T); t = np.degrees(np.arctan2(d[:, 1], d[:, 0])); da = np.abs((t - a + 90) % 180 - 90); u = ((x - s[:, 0]) * d[:, 0] + (y - s[:, 1]) * d[:, 1]) / L; v = np.abs((x - s[:, 0]) * d[:, 1] - (y - s[:, 1]) * d[:, 0]) / L; g = (u > -3) & (u < L + 3) & (v < R) & (da < 28)
     return float(v[g].min()) if g.any() else None
 
-def ways():
+def _ways():
     """車の通れる道の中心線を 2 m おきの点に: x, y [L93], 進む向き, 一方通行なら 1"""
-    if 'w' not in _C:
+    if True:
         R = []
         for f in json.load(open(RAW + '/vec/BDTOPO_V3_troncon_de_route.json')):
             q = f['properties']; g = f['geometry']; v = {'Sens direct': 0., 'Sens inverse': np.pi}.get(q.get('sens_de_circulation'))
@@ -46,7 +46,10 @@ def ways():
                 a = np.float64(c)[:, :2]; a = np.c_[to_l93(a[:, 0], a[:, 1])] if abs(a[0, 0]) < 90 else a; d = np.r_[0, np.cumsum(np.hypot(*np.diff(a, axis=0).T))]
                 if d[-1] < 1: continue
                 s = np.arange(0, d[-1], 2.); i = np.clip(np.searchsorted(d, s, 'right') - 1, 0, len(a) - 2); t = np.arctan2(a[i + 1, 1] - a[i, 1], a[i + 1, 0] - a[i, 0]); R.append(np.c_[np.interp(s, d, a[:, 0]), np.interp(s, d, a[:, 1]), t + (v or 0), np.full(len(s), v is not None)])
-        _C['w'] = np.concatenate(R); _C['wt'] = cKDTree(_C['w'][:, :2])
+    return np.concatenate(R)
+
+def ways():
+    if 'w' not in _C: _C['w'] = kept('ways.npy', _ways); _C['wt'] = cKDTree(_C['w'][:, :2])
     return _C['w'], _C['wt']
 
 def front(x, y, a, R=13.):
