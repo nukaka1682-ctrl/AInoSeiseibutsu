@@ -569,7 +569,7 @@ def safe(a):
     try: return cell(a)
     except Exception as e: import traceback; traceback.print_exc(); return 'ERR', a, repr(e)[:200]
 
-if __name__ == '__main__' and ',' in sys.argv[2] and sys.argv[1].isdigit():
+if __name__ == '__main__' and len(sys.argv) > 2 and ',' in sys.argv[2] and sys.argv[1].isdigit():
     from multiprocessing import Pool
     with Pool(int(sys.argv[1])) as p:
         for r in p.imap_unordered(safe, [tuple(map(int, q.split(','))) for q in sys.argv[2:]]): print(*r, flush=True)

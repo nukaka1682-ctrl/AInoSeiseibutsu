@@ -161,7 +161,7 @@ def check(X, Y, out, cl, dbg=None):
         T.append(keep)
     import festival as FS
     for i in FS.tree(X, Y, J): T[i] = 0
-    out['tree'] = T; K = []; Q = []; from scipy.ndimage import distance_transform_edt; import kerbs as KB, props as PRP; m_ = 24; M_ = np.zeros((cl.shape[0] + 2 * m_,) * 2, np.uint8) if cl is not None else None
+    out['tree'] = T; K = []; Q = []; from scipy.ndimage import distance_transform_edt; import kerbs as KB, props as PRP, parked as PK, exist as EX; m_ = 24; M_ = np.zeros((cl.shape[0] + 2 * m_,) * 2, np.uint8) if cl is not None else None
     if cl is not None:                                                                       # 車道のふち（縁石・島・壁）までの距離。となりの升の分も少し見る
         n_ = cl.shape[0]
         for a_ in (-1, 0, 1):
@@ -177,17 +177,24 @@ def check(X, Y, out, cl, dbg=None):
         for t in r_:                                                                           # 日ごとに、近い写真を重く見て平均する（遠い写真では、うしろの車が重なって見える）
             oc = float(t[2][11:13].sum() + t[2][5:8].sum() + t[2][VEG].sum()); g_ = float(np.exp(-(np.mean(t[1]) if np.ndim(t[1]) else t[1]) / 5.5)) * max(0., 1 - oc)
             if oc < .6: e_ = dy.setdefault(t[0], [0., 0.]); e_[0] += g_ * float(t[2][CAR].sum()) / max(.25, 1 - oc); e_[1] += g_
-        sure = sum(v_[1] > .22 and v_[0] < .15 * v_[1] for v_ in dy.values()); dy = {k_: v_[0] / max(v_[1], 1e-9) for k_, v_ in dy.items()}; seen, has = len(dy), sum(t > .40 for t in dy.values()); pv = np.mean([at(x + f * l * np.cos(e) - g * w * np.sin(e), y + f * l * np.sin(e) + g * w * np.cos(e)) == 2 for f in (-.4, 0, .4) for g in (-.4, 0, .4)]); src = c[9] if len(c) > 9 else 1
+        off_ = False; stay = 1; sure = sum(v_[1] > .22 and v_[0] < .15 * v_[1] for v_ in dy.values()); dy = {k_: v_[0] / max(v_[1], 1e-9) for k_, v_ in dy.items()}; seen, has = len(dy), sum(t > .40 for t in dy.values()); pv = np.mean([at(x + f * l * np.cos(e) - g * w * np.sin(e), y + f * l * np.sin(e) + g * w * np.cos(e)) == 2 for f in (-.4, 0, .4) for g in (-.4, 0, .4)]); src = c[9] if len(c) > 9 else 1
         # 駐車の列は、写真の日にたまたま空いていることがある。車道の上なら、2 日とも空いていた時だけ消す。歩道の上は、写真に写っているか、2 つの日に車があった時だけ残す
         if src == 1: ok = (2 if pv < .5 or has * 2 > seen else 0) if has > 0 else 1 if seen == 0 and pv < .3 else 0      # 写真でぼんやり見えただけの車
         elif src == 2: ok = 2 if has > 0 and (pv < .5 or has * 2 > seen) else 0 if sure >= 2 or pv >= .5 and sure else 1 if pv < .35 or seen == 0 and pv < .6 else 0
         else: ok = 2 if has > 0 else 0 if sure >= 3 or pv >= .5 and sure else 1
         if ok and RT_ is not None:                                                          # 縁石から離れて、道と同じ向き: 信号を待つ車か、走っている車
             d_, i_ = RT_.query((x, y)); pa = abs((RD_[i_, 2] - e + np.pi / 2) % np.pi - np.pi / 2) < .35
-            if d_ < max(2.2, (RD_[i_, 3] or 5) / 2 + .3) and edge(x, y) > (2.1 if pa else 3.4) and not any(g.contains(shapely.geometry.Point(x, y)) for g in LT): ok = -1
-        Q.append((c, ok, pv))
+            off_ = off_ or bool(PK.near(x, y)); lt_ = any(g.contains(shapely.geometry.Point(x, y)) for g in LT)
+            if not off_ and d_ < max(2.2, (RD_[i_, 3] or 5) / 2 + .3) and edge(x, y) > (2.1 if pa else 3.4) and not lt_: ok = -1
+            if ok >= 0 and not off_ and not lt_:                                               # 公式の駐車場所でない所: 車の下の地面が写真に見えていて、車が写った日がなければ、いまは無い車
+                q_ = np.array([[x + u_ * np.cos(e) - v_ * np.sin(e), y + u_ * np.sin(e) + v_ * np.cos(e)] for u_, v_ in ((-l / 2, -w / 2), (l / 2, -w / 2), (l / 2, w / 2), (-l / 2, w / 2))]) - O[:2]; dd = {}
+                for t in EX.test(V, shapely.Polygon(q_).buffer(.12), lambda a_, b_: np.full(len(a_), z - H0), rmax=18., kmax=12): m_e = dd.setdefault(t[0], [0., 0., 0., 0.]); w_e = 1 / (3 + t[2]); m_e[0] += w_e * t[3]; m_e[1] += w_e * t[7]; m_e[2] += w_e; m_e[3] += (t[7] < .1) * (2 if t[2] < 5 else t[2] < 10)
+                gd = sum(v_[0] > .55 * v_[2] and v_[1] < .2 * v_[2] for v_ in dd.values()); cd = sum(v_[1] > .4 * v_[2] for v_ in dd.values())
+                if pv >= .35: ok = ok if cd > gd or cd and cd == gd and src >= 3 or not dd and src >= 3 else 0; stay = 0
+                elif cd == 0 and (gd >= (2 if src == 3 else 1) or sum(v_[3] >= 2 and v_[1] < .15 * v_[2] for v_ in dd.values()) >= (1 if src < 3 else 2)): ok = 0; stay = 0
+        Q.append((c, ok, pv, stay))
         if dbg is not None: dbg.append(('car', x, y, round(l, 1), round(pv, 2), seen, has, [round(t, 2) for t in s], ok))
     G = [q[0] for q in Q if q[1] == 2]                                                       # 写真の日にたまたま空いていた駐車の列: すぐ近くに確かな車があれば残す
-    for c, ok, pv in Q:
-        if ok > 0 or ok == 0 and pv < .3 and not (len(c) > 9 and c[9] == 1) and any(np.hypot(c[0] - g[0], c[1] - g[1]) < 7.5 and min(abs(c[3] - g[3]) % 90, 90 - abs(c[3] - g[3]) % 90) < 12 for g in G): K.append(c)
+    for c, ok, pv, stay in Q:
+        if ok > 0 or ok == 0 and stay and pv < .3 and not (len(c) > 9 and c[9] == 1) and any(np.hypot(c[0] - g[0], c[1] - g[1]) < 7.5 and min(abs(c[3] - g[3]) % 90, 90 - abs(c[3] - g[3]) % 90) < 12 for g in G): K.append(c)
     out['car'] = K; return out

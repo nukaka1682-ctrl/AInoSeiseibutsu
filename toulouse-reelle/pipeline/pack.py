@@ -13,6 +13,8 @@ TS, SH, PAD, UVQ = 125., 2048, 6, 4                                       # タ�
 TOP = 2048                                                               # 地面・屋根の絵の大きさ
 C100 = lambda a: np.round(np.asarray(a) * 100).astype(np.int64)
 
+class Stale(Exception): pass                                                                 # 建物の一覧が変わって、壁の写真の番号が合わない（run_cells.py が作り直す）
+
 def polys(g):
     if g.is_empty: return []
     if g.geom_type == 'Polygon': return [g]
@@ -187,7 +189,7 @@ def cell_walls(X, Y, dens=(48., 28.)):
     """250 m の升目の壁 → タイルごとの (紙のリスト, 形)"""
     B, W, C = FR.charts_of(X, Y); f = f'{FR.FD}/{X}_{Y}.pkl'; CF.cut(B, W); R = pickle.load(open(f, 'rb')) if os.path.exists(f) else {}; tiles = {}
     q = [(i, r) for i, r in R.items() if r and 'b' in r][::7]; w = [i >= len(C) or abs(cv2.imdecode(np.frombuffer(r['b'][0]['im'], np.uint8), 1).shape[1] / r['b'][0]['D'] - C[i]['len']) > .15 for i, r in q]
-    if sum(w) > 2: raise SystemExit(f'fac/{X}_{Y}.pkl: 壁の番号がずれている ({sum(w)}/{len(w)})。tools の refac で合わせ直す')          # 建物の一覧を変えた後に起きる
+    if sum(w) > 2: raise Stale(f'fac/{X}_{Y}.pkl: 壁の番号がずれている ({sum(w)}/{len(w)})。壁の写真を作り直す')          # 建物の一覧を変えた後に起きる
     sc = None
     for i, v in LT.of(X, Y, B, C, R).items():                                                  # 撮影時の日当たり（色をそろえる）と、焼きついた影の境目
         r = R[i]; r['lt'] = v
@@ -642,4 +644,6 @@ def write_cell(a):
 if __name__ == '__main__':
     from multiprocessing import Pool
     L = [(*map(int, a.split(',')), sys.argv[2], 60) for a in sys.argv[3:]]
-    with Pool(min(int(sys.argv[1]), len(L))) as p: p.map(write_cell, L, chunksize=1)
+    with Pool(min(int(sys.argv[1]), len(L))) as p:
+        try: p.map(write_cell, L, chunksize=1)
+        except Stale as e: print(e); p.terminate(); os._exit(7)

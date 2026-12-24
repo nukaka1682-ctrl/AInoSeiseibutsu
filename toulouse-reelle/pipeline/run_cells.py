@@ -76,6 +76,11 @@ def step(tag, X, Y, out):
     for _ in range(4):
         _ml.acquire(); roomy(tag); c, u = sh(tag, X, Y, *a, f'{X},{Y}', limit=2400, begun=_ml.release); t += u
         if c != -9: break                                                                     # -9 = メモリ不足で止められた。空いてからやり直す
+    if tag == 'pack' and c == 7:                                                              # 建物の一覧が変わっていた: 壁の写真を作り直してから、もう一度
+        for q in (f'{OUT}/fac/{X}_{Y}.pkl', f'{OUT}/fac/{X}_{Y}.done', f'{OUT}/charts/{X}_{Y}.pkl'):
+            if os.path.exists(q): os.remove(q)
+        k, u = step('fac', X, Y, out); t += u
+        if k: _ml.acquire(); roomy(tag); c, u = sh(tag, X, Y, *a, f'{X},{Y}', limit=2400, begun=_ml.release); t += u
     if tag == 'fac' and c == 0: open(f, 'w').write('ok')
     if (tag == 'pack' or tag == 'fac' and 'pack' not in STAGE) and c == 0:                                                              # 壁の表は 1 升 10 MB 前後。書き出しが済んだら消す（要るときは作り直す）
         try: os.remove(f'{OUT}/charts/{X}_{Y}.pkl')
