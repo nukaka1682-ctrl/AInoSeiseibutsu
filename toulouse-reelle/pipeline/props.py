@@ -403,7 +403,7 @@ def ground(X, Y, m=12):
 def run(a):
     X, Y = a; p = f'{OUT}/prop/{X}_{Y}.json'
     if os.path.exists(p): return a, 0
-    import votes, facades_run as FR, kerbs as KB, barriers as BA, capitole as CAP; t = time.time(); BA.safe((X, Y)); V = votes.Votes(X, Y, FR.charts_of(X, Y)[0]); V = V if V.on else None; o = cell(X, Y, V); o = votes.check(X, Y, o, KB.classes(X, Y)); import parked as PK; tf = f'{OUT}/tree/{X}_{Y}.json'; PK.add(X, Y, o, ground(X, Y), json.load(open(tf)) if os.path.exists(tf) else (), True); import things as TG; o = CAP.props(TG.apply(X, Y, o, V, ground(X, Y)), X, Y); import tramway as TW; o = TW.apply(X, Y, o); json.dump(o, open(p + '.tmp', 'w'), separators=(',', ':')); os.replace(p + '.tmp', p); return a, {k: len(v) for k, v in o.items()}, round(time.time() - t, 1)
+    import votes, facades_run as FR, kerbs as KB, barriers as BA, capitole as CAP; t = time.time(); BA.safe((X, Y)); V = votes.Votes(X, Y, FR.charts_of(X, Y)[0]); V = V if V.on else None; o = cell(X, Y, V); o = votes.check(X, Y, o, KB.classes(X, Y)); import parked as PK; tf = f'{OUT}/tree/{X}_{Y}.json'; PK.add(X, Y, o, ground(X, Y), json.load(open(tf)) if os.path.exists(tf) else (), True); import things as TG; o = CAP.props(TG.apply(X, Y, o, V, ground(X, Y)), X, Y); import rivers as RV; o = RV.props(X, Y, o); import tramway as TW; o = TW.apply(X, Y, o); json.dump(o, open(p + '.tmp', 'w'), separators=(',', ':')); os.replace(p + '.tmp', p); return a, {k: len(v) for k, v in o.items()}, round(time.time() - t, 1)
 
 if __name__ == '__main__':
     from multiprocessing import Pool

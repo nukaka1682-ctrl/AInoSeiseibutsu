@@ -47,6 +47,10 @@ def tidy(room=2.2e9):
         try: os.remove(f); need -= s
         except OSError: pass
 
+def watch():
+    """空き容量を、1 分ごとに見張る（写真を取り寄せるのは、下ごしらえの段も同じ）"""
+    while True: tidy(); time.sleep(60)
+
 STAGE = tuple(os.environ.get('STAGES', 'ground,props,fac,pack').split(','))                 # STAGES=ground,fac で、時間のかかる 2 段だけを先に進められる
 def goal(tag, X, Y, out):
     return {'ground': f'{OUT}/gnd/{X}_{Y}.webp', 'props': f'{OUT}/prop/{X}_{Y}.json', 'fac': f'{OUT}/fac/{X}_{Y}.done', 'pack': f'{out}/c{int((X - E0) // 125) >> 1}_{int((Y - N0) // 125) >> 1}.json'}[tag]
@@ -114,7 +118,7 @@ def posed(need, t0):
 
 def main(n, cx, cy, R, out, rings=(700, 1180, 1640)):
     """中心から輪を広げながら作る。小物と書き出しは、となりの升の下ごしらえと地面（縁石の続き）ができてから"""
-    os.makedirs(out, exist_ok=True); t0 = time.time(); posed(R, t0); first(n, FO.cells(cx, cy, R + 200), R, (('civrail', 'crail', 'json'),))      # 胸壁か柵かは建物の並び順にかかわるので、全部の升目で先に決める
+    os.makedirs(out, exist_ok=True); t0 = time.time(); threading.Thread(target=watch, daemon=True).start(); posed(R, t0); first(n, FO.cells(cx, cy, R + 200), R, (('civrail', 'crail', 'json'),))      # 胸壁か柵かは建物の並び順にかかわるので、全部の升目で先に決める
     for r in [q for q in rings if q < R - 200] + [R]:
         L = FO.cells(cx, cy, r); A = set(L); W = [c for c in FO.cells(cx, cy, min(r + 380, R)) if any((c[0] + a, c[1] + b) in A for a in (-250, 0, 250) for b in (-250, 0, 250))]
         if all(os.path.exists(goal(STAGE[-1], *c, out)) for c in L): continue

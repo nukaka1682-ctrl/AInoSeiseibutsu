@@ -1,10 +1,11 @@
 // 架線・電線: 細い線を、いつもカメラの方を向く帯にして描く。1 画素より細い所は、細さのぶん薄くする（遠くの線がちらつかない）
+// 太さで色を分ける: 鉄道の門の形の柱（38・16・70・95 mm）は、さびた茶色。トラムの腕は青みの灰色。線は黒
 // タイルの w = [太さ（半径 mm）, x, y, z（cm）, x, y, z, …]
 import * as T from 'three';
 import { mk } from './mats.js';
 const V = /* glsl */`in vec3 position, aD; in vec2 aS; uniform vec3 uCam; uniform float uH; out vec3 vW; out vec2 vA; out float vR;
 void main() { vec3 v = position - uCam; float d = length(v), px = 2. * d / (projectionMatrix[1][1] * uH), h = max(aS.y, px * .62); vec3 s = cross(aD, v / max(d, .01)); float l = length(s); s = l > 1e-3 ? s / l : vec3(0.); vW = position + s * aS.x * h; vA = vec2(min(1., aS.y / h) * smoothstep(260., 170., d), aS.x); vR = aS.y; gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.); }`;
-const F = /* glsl */`in vec3 vW; in vec2 vA; in float vR; void main() { if (vA.x < .02) discard; vec3 v = normalize(uCam - vW), n = normalize(v * sqrt(max(0., 1. - vA.y * vA.y)) + vec3(0., 1., 0.) * abs(vA.y) * .6), c = vR > .012 ? vec3(.14, .15, .165) : vec3(.030, .029, .028); float s = shadowAt(vW, vec3(0., 1., 0.)); oC = vec4(done(c * (uSunCol * max(dot(n, uSunDir), 0.) * s + ambient(n, .85)), vW).rgb, vA.x); }`;
+const F = /* glsl */`in vec3 vW; in vec2 vA; in float vR; void main() { if (vA.x < .02) discard; vec3 v = normalize(uCam - vW), n = normalize(v * sqrt(max(0., 1. - vA.y * vA.y)) + vec3(0., 1., 0.) * abs(vA.y) * .6), c = vR > .035 || abs(vR - .016) < .001 ? vec3(.105, .068, .045) : vR > .012 ? vec3(.14, .15, .165) : vec3(.030, .029, .028); float s = shadowAt(vW, vec3(0., 1., 0.)); oC = vec4(done(c * (uSunCol * max(dot(n, uSunDir), 0.) * s + ambient(n, .85)), vW).rgb, vA.x); }`;
 const v2 = new T.Vector2();
 export class Wires {
   constructor(city, scene) {

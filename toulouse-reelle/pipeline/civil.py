@@ -513,7 +513,8 @@ def decks(bx):
         if b['clear'] < .8: continue
         g = local(b)
         if not g.intersects(sg.box(*bx)): continue
-        for V, I in grid_cut(g.buffer(.25, join_style='mitre'), bx, 6.25): R.append((np.c_[V, _bil(b, V[:, 0], V[:, 1]) + .015], I))
+        import rivers as RV; dk, g = RV.deck(b, g.buffer(.25, join_style='mitre'), bx) if RV.of(b) else ([], g.buffer(.25, join_style='mitre')); R += dk                # 川の 3 本の橋は、測った断面で
+        for V, I in grid_cut(g, bx, 6.25): R.append((np.c_[V, _bil(b, V[:, 0], V[:, 1]) + .015], I))
     return R
 
 def water(bx):
@@ -526,22 +527,35 @@ def water(bx):
     for V, I in grid_cut(g, bx, 12.5): u = ((V[:, 0] + E0 - a[0] + 4) / .5 - .5).astype(np.float32).reshape(1, -1); v = ((a[3] + 4 - V[:, 1] - N0) / .5 - .5).astype(np.float32).reshape(1, -1); R.append((np.c_[V, cv2.remap(z, u, v, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)[0]], I))
     return R
 
+_BS = None
+def style(b):
+    """橋ごとの、本物の欄干とふちの色（bridgestyle.json。写真を見て決めた）。kind: bar たての棒 tube 横の管 iron 鋳鉄の飾り wall れんがや石の胸壁 panel 高い板。
+    戻り値: dict(rail 欄干の種類番号, h 高さ, edge ふちの種類番号, base 欄干の下の低い壁の高さ, wall 胸壁か) / なければ None"""
+    global _BS
+    if _BS is None: _BS = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'bridgestyle.json')))
+    c = np.array(b['c']) - O; q = min(_BS, key=lambda q: math.hypot(q['at'][0] - c[0], q['at'][1] - c[1]))
+    if math.hypot(q['at'][0] - c[0], q['at'][1] - c[1]) > 3.: return None
+    import rivers as RV; k = q['kind']; r = q['rail']; ed = RV.code(*q['edge']) if q.get('edge') else 100
+    if k == 'wall': f = lambda v, m: int(np.clip(round(v / 255 * m), 0, m)); return dict(rail=2000 + (min(f(r[0], 31), 31) << 9 | f(r[1], 31) << 4 | f(r[2], 15)), h=1., edge=ed, base=0., wall=True)
+    if k == 'panel': return dict(rail=RV.code(*r), h=2.6, edge=ed, base=0., wall=False)
+    return dict(rail=RV.bars(*r, dict(bar=1, tube=2, iron=3)[k]), h=1.05, edge=ed, base=float(q.get('base', 0.)), wall=False)
+
 def sides(bx):
     """橋の側面・欄干・底 → [(V (4,3), 横 m, 高さ m, 種類)], 落ちないための線 [(x0, y0, x1, y1, z)]。
     種類 100 コンクリート 101 石の胸壁 102 柵 103 鉄の桁 105 切り石 106 れんがの天井 107 抜き穴の中（奥ほど暗い）"""
-    import pontneuf as PN; import ruin as RU; import arches as AR; R = PN.solid(bx) + RU.faces(bx); GD = PN.guards(bx); X0 = sg.box(*bx); a_, g_ = AR.solid(bx); R += a_; GD += g_; import porches as PO; a_, g_ = PO.solid(bx); R += a_; GD += g_; import canopy as CN; a_, g_ = CN.solid(bx); R += a_; GD += g_; import capitole as CAP; GD += CAP.guards(bx)
+    import pontneuf as PN; import ruin as RU; import arches as AR; R = PN.solid(bx) + RU.faces(bx); GD = PN.guards(bx); X0 = sg.box(*bx); a_, g_ = AR.solid(bx); R += a_; GD += g_; import porches as PO; a_, g_ = PO.solid(bx); R += a_; GD += g_; import canopy as CN; a_, g_ = CN.solid(bx); R += a_; GD += g_; import rivers as RV; a_, g_ = RV.solid(bx); R += a_; GD += g_; import capitole as CAP; GD += CAP.guards(bx)
     for b in all_bridges():
         if b['clear'] < 1.2 or b.get('special'): continue
-        g = local(b); ar = AR.table(b)
+        g = local(b); ar = AR.table(b); rv = RV.of(b)
         if not g.intersects(X0.buffer(5)): continue
-        th = dict(road=.95, rail=1.05, foot=.45)[b['type']]; st = any((b['name'] or '').startswith(q) for q in STONE); a = b['a']; G = nn_fill(ras_window('gnd', *a)); wz, wm = water_level(*a); G = np.where(wm > 0, wz, G) if wm is not None else G; G = G - H0
+        th = dict(road=.95, rail=1.05, foot=.45)[b['type']]; bs = style(b); st = bs['wall'] if bs else any((b['name'] or '').startswith(q) for q in STONE); ek = bs['edge'] if bs else 100; a = b['a']; G = nn_fill(ras_window('gnd', *a)); wz, wm = water_level(*a); G = np.where(wm > 0, wz, G) if wm is not None else G; G = G - H0
         for r in [g.exterior] + list(g.interiors):
             c = np.array(r.coords); s = 0.; ccw = sg.LinearRing(c).is_ccw
             for p, q in zip(c[:-1], c[1:]):
                 l = np.hypot(*(q - p)); k = max(1, int(math.ceil(l / 4.))); e = (q - p) / max(l, 1e-9); n = np.array([e[1], -e[0]]) * (1 if ccw else -1) * (1 if r is g.exterior else -1)
                 for j in range(k):
                     u, v = p + (q - p) * j / k, p + (q - p) * (j + 1) / k; m = (u + v) / 2; s0 = s + l * j / k; s1 = s + l * (j + 1) / k
-                    if not (bx[0] <= m[0] < bx[2] and bx[1] <= m[1] < bx[3]): continue
+                    if not (bx[0] <= m[0] < bx[2] and bx[1] <= m[1] < bx[3]) or rv is not None and RV.mine(rv, m): continue
                     zu, zv, zm = _bil(b, [u[0], v[0], m[0]], [u[1], v[1], m[1]]); h = min(zm - samp(G, *(m + n * d + O), a, .5) for d in (.9, 1.5))
                     if h < .75:                                                    # 橋のたもと: 床の下の土どめの壁（内側の面）
                         lo, lv = _bil(b, [u[0] - n[0] * .7, v[0] - n[0] * .7], [u[1] - n[1] * .7, v[1] - n[1] * .7], 'under')
@@ -554,15 +568,22 @@ def sides(bx):
                         f_ = min(ar['face'], key=lambda f: abs((m - f['a']) @ f['n']))
                         if f_.get('rail'): R.append((np.array([[*u, zu + .1], [*v, zv + .1], [*v, zv + 1.12], [*u, zu + 1.12]]), [s0, s1], [0, 1.02], 102))
                         continue
-                    t = min(th, h); R.append((np.array([[*u, zu - t], [*v, zv - t], [*v, zv + .16], [*u, zu + .16]]), [s0, s1], [0, t + .16], 100))
+                    t = min(th, h); R.append((np.array([[*u, zu - t], [*v, zv - t], [*v, zv + .16], [*u, zu + .16]]), [s0, s1], [0, t + .16], ek))
                     if h > .9: GD.append((*u, *v, float(zm)))
-                    if h > 1.0:
-                        R.append((np.array([[*u, zu + .1], [*v, zv + .1], [*v, zv + (1. if st else 1.12)], [*u, zu + (1. if st else 1.12)]]), [s0, s1], [0, .9 if st else 1.02], 101 if st else 102))
-                        if st: i = n * -.32; R.append((np.array([[*(u + i), zu], [*(v + i), zv], [*(v + i), zv + 1.], [*(u + i), zu + 1.]]), [s0, s1], [0, .9], 101)); R.append((np.array([[*u, zu + 1.], [*v, zv + 1.], [*(v + i), zv + 1.], [*(u + i), zu + 1.]]), [s0, s1], [0, .32], 101))
+                    if h > 1.0 and bs and not st:                                  # 本物の色と形の欄干
+                        o = bs['base']; i = n * -.16; q0, q1 = u + i, v + i
+                        if o: R.append((np.array([[*u, zu + .1], [*v, zv + .1], [*v, zv + .1 + o], [*u, zu + .1 + o]]), [s0, s1], [0, o], ek)); i = n * -.34; R.append((np.array([[*(v + i), zv], [*(u + i), zu], [*(u + i), zu + .1 + o], [*(v + i), zv + .1 + o]]), [s0, s1], [0, o], ek)); R.append((np.array([[*u, zu + .1 + o], [*v, zv + .1 + o], [*(v + i), zv + .1 + o], [*(u + i), zu + .1 + o]]), [s0, s1], [0, .34], ek))
+                        t0 = .1 + o; t1 = max(t0 + .55, .1 + bs['h']); R.append((np.array([[*q0, zu + t0], [*q1, zv + t0], [*q1, zv + t1], [*q0, zu + t1]]), [s0, s1], [t1 - t0, 0], bs['rail']))
+                    elif h > 1.0:
+                        w1 = bs['rail'] if bs else 101
+                        R.append((np.array([[*u, zu + .1], [*v, zv + .1], [*v, zv + (1. if st else 1.12)], [*u, zu + (1. if st else 1.12)]]), [s0, s1], [0, .9 if st else 1.02], w1 if st else 102))
+                        if st: i = n * -.32; R.append((np.array([[*(u + i), zu], [*(v + i), zv], [*(v + i), zv + 1.], [*(u + i), zu + 1.]]), [s0, s1], [0, .9], w1)); R.append((np.array([[*u, zu + 1.], [*v, zv + 1.], [*(v + i), zv + 1.], [*(u + i), zu + 1.]]), [s0, s1], [.66, .98], w1))
                 s += l
         for V, I in grid_cut(g, bx, 12.5):
             z = _bil(b, V[:, 0], V[:, 1]) - th
-            for t in I: q = V[t]; R.append((np.c_[q, z[t]], None, None, 100))
+            for t in I:
+                q = V[t]
+                if rv is None or not RV.mine(rv, q.mean(0)): R.append((np.c_[q, z[t]], None, None, ek))
     return R, GD
 
 def safe(a):

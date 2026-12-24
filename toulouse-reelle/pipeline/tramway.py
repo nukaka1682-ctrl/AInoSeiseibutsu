@@ -197,6 +197,12 @@ def apply(X, Y, o):
         if D:
             q = np.array(D)[:, :2] + [E0, N0]; o['post'] = [p for p in o['post'] if np.hypot(*(q - p[:2]).T).min() > .55]
             for x, y, z in D: o['item'].append(['dome', round(x + E0, 2), round(y + N0, 2), z, 0])
+    G = near(X, Y, 12)
+    for q in o['lamp']:                                                                         # 線路ぎわの高い灯は、架線の柱に灯が 2 つ付いた形（柱の高さの 7 割の所）
+        if q[6] in (1, 5, 13, 14, 15) or q[3] < 9.3 or not G: continue
+        c = shapely.Point(q[0] - E0, q[1] - N0); g = min((g for g, _ in G), key=lambda g: g.distance(c))
+        if g.distance(c) > 8 or g.length < 2: continue
+        a = g.project(c); u, v = g.interpolate(max(0, a - 2)), g.interpolate(min(g.length, a + 2)); e = np.array([u.y - v.y, v.x - u.x]); e = e / max(np.hypot(*e), 1e-6) * .3; q[4:8] = [round(float(e[0]), 2), round(float(e[1]), 2), 13, 0]; q[8:] = [7]
     if near(X, Y, 20):
         import poles as PO
         P = [(p['x'], p['y'], p['H']) for i in (-250, 0, 250) for j in (-250, 0, 250) for p in PO.load(X + i, Y + j)] + [(q[0] - E0, q[1] - N0, q[3]) for q in o['lamp'] if q[6] != 1 and q[6] != 5] + [(q[0] - E0, q[1] - N0, q[3]) for q in o.get('mast', [])]; o['wire'] = wires(X, Y, P)
