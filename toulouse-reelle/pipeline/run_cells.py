@@ -85,8 +85,8 @@ def step(tag, X, Y, out):
     return ok, round(t)
 
 def first(n, L):
-    """となりの升目からも読まれるので、先に全部作っておく段: 塀と柵、写真で見つける柱、標識、縁石、車止め"""
-    for tag, d, ext in (('fences', 'fen', 'pkl'), ('poles', 'pole', 'json'), ('signs', 'sign', 'pkl'), ('kerbs', 'kerb', 'json'), ('posts', 'post', 'json')):
+    """となりの升目からも読まれるので、先に全部作っておく段: 塀と柵（と、まちがいの塀を外す段）、写真で見つける柱、標識、縁石、車止め"""
+    for tag, d, ext in (('fences', 'fen', 'pkl'), ('fenveto', 'fveto', 'json'), ('poles', 'pole', 'json'), ('signs', 'sign', 'pkl'), ('kerbs', 'kerb', 'json'), ('posts', 'post', 'json')):
         q = [f'{x},{y}' for x, y in L if not os.path.exists(f'{OUT}/{d}/{x}_{y}.{ext}')]
         if q: print(tag, len(q), sh(tag, 0, 0, tag + '.py', n, *q), flush=True)
 

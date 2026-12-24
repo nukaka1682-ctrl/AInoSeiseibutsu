@@ -140,6 +140,19 @@ def nosky(r):
     if f > .6: return None if f > .85 else r
     r = dict(r); r['b'] = [dict(q, cov=cv2.imencode('.png', np.where(K, 0, c).astype(np.uint8))[1].tobytes()) if k == j else q for k, q in enumerate(r['b'])]; r['miss'] = min(1., r['miss'] + (1 - r['miss']) * float(f)); r['sky'] = round(float(f), 3); return r
 
+def tint(ims, covs, bands, zg):
+    """壁そのものの色（窓・店・影を除いた、いちばん広い明るさの所の中央値）。BGR、写っている所が少なければ None"""
+    P = []
+    for im, c, b in zip(ims, covs, bands):
+        w = max(4, int(im.shape[1] / b['D'] * 5)); h = max(2, int((b['zt'] - b['zb']) * 5)); a = cv2.resize(im, (w, h), interpolation=cv2.INTER_AREA).astype(np.float32); z = b['zt'] - (np.arange(h) + .5) / 5; m = (cv2.resize(c, (w, h), interpolation=cv2.INTER_AREA) > 200) & (z[:, None] > zg + 3.2) & (z[:, None] < bands[0]['zt'] - .8); P.append(a[m])
+    P = np.concatenate(P)
+    if len(P) < 60: return None
+    y = P.mean(1); lo, hi = np.percentile(y, [38, 84]); return np.median(P[(y >= lo) & (y <= hi)], axis=0)
+
+def code555(c):
+    """BGR → 壁の種類の番号（負の数 = 色つきの壁）"""
+    b, g, r = [int(np.clip(round(float(v) / 255 * 31), 0, 31)) for v in c]; return -1 - (r << 10 | g << 5 | b)
+
 def to_local(wl):
     """壁の (u, z) → チャートの s へのずれ"""
     return wl['so'] - float(wl['a'] @ wl['d'])
@@ -158,9 +171,16 @@ def cell_walls(X, Y, dens=(48., 28.)):
     q = [(i, r) for i, r in R.items() if r and 'b' in r][::7]; w = [i >= len(C) or abs(cv2.imdecode(np.frombuffer(r['b'][0]['im'], np.uint8), 1).shape[1] / r['b'][0]['D'] - C[i]['len']) > .15 for i, r in q]
     if sum(w) > 2: raise SystemExit(f'fac/{X}_{Y}.pkl: 壁の番号がずれている ({sum(w)}/{len(w)})。tools の refac で合わせ直す')          # 建物の一覧を変えた後に起きる
     i0, j0 = int((X - E0) // TS), int((Y - N0) // TS); own_t = lambda q: (min(i0 + 1, max(i0, int(q[0] // TS))), min(j0 + 1, max(j0, int(q[1] // TS))))   # 升目をはみ出す建物の壁も、持ち主の升目のタイルに入れる
-    LQ = {i for i, c in enumerate(C) if lowq(B[c['b']], [W[k] for k in c['walls']]) or (B[c['b']]['rec'].get('attr') or {}).get('quay') and R.get(i) and R[i].get('zg') is not None and c['z1'] - float(np.median(R[i]['zg'])) < 1.7}
+    fine = lambda r: bool(r) and 'b' in r and r['miss'] < .25 and r['q'] > .55                       # 写真がはっきり合っている低い壁は、写真のまま使う
+    LQ = {i for i, c in enumerate(C) if not fine(R.get(i)) and (lowq(B[c['b']], [W[k] for k in c['walls']]) or (B[c['b']]['rec'].get('attr') or {}).get('quay') and R.get(i) and R[i].get('zg') is not None and c['z1'] - float(np.median(R[i]['zg'])) < 1.7)}
     for i in LQ:
         for k in C[i]['walls']: W[k]['lq'] = True
+    LC = [(*F.chart_points(C[i], np.array([C[i]['len'] / 2]), np.array([0.]))[0][0, :2], C[i]['area'], v) for i in LQ for v in [lowtint(R.get(i))] if v is not None]
+    for i in LQ:                                                             # 胸壁の色: まわり 45 m の、同じ種類の壁の写真の色（面積で重みづけした中央値）
+        m = F.chart_points(C[i], np.array([C[i]['len'] / 2]), np.array([0.]))[0][0, :2]; q = [v for v in LC if math.hypot(v[0] - m[0], v[1] - m[1]) < 45]
+        if q:
+            w_ = np.array([v[2] / (8 + math.hypot(v[0] - m[0], v[1] - m[1])) for v in q]); K = np.array([v[3] for v in q]); o = np.argsort(K, 0); col = [float(K[o[:, j], j][np.searchsorted(np.cumsum(w_[o[:, j]]), w_.sum() / 2)]) for j in range(3)]
+            for k in C[i]['walls']: W[k]['lc'] = col
     HB = {i for i, b in enumerate(B) if CAP.hit(b['rec'])}
     for w in W: w['own'] = w['own'] and w['b'] not in HB
     for i in HB: B[i]['hit'] = True
@@ -185,12 +205,12 @@ def cell_walls(X, Y, dens=(48., 28.)):
                 if best is None or v < best[0]: best = (v, d)
             if best: bor[i] = best[1]; (ext.setdefault(t, set()).add(best[1][1]) if best[1][0] != t else None)
     byi = {i: (c, r) for L in tiles.values() for i, c, r in L}
-    import far as FL, signs as SI; out = {}; fr_ = []; SGN = SI.load(X, Y)
+    import far as FL, signs as SI; out = {}; fr_ = []; later = []; tn = []; SGN = SI.load(X, Y)
     for t in set(tiles) | set(nr) | {own_t((q['x'], q['y'])) for q in SGN}:
         O = np.array([t[0] * TS, t[1] * TS]); P = []; gen = Geo(); own = {}
         for i, c, r, mine in [(*q, True) for q in tiles.get(t, [])] + [(i, *byi[i], False) for i in sorted(ext.get(t, ()))]:
             if r is None: continue
-            covs = [cv2.imdecode(np.frombuffer(b['cov'], np.uint8), 0) for b in r['b']]; ims = toned(r); ims, fr = complete(ims, covs, r['b'], r['zg']); own[i] = q = dict(c=c, r=r, P=[], fr=fr, zg=float(np.median(r['zg'])), mine=mine, fim=FL.small(ims, r['b'], c['len'])); (fr_.append((t, c, q['fim'])) if mine else None)
+            covs = [cv2.imdecode(np.frombuffer(b['cov'], np.uint8), 0) for b in r['b']]; ims = toned(r); tc = tint(ims, covs, r['b'], float(np.median(r['zg']))) if mine else None; tn.append((c['b'], *mid[i], c['area'], tc)) if tc is not None and 'cut' not in B[c['b']] else None; ims, fr = complete(ims, covs, r['b'], r['zg']); own[i] = q = dict(c=c, r=r, P=[], fr=fr, zg=float(np.median(r['zg'])), mine=mine, fim=FL.small(ims, r['b'], c['len'])); (fr_.append((t, c, q['fim'])) if mine else None)
             for b, im in zip(r['b'], ims):
                 D = min(b['D'], (dens[0] if b['D'] > 40 else dens[1]) if mine else 20.); wpx, hpx = int(round(c['len'] * D)), max(4, int(round((b['zt'] - b['zb']) * D))); mx = SH - 2 * PAD; k = max(1, math.ceil(wpx / mx)); e = np.linspace(0, c['len'], k + 1)
                 if D < b['D']: im = cv2.resize(im, (max(4, wpx), hpx), interpolation=cv2.INTER_AREA)
@@ -223,8 +243,8 @@ def cell_walls(X, Y, dens=(48., 28.)):
             if r is not None: continue
             zg = c['z0']; ht = c['z1'] - zg; m = mid[i]; best = bor.get(i)
             if best is None or best[1] not in own:
-                for wi in c['walls']: generic(gen, W[wi], O, B, c['base'])
-                if i not in RL: fr_.append((t, c, FL.STYLE(bkey(B, c['b']))))
+                later += [(gen, W[wi], O, c['base']) for wi in c['walls']]
+                if i not in RL: later.append((len(fr_), c['b'], mid[i])); fr_.append((t, c, None))
                 continue
             q, hd = own[best[1]], best[2]; Ld = q['c']['len'] - .1; kz = hd / ht; rnd = np.random.default_rng(int(abs(m[0] * 7 + m[1] * 13)) % 9999); o0 = rnd.uniform(0, max(0, Ld - c['len'])) if c['len'] < Ld else 0.; nk = int(math.ceil((c['len'] + o0) / Ld)); fr_.append((t, c, FL.lend(q['fim'], Ld, o0, c['len'], q['zg'], zg, kz)))
             for wi in c['walls']:
@@ -235,9 +255,26 @@ def cell_walls(X, Y, dens=(48., 28.)):
                     f = (lambda s, k=k: (k + 1) * Ld - o0 - s + .05) if fl else (lambda s, k=k: s - k * Ld + o0 + .05); inv = (lambda s, k=k: (k + 1) * Ld - o0 - (s - .05)) if fl else (lambda s, k=k: s - .05 + k * Ld - o0); a = shapely.transform(a, lambda V: np.c_[f(V[:, 0]), q['zg'] + (V[:, 1] - zg) * kz])
                     def back(V, wl=wl, inv=inv): s = inv(V[:, :1]); return np.c_[wl['a'] + wl['d'] * (s - wl['so']), zg + (V[:, 1:] - q['zg']) / kz]
                     back.flip = fl; put(q, a if a.is_valid else a.buffer(0), back)
-        for w in nr.get(t, []): generic(gen, w, O, B, False)
+        later += [(gen, w, O, False) for w in nr.get(t, [])]
         out[t] = dict(sheets=sheets, w=[g.out(dict(p=3, u=2)) for g in geo], g=gen, n=(sum(q['mine'] for q in own.values()), len(tiles.get(t, []))))
+    TN = np.array([[q[1], q[2], q[3], *q[4]] for q in tn]).reshape(-1, 6); tb = np.array([q[0] for q in tn], int)      # 写真のない壁の色: 同じ建物の壁の色 → 30 m 以内の近い壁の色 → 街によくある色
+    def hue(b, m):
+        k = np.flatnonzero(tb == b)
+        if len(k): return (TN[k, 3:] * TN[k, 2:3]).sum(0) / TN[k, 2].sum()
+        if not len(tb): return None
+        d = np.hypot(TN[:, 0] - m[0], TN[:, 1] - m[1]); j = int(np.argmin(d)); return TN[j, 3:] if d[j] < 30 else None
+    for q in later:
+        if isinstance(q[0], int): h = hue(q[1], q[2]); fr_[q[0]] = (*fr_[q[0]][:2], FL.STYLE(bkey(B, q[1])) if h is None else tuple(float(v) / 255 for v in h[::-1]))
+        else: generic(q[0], q[1], q[2], B, q[3], hue(q[1]['b'], q[1]['q'][0][:, :2].mean(0)))
     FL.collect(X, Y, fr_, W, nr); return out, B, W, C
+
+def lowtint(r):
+    """低い胸壁の写真から、上の笠石を除いた壁の色（B, G, R）。草の緑や暗すぎる絵は使わない"""
+    if not r or 'b' not in r or r['miss'] > .75: return None
+    P = []
+    for b in r['b']:
+        c = cv2.imdecode(np.frombuffer(b['cov'], np.uint8), 0); a = cv2.resize(cv2.imdecode(np.frombuffer(b['im'], np.uint8), 1), (c.shape[1], c.shape[0]), interpolation=cv2.INTER_AREA).astype(np.float32); z = b['zt'] - (np.arange(c.shape[0]) + .5) / c.shape[0] * (b['zt'] - b['zb']); m = (c > 127) & (z > r['zg'].min() + .15 if hasattr(r['zg'], 'min') else z > np.min(r['zg']) + .15)[:, None] & (z < r['b'][0]['zt'] - .45)[:, None]; m &= ~((a[..., 1] > 1.03 * a[..., 2] + 2) & (a[..., 1] > 1.12 * a[..., 0] + 4)) & (a.mean(-1) > 32); P.append(a[m])
+    P = np.concatenate(P); return np.median(P, 0) if len(P) > 60 else None
 
 def lowq(b, ws):
     """川べりの低い胸壁（歩道側の面も）。手前の人・車・ベンチが写り込みやすいので、写真でなく、れんがと石の模様にする"""
@@ -247,10 +284,10 @@ def lowq(b, ws):
 
 BR = sg.LineString([(-272, 10), (60, 87)])                                  # ポン・ヌフの中心の線（両はしの坂まで）
 bkey = lambda B, i: int(abs(hash((round(float(B[i]['poly'].centroid.x)), round(float(B[i]['poly'].centroid.y)))))) % 97
-def generic(gen, w, O, B, base):
+def generic(gen, w, O, B, base, col=None):
     """写真のない壁: 位置 + (横 m, 高さ m) + 種類"""
-    b = B[w['b']]; zg = b['rec']['zg']; k = bkey(B, w['b']); at = b['rec'].get('attr') or {}; rail = CH.rail(b); zb = at.get('zb')      # rail: 柵。zb = 足元の高さ（下が壁の時）。None なら低い土台を付ける
-    if w.get('lq') or lowq(b, [w]): k = 105 if BR.distance(sg.Point(w['q'][0][:, :2].mean(0))) < 14 else 101; zg = w['vis'].bounds[3] - .95 if not w['vis'].is_empty else zg        # ポン・ヌフのたもとの胸壁は石
+    b = B[w['b']]; zg = b['rec']['zg']; k = bkey(B, w['b']); at = b['rec'].get('attr') or {}; rail = CH.rail(b); zb = at.get('zb'); k = k if col is None else code555(col)      # rail: 柵。zb = 足元の高さ（下が壁の時）。None なら低い土台を付ける
+    if w.get('lq') or lowq(b, [w]): k = 105 if BR.distance(sg.Point(w['q'][0][:, :2].mean(0))) < 14 else 101 if w.get('lc') is None else 2000 + (int(w['lc'][2]) >> 3 << 9 | int(w['lc'][1]) >> 3 << 4 | int(w['lc'][0]) >> 4); zg = w['vis'].bounds[3] - .95 if not w['vis'].is_empty else zg        # ポン・ヌフのたもとの胸壁は石
     for q in polys(w['vis']):
         if q.area < .02: continue
         if rail:                                                                               # 上の線からの深さを渡す

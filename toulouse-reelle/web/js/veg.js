@@ -31,8 +31,8 @@ function atlas() {
 }
 const VCARD = /* glsl */`in vec3 position; in vec4 aP, aN, aC; uniform float uN, uLod, uTime; uniform vec3 uCam; out vec2 vU; flat out float vK;
 float h11(float p) { p = fract(p * .1031); p *= p + 33.33; p *= p + p; return fract(p); }
-// 距離に応じて、残す割合 f を決める。残ったものは、その分だけ大きくする
-bool card(vec3 c, out float s) { float d = distance(c, uCam), f = clamp(uLod / d, .012, 1.); f = pow(f, 1.45); float q = float(gl_InstanceID) / uN; s = aP.w * .01 * pow(f, -.42) * smoothstep(f, f * .88 - .0001, q); return q < f; }
+// 距離に応じて、残す割合 f を決める。残ったものは、その分だけ大きくする。目の前の房は、画面をふさぐので縮める
+bool card(vec3 c, out float s) { float d = distance(c, uCam), f = clamp(uLod / d, .012, 1.); f = pow(f, 1.45); float q = float(gl_InstanceID) / uN; s = aP.w * .01 * pow(f, -.42) * smoothstep(f, f * .88 - .0001, q) * smoothstep(.7, 2.6, d); return q < f && d > .7; }
 void uvk(vec2 p, float id) { float k = aC.w, v = h11(id * 1.7) < .5 ? 0. : 2.; vK = k; if (k > 7.5) { k = 6.; v = 2.; } else if (k > 5.5 && k < 6.5) v = 0.; vec2 q = p + .5; if (h11(id * 3.1) < .5) q.x = 1. - q.x; vU = (vec2(mod(k, 4.), floor(k / 4.) + v) + q * .985 + .0075) / 4.; }`;
 export class Veg {
   constructor(city, scene, shadows, o = {}) {

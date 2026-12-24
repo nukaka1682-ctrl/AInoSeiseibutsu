@@ -23,7 +23,7 @@ def load_cells(X, Y, m=1, fen=True):
             p = f'{OUT}/fen/{X + 250 * i}_{Y + 250 * j}.pkl'                      # 敷地の塀・柵（fences.py）
             if fen and os.path.exists(p):
                 for k, r in enumerate(pickle.load(open(p, 'rb'))['rec']): r['key'] = (X + 250 * i, Y + 250 * j, 'f', k); r['own'] = (i == 0 and j == 0); R.append(r)
-    import ruin as RU, decks as DK, ghosts as GH, newer as NW, scaff as SF; return [r for r in R if not RU.hit(r) and not DK.hit(r) and not GH.hit(r) and not SF.hit(r) and not NW.fix(r)]
+    import ruin as RU, decks as DK, ghosts as GH, newer as NW, scaff as SF, notches as NT, fenveto as FV, festival as FS; return [q for r in R if not FV.hit(r) and not FS.hit(r) and not RU.hit(r) and not DK.hit(r) and not GH.hit(r) and not SF.hit(r) and not NW.fix(r) for q in NT.swap(r)]
 
 def rail(b):
     """向こうが透ける柵か（写真を貼らず、棒で描く）"""
@@ -44,7 +44,7 @@ def new_box(r):
     p = shapely.from_wkb(r['poly']); h = r.get('h') or 0
     if h < 2.0 or r['attr'].get('st') == 'En projet': return None
     z0 = r['zmin'] - 1.0; z1 = r['zg'] + h; O = np.array([E0, N0]); M = []
-    rg = [np.array(q.coords)[:-1] - O for q in [p.exterior] + list(p.interiors)]
+    rg = [np.array(q.coords)[:-1] - O for g in getattr(p, 'geoms', [p]) for q in [g.exterior] + list(g.interiors)]
     M.append([np.c_[q, np.full(len(q), z1)] for q in rg])
     for q in rg:
         for a, b in zip(q, np.roll(q, -1, 0)): M.append([np.array([[*a, z0], [*b, z0], [*b, z1], [*a, z1]])])
@@ -97,7 +97,7 @@ def build(X, Y):
         if w['own'] and not w['vis'].is_empty and w['vis'].area > .02: byb.setdefault(w['b'], []).append(i)
     for bi, ii in byb.items():
         p = B[bi]['poly']; zg = B[bi]['rec']['zg']
-        rings = [np.array(r.coords)[:-1] for r in [p.exterior] + list(p.interiors)]
+        rings = [np.array(r.coords)[:-1] for g in getattr(p, 'geoms', [p]) for r in [g.exterior] + list(g.interiors)]
         L = [sg.LinearRing(r) for r in rings]
         for i in ii:
             w = walls[i]; q = w['q'][0][:, :2]; m = q.mean(0); a, b = q[np.argmin(q @ w['d'])], q[np.argmax(q @ w['d'])]; w['ring'] = -1

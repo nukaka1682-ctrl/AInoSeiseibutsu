@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from multiprocessing import Pool
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
-import panolib as PL, facades as F, facades_run as FR, sun, tone as T, fetch_ortho as FO
+import panolib as PL, facades as F, facades_run as FR, sun, tone as T, fetch_ortho as FO, festival as FS
 import pack as PK
 cv2.setNumThreads(1)
 GD = OUT + '/gnd'; RL = .25; NH = 4096; RH = 250 / NH; MG = 16; N = int((250 + 2 * MG) / RL); GH = int(round(MG / RH)); NF = NH + 2 * GH
@@ -233,6 +233,7 @@ def aerial(kind, X, Y, S):
     """航空写真 1 種類。L: 対数の絵、Lc: 影を直した絵、m: 影の濃さ、can: 木、near: 建物のそば、細かい計算用の A, S, rho, d"""
     a = PK.ortho_tile(X - MG, Y - MG, X + 250 + MG, Y + 250 + MG, N, kind); have = (a.max(-1) > 0).astype(np.float32); L = np.log(a.astype(np.float32) + 6)
     if kind == 'hr': L = h2p(L)
+    if kind == 'hr' and FS.near(X, Y): have[FS.mask(X, Y, MG, RL, N)] = 0                        # 音楽祭のテントが写っている所は、ふだんの公園が写った古い写真だけを使う
     az, el, D = sun.best(kind, X, Y); dt = S['crop'](sun.shadow(S['top'], S['g'], az, el, .5)); db = S['crop'](sun.shadow(S['tb'], S['g'], az, el, .5)); dt, db = np.maximum(dt, -9), np.maximum(db, -9)
     cv = S['hv']; ex = (2 * a[..., 1].astype(np.float32) - a[..., 0] - a[..., 2]); gr = gb((ex > 14).astype(np.float32), 1.5) > .5; can = cv2.dilate((cv > 1.8).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0; can |= gr & (cv2.dilate((cv > 1.5).astype(np.uint8), cv2.getStructuringElement(2, (17, 17))) > 0)
     ft = S['ft'] > 0; fe = cv2.dilate(S['ft'], cv2.getStructuringElement(2, (9, 9))) > 0; rb = 3.0 if kind == 'hr' else .5; hn = cv2.dilate(S['hb'], cv2.getStructuringElement(2, (int(2 * rb / RL) | 1,) * 2)); near = np.clip((hn - 2.5) / 3, 0, 1) if kind == 'hr' else fe.astype(np.float32)

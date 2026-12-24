@@ -131,6 +131,8 @@ def check(X, Y, out, cl, dbg=None):
                 lo = h < 2.6; f = lo.mean(); hb = float(np.percentile(h, 4)); keep = round(max(2.3, min(hb - .9, 3.2)), 2) if f < .10 else 1
             if dbg is not None: dbg.append(('tree', q[1], q[2], top, len(P), q[0], at(q[1], q[2]), round(m, 2), len(a), keep))
         T.append(keep)
+    import festival as FS
+    for i in FS.tree(X, Y, J): T[i] = 0
     out['tree'] = T; K = []; Q = []
     for c in out['car']:
         x, y, z, a, l, w, hm = c[:7]; e = np.radians(a); u, v, k = [g.ravel() for g in np.meshgrid(np.linspace(-.42, .42, 7) * l, np.linspace(-.42, .42, 4) * w, [.35, .75, 1.15])]; P = np.stack([x + u * np.cos(e) - v * np.sin(e), y + u * np.sin(e) + v * np.cos(e), z + k], -1); r_ = V.ask(P - O, rmax=22., rmin=2.); s = [t[2][CAR].sum() for t in r_ if t[2][11:13].sum() < .4]; dy = {}

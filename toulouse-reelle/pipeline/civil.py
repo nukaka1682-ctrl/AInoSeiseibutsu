@@ -8,7 +8,7 @@ from common import *
 import shapely, shapely.geometry as sg, shapely.affinity
 from shapely.strtree import STRtree
 from scipy.ndimage import distance_transform_edt
-CD = OUT + '/civ'; O = np.array([E0, N0])
+CD = OUT + '/' + os.environ.get('CIV', 'civ'); O = np.array([E0, N0])
 
 def vec(name):
     d = json.load(open(f'{RAW}/vec/{name}.json')); return d if isinstance(d, list) else d['features']
@@ -193,6 +193,44 @@ def walls(X, Y, foot, T0=250):
         R.append(dict(P=V - O, s=s.length, t=t, zu=zu - H0, zl=zl - H0, ph=round(ph, 2), water=wt))
     return R
 
+def refine(w):
+    """壁の線を、点群に写った段のふち（低い側から見て、はじめて高くなる所）に合わせる。まっすぐな区間ごとに、両端のずれを測る"""
+    P = w['P']; n = len(P) - 1; d = np.diff(P, axis=0); l = np.hypot(*d.T); L = np.r_[0, np.cumsum(l)]; lo, hi = np.floor(P.min(0) - 4) + O, np.ceil(P.max(0) + 4) + O; a = (int(lo[0]), int(lo[1]), int(hi[0]), int(hi[1]))
+    f = lambda k: np.nan_to_num(ras_window(k, *a) - H0, nan=-1e3); g = f('gnd').repeat(2, 0).repeat(2, 1); T = np.maximum(np.maximum(f('oth'), f('bld'))[:g.shape[0], :g.shape[1]], g); D = np.arange(-2.2, 2.3, .125); of = np.full((n, 2), np.nan); e = d / np.maximum(l, 1e-9)[:, None]; nn = np.c_[-e[:, 1], e[:, 0]]
+    for i in range(n):
+        if l[i] < 1.5: continue
+        s = np.arange(.3, l[i] - .2, .25); q = P[i] + s[:, None] * e[i]; zu, zl = prof(w, L[i] + s); H = samp(T, *(np.moveaxis(q[:, None] + nn[i] * D[None, :, None], -1, 0) + O[:, None, None]), a, .25); up = H > (zl + (zu - zl) * .6)[:, None]; r = np.full(len(s), np.nan)
+        for j in range(len(s)):
+            c = [b for b in range(1, len(D) - 3) if up[j, b] and up[j, b:b + 3].sum() > 1 and not up[j, max(0, b - 4):b].any()]
+            if c: r[j] = D[min(c, key=lambda b: abs(D[b]))] + .06                                       # 0.25 m の升目のいちばん高い点を見ているので、ふちは少し外に出る
+        v = np.isfinite(r)
+        if v.mean() < .5 or np.median(np.abs(r[v] - np.median(r[v]))) > .3 or abs(np.median(r[v])) > 1.7: continue
+        m = np.median(r[v]); of[i] = m
+        if l[i] > 5:                                                         # 長い壁は、少し斜めのこともある
+            h = s < l[i] / 2; h1, h2 = r[v & h], r[v & ~h]
+            if min(len(h1) / max(h.sum(), 1), len(h2) / max((~h).sum(), 1)) > .5:
+                a1, a2 = np.median(h1), np.median(h2)
+                if abs(a2 - a1) < .8: of[i] = a1 - (a2 - a1) / 2, a2 + (a2 - a1) / 2
+    for i in range(n):                                                       # 測れない区間は、ほぼまっすぐ続く隣のずれを使う
+        if np.isnan(of[i, 0]): k = [j for j in (i - 1, i + 1) if 0 <= j < n and np.isfinite(of[j, 0]) and e[i] @ e[j] > .9 and l[j] >= 1.5]; w_ = [of[j, 1 if j < i else 0] for j in k]; of[i] = (np.nan, np.nan) if not k else (np.mean(w_),) * 2
+    of = np.nan_to_num(of); A, B = P[:-1] + nn * of[:, :1], P[1:] + nn * of[:, 1:]; Q = [A[0]]
+    for i in range(n - 1):                                                   # 角 = 隣りあう線の交点
+        u, v = B[i] - A[i], B[i + 1] - A[i + 1]; t = u[0] * v[1] - u[1] * v[0]; m = (B[i] + A[i + 1]) / 2
+        if abs(t) > .15 * max(np.hypot(*u) * np.hypot(*v), 1e-9): k = A[i + 1] - A[i]; x = A[i] + u * (k[0] * v[1] - k[1] * v[0]) / t; m = x if np.hypot(*(x - P[i + 1])) < 2.6 else m
+        Q.append(m)
+    Q = np.array(Q + [B[-1]]); L2 = np.hypot(*np.diff(Q, axis=0).T).sum(); return dict(w, P=Q, s=float(L2), t=w['t'] * L2 / max(L[-1], 1e-6)) if sg.LineString(Q).is_simple else w
+
+# 段差が低くて（または途中に階段があって）見つからない壁を、航空写真と点群を見て手で足す: 線（左が上の段）, 上の高さ, 下の高さ, 胸壁の高さ
+HAND = [([(795.75, 134.95), (784.55, 126.75)], 15.65, 14.12, .92), ([(783.0, 124.05), (785.15, 118.65)], 15.65, 14.42, .92)]                          # サンテティエンヌ広場の石垣（すみの泉の両わき）
+OUTW = [(784.6, 125.8, 791.5, 130.7)]                                          # 手で直したので使わない壁（両はしの点）
+def hand(X, Y):
+    o = []
+    for P, zu, zl, ph in HAND:
+        P = np.array(P); m = P.mean(0) + O
+        if X <= m[0] < X + 250 and Y <= m[1] < Y + 250: s = float(np.hypot(*np.diff(P, axis=0).T).sum()); n = max(2, int(math.ceil(s))); o.append(refine(dict(P=P, s=s, t=(np.arange(n) + .5) / n * s, zu=np.full(n, zu), zl=np.full(n, zl), ph=ph, water=False)))
+    return o
+def handed(w): a, b = w['P'][0], w['P'][-1]; return any(np.hypot(*(p - q[:2])) < 1.5 and np.hypot(*(r - q[2:])) < 1.5 for q in OUTW for p, r in ((a, b), (b, a)))
+
 def dedupe(R):
     """重なってたどられた壁は、高い方だけ残す"""
     R = sorted(R, key=lambda w: -float(np.median(w['zu'] - w['zl'])) * w['s']); K = []
@@ -362,8 +400,8 @@ def open_up(W, C):
 def cell(a):
     """升目 1 つ分の壁を作って保存"""
     import buildings as BL
-    X, Y = a; f = f'{CD}/{X}_{Y}.pkl'; t0 = time.time(); os.makedirs(CD, exist_ok=True); FP = BL._fp(); ft = [FP['p'][k].buffer(.4) for k in FP['tree'].query(sg.box(X - 40, Y - 40, X + 290, Y + 290))]; W = meet(dedupe(walls(X, Y, ft)), [b['poly'] for b in all_bridges() if b['clear'] >= .8 and b['poly'].intersects(sg.box(X - 40, Y - 40, X + 290, Y + 290))]); bx = sg.box(X - E0, Y - N0, X - E0 + 250, Y - N0 + 250); W = [q for w in W for q in clip(w, bx)]; bs = [b['poly'] for b in all_bridges() if b['poly'].intersects(sg.box(X, Y, X + 250, Y + 250))]
-    W = [w for w in W if not any(sg.LineString(w['P'] + O).within(b.buffer(-.8)) for b in bs)]; import pontneuf as PN, arches as AR; W = open_up(W, AR.cuts()); pickle.dump(dict(walls=W, rec=[r for w in W for r in record(w)] + PN.records().get((X, Y), []) + AR.records().get((X, Y), [])), open(f, 'wb')); return X, Y, len(W), round(sum(w['s'] for w in W)), 'm', round(time.time() - t0, 1), 's'
+    X, Y = a; f = f'{CD}/{X}_{Y}.pkl'; t0 = time.time(); os.makedirs(CD, exist_ok=True); FP = BL._fp(); ft = [FP['p'][k].buffer(.4) for k in FP['tree'].query(sg.box(X - 40, Y - 40, X + 290, Y + 290))]; W = meet([refine(w) for w in dedupe(walls(X, Y, ft)) if not handed(w)], [b['poly'] for b in all_bridges() if b['clear'] >= .8 and b['poly'].intersects(sg.box(X - 40, Y - 40, X + 290, Y + 290))]); bx = sg.box(X - E0, Y - N0, X - E0 + 250, Y - N0 + 250); W = [q for w in W for q in clip(w, bx)]; bs = [b['poly'] for b in all_bridges() if b['poly'].intersects(sg.box(X, Y, X + 250, Y + 250))]
+    W = [w for w in W if not any(sg.LineString(w['P'] + O).within(b.buffer(-.8)) for b in bs)]; W += hand(X, Y); import pontneuf as PN, arches as AR; W = open_up(W, AR.cuts()); pickle.dump(dict(walls=W, rec=[r for w in W for r in record(w)] + PN.records().get((X, Y), []) + AR.records().get((X, Y), [])), open(f, 'wb')); return X, Y, len(W), round(sum(w['s'] for w in W)), 'm', round(time.time() - t0, 1), 's'
 
 _CC = {}
 def load(X, Y):

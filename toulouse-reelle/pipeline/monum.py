@@ -162,6 +162,16 @@ def stele(k): k.box(.95, .42, -.3, 2.72, 'pink', rot=18, top=.48)
 def buste(k): k.steps([(.36, .18), (.27, .24), (.24, 1.42), (.30, 1.48), (.30, 1.56)], 'lime', 4); k.put(Sculpt(.03).ell((0, 0, .12), (.25, .16, .20)).cone((0, 0, .25), (0, .02, .40), .08, .07).ell((0, .03, .50), (.10, .12, .145)).cone((0, 0, 0), (0, 0, -.06), .13, .10), 'marble', .02, 700, (0, 0, 1.60))
 
 # ---- カピトール広場の地下駐車場: 坂を囲む角の丸い石の台と、階段の柵（capitole.py の RAMPS / STAIRS と同じ座標）
+def murfont(k):
+    """サンテティエンヌ広場の石垣のすみの泉: れんがの壁のくぼみ、多角形の水盤、石の吐水口、南へ続く石のベンチ。x = 壁の線（北東）、y = 広場の側"""
+    C, th = np.array(MURF[:2]), math.radians(59.6); loc = lambda E, N: (np.array([E, N]) - C) @ np.array([[math.cos(th), -math.sin(th)], [math.sin(th), math.cos(th)]])
+    q = dict(at=(0, .57, 0), a0=203.6, a1=336.4); k.lathe([(1.97, .9), (1.97, 2.10), (1.42, 2.10), (1.42, -.3)], 'brick', 18, **q); k.lathe([(2.0, 2.08), (2.0, 2.45), (1.39, 2.45), (1.39, 2.08)], 'grey', 18, **q)
+    p = [(-1.62, -.05), (-1.34, .46), (-.62, .80), (.46, .74), (1.04, .50), (1.42, -.05)]; ribbon(k, p, .36, -.3, .52, 'brick'); ribbon(k, p, .42, .50, .65, 'grey', .47, .03)
+    t = np.radians(np.linspace(203.6, 336.4, 15)); V = np.r_[np.c_[1.44 * np.cos(t), .57 + 1.44 * np.sin(t)], [[0, .05]]]; k.add(np.c_[V, np.full(len(V), .465)], [(i, i + 1, len(V) - 1) for i in range(14)] + [(14, 0, 15)], 'water')
+    k.box(.70, .20, 1.44, 1.62, 'grey', at=(0, -.76)); k.box(.15, .26, .96, 1.36, 'grey', at=(-.19, -.74)); k.box(.15, .26, .96, 1.36, 'grey', at=(.19, -.74)); k.box(.24, .06, .98, 1.30, 'trou', at=(0, -.82)); k.box(.46, .24, 1.28, 1.40, 'grey', at=(0, -.74))
+    a, b = np.array([785.05, 118.9]), np.array([783.0, 124.05]); w = np.array([-.929, -.370]) * .50; g = [tuple(loc(*(a + (b - a) * f + w))) for f in np.linspace(0, 1, 5)]; ribbon(k, g, .5, -.3, .40, 'brick'); ribbon(k, g, .52, .39, .53, 'grey', None, .03)
+    M = rotz(59.6); k.V = [v @ M.T for v in k.V]
+MURF = (783.70, 125.22, 14.16)
 def outw(V, I, m):
     """三角形を外向きにそろえる（m 個ずつの頂点が 1 つの断面。となり合う 2 断面の中心から見て外へ）"""
     V = np.asarray(V, float); I = np.asarray(I, int); j = I.min(1) // m; j = np.minimum(j, len(V) // m - 2); c = V.reshape(-1, m, 3).mean(1); c = (c[j] + c[j + 1]) / 2; T = V[I]; n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]); f = (n * (T.mean(1) - c)).sum(1) < 0; I[f] = I[f][:, ::-1]; return I
@@ -223,7 +233,7 @@ def escalier1(k): escalier(k, 1)
 def cap_places():
     import capitole as CP; o = [('rampe', *CP.xy(4.2, -48.), 0., 0)]
     for i, q in enumerate(CP.STAIRS): o.append((f'escalier{i}', *CP.xy((q[0] + q[1]) / 2, (q[2] + q[3]) / 2), 0., 0))
-    return o
+    o.append(('murfont', *MURF, 1.0)); return o
 
 # 名前: 形, 東, 北, 足もとを測る半径, 当たりの半径（0 = なし）, 向き
 M = [('trinite', 337.3, 90.55, 5.6, 5.0), ('olivier', -432.72, -57.68, 4.8, 4.4), ('rouaix', 452.25, 48.18, 2.0, 1.55), ('scarbes', 720.8, -75.45, 2.0, 1.63), ('griffoul', 745.8, 92.3, 2.4, 1.95), ('dupuy', 1117.3, 108.8, 6.2, 5.0), ('jeanne', 504.3, 1073.95, 4.0, 1.9), ('goudouli', 614.7, 654.9, 6.2, 5.4),
