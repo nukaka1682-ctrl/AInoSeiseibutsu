@@ -71,8 +71,24 @@ def trace(R, TH, zl, zh, bad, x0, y1, S=S):
     for c in L:
         p = np.c_[x0 + (X[c] + .5) * S, y1 - (Y[c] + .5) * S, zl[I[c], J[c]], zh[I[c], J[c]]]; d = np.r_[0, np.cumsum(np.hypot(*np.diff(p[:, :2], axis=0).T))]
         if d[-1] < 1.6 or np.median(r[c]) < .05: continue
-        u = np.arange(0, d[-1] + .1, .2); q = np.stack([np.interp(u, d, p[:, k]) for k in range(4)], 1); q[:, :2] = gaussian_filter1d(q[:, :2], 2.2, axis=0, mode='nearest'); q[:, 2:] = gaussian_filter1d(q[:, 2:], 5., axis=0, mode='nearest'); out.append(q)
+        u = np.arange(0, d[-1] + .1, .2); q = np.stack([np.interp(u, d, p[:, k]) for k in range(4)], 1); q[:, :2] = fair(gaussian_filter1d(q[:, :2], 1.2, axis=0, mode='nearest'), 2.6, .16); q[:, 2:] = gaussian_filter1d(q[:, 2:], 5., axis=0, mode='nearest'); out.append(q)
     return out
+
+def fair(p, L=3., tol=.22, h=.2):
+    """等間隔（h m）の点の列を、直線と円弧のつながりに近い、波打ちのない線にする: 曲がり具合の変わり方（3 階の差）をおさえる。波長 L m より細かい揺れが消える。
+    もとの線から tol m より離れる所（ほんとうの角）では、おさえ方をゆるめる"""
+    from scipy.linalg import solveh_banded
+    n = len(p)
+    if n < 6: return p
+    lam = (L / (2 * math.pi * h)) ** 6; v = np.ones(n - 3); d = np.array([-1., 3., -3., 1.]); x = p
+    for _ in range(4):
+        A = np.zeros((4, n)); A[0] = 1.
+        for i in range(4):
+            for j in range(i, 4): A[j - i, i:i + n - 3] += lam * v * d[i] * d[j]
+        x = solveh_banded(A, p, lower=True); r = np.hypot(*(x - p)[:, :2].T); m = np.array([r[max(0, i - 3):i + 7].max() for i in range(n - 3)]); w = 1 / (1 + (m / tol) ** 6)
+        if np.abs(w - v).max() < .05: break
+        v = np.minimum(v, np.maximum(w, 1e-4))
+    return x
 
 def join(L, X, Y, t, S=S):
     """車などで切れた線を、向きがそろっている時だけつなぐ（すき間 3 m まで）"""
@@ -149,7 +165,7 @@ def photo_lines(X, Y, G, L):
             for i in range(M - 1, -1, -1): path[i] = k; k = k + B[i][k] if i else k
             g = K[path]; I = np.arange(M); u = gaussian_filter1d(U[g], 2., mode='nearest'); q = q + N * u[:, None]; far = np.abs(h[I, g] - l[I, g]).max(-1); wt = uniform(sp[I, g], 11), uniform(gr[I, g], 11), uniform(far, 11); good = ((wt[0] > .045) | (wt[1] > .075) & (wt[2] > .06)) & (sc[I, path] > -.5); good = uniform(good.astype(float), 9) > .5; e2 = np.flatnonzero(np.diff(np.r_[0, good.astype(np.int8), 0]))
             for a_, b_ in zip(e2[::2], e2[1::2]):
-                if (b_ - a_) * .2 >= 2.4: o.append(q[a_:b_])
+                if (b_ - a_) * .2 >= 2.4: o.append(fair(q[a_:b_], 4.6, .26))
     return o
 
 def foot(X, Y, n):
