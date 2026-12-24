@@ -7,7 +7,8 @@ import numpy as np, shapely, shapely.affinity
 from common import *
 GJ = OUT + '/ghosts.json'; _D = None; _E = {}
 # 航空写真を見て、いまは無いと分かった物（道の上のトラック・工事の機械・木の固まり・標識の門）: 箱の真ん中（原点からの m）
-GONE = [(-360.6, 567.3), (1945.4, 110.1), (-729.1, 1187.8), (644.2, 882.2), (-196.4, -2255), (-41.8, 334.9), (351.6, -244.5), (-1412, 89.2), (956.6, 2341.8), (-831.7, 109.7), (1218.7, 949.8), (-330, 77), (665, 325), (-898, -1543), (351, -260), (735, 620), (471, 1117), (-2514, -270), (-2560, -248), (-2570, -285), (-2582, -288), (-2571, -244), (-2533, -258), (-2547, -253), (-575, 651), (-1888, -727), (-1885, -732), (-1936, 1857), (-1177, 1888), (-664, 109), (-279, 1023), (-279, 1033), (-281, 1015), (-1055, 1050), (-1970, 57),
+AWN = [(-41.8, 334.9), (351.6, -244.5), (834.1, 619.8)]                                         # GONE のうち店の日よけ: 箱はやめて、点群から布の日よけを作る（awnings.py）
+GONE = AWN + [(1247.8, 1287.9), (-360.6, 567.3), (1945.4, 110.1), (-729.1, 1187.8), (644.2, 882.2), (-196.4, -2255), (-1412, 89.2), (956.6, 2341.8), (-831.7, 109.7), (1218.7, 949.8), (-330, 77), (665, 325), (-898, -1543), (351, -260), (735, 620), (471, 1117), (-2514, -270), (-2560, -248), (-2570, -285), (-2582, -288), (-2571, -244), (-2533, -258), (-2547, -253), (-575, 651), (-1888, -727), (-1885, -732), (-1936, 1857), (-1177, 1888), (-664, 109), (-279, 1023), (-279, 1033), (-281, 1015), (-1055, 1050), (-1970, 57),
         (-201, -74.5), (470, -131), (350, -140), (433, 161),
         (962.3, 1754.4), (-1973.3, -413.6)]                                      # 催しのテント、薬局の日よけ、測量の日のトラック、日傘、取り壊された建物、工事の小屋
 # 下が通れる屋根（柱だけの日よけ）: 足元の地面が見えていても残す
@@ -34,15 +35,19 @@ def hit(r):
     import canopy as CN
     e = seen(k); return bool(e and (e[0] >= .5 and (e[3] >= 2 or e[0] >= .8) or soft(e)) and not any(abs(x - u) < 3 and abs(y - v) < 3 for u, v in CANOPY) and CN.which(r) is None)
 
+def near(p, L): return any(abs(p.x - u) < 2.6 and abs(p.y - v) < 2.6 for u, v in L)
+
 def terraces(X, Y, m=8):
     """日よけに直す箱の外形（L93 の m）"""
+    import canopy as CN
     global _D
     if _D is None: _D = json.load(open(GJ)) if os.path.exists(GJ) else {}
     o = []; bx = shapely.box(X - m, Y - m, X + 250 + m, Y + 250 + m)
     for i in (-250, 0, 250):
         for j in (-250, 0, 250):
             k = [int(n) for n, q in _D.get(f'{X + i}_{Y + j}', {}).items() if q[0] == 'para']; f = f'{OUT}/bld/{X + i}_{Y + j}.pkl'; seen((X + i, Y + j, 0)); k += [int(n) for n, e in _E[X + i, Y + j].items() if e[5] == 'lid' and soft(e) and int(n) not in k]
-            if k and os.path.exists(f): R = pickle.load(open(f, 'rb')); o += [g for g in (shapely.from_wkb(R[n]['poly']) for n in k) if g.intersects(bx)]
+            w = [(u + E0, v + N0) for u, v in AWN if X + i <= u + E0 < X + i + 250 and Y + j <= v + N0 < Y + j + 250]
+            if (k or w) and os.path.exists(f): R = pickle.load(open(f, 'rb')); k += [n for n, r in enumerate(R) if w and r['id'] == -1 and near(shapely.from_wkb(r['poly']).centroid, w)]; o += [g for g in (shapely.from_wkb(R[n]['poly']) for n in k if CN.which(R[n]) is None) if g.intersects(bx)]
     return o
 
 def cell(a):

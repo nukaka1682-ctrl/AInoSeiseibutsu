@@ -3,7 +3,11 @@
 下面・柱・床を足し、当たりは柱だけにする。場所と形は canopy.json（360° 写真を見て書いた表）:
   at [x, y] 真ん中、t 軒の厚み、col 柱の色、w 柱の太さ、rows 柱の列（外接長方形の短いほうの半分を 1 とした、中心線からのずれ）、step 柱の間、end 端からの余白、
   base [太さ, 高さ] 柱の足元のコンクリート、under 下面の色、keep [[x0, y0, x1, y1]…] 本当に壁がある部分、posts [[x, y]…] 柱を手で決める時（空なら柱なし = 壁から張り出したひさし）、
-  box [{p: [[x, y]…], col}] 屋根の下の小さな囲い（エレベーターなど）、floor 床の種類（1 灰色の舗装 2 赤い舗装 3 明るい石）"""
+  box [{p: [[x, y]…], col}] 屋根の下の小さな囲い（エレベーターなど）、floor 床の種類（1 灰色の舗装 2 赤い舗装 3 明るい石）
+  posts は [x, y, 横, 奥行き, 横の向き（北から時計回りの度）] とも書ける（平たい柱）
+屋根そのものを作り直す時（点群の形がくずれている物）: top 屋根の上の面（vault・hip では軒）の高さ（原点からの m）と、
+  poly [[x, y]…]（左回り）だけ = 平らな屋根、+ hip 頂上の高さ = 寄せ棟（cross = 四方に切り妻）、
+  vault {a, b 中心線の始めと終わり, sec [[始めからの距離, 右の幅, 左の幅, [真ん中, 1/4, 1/2, 3/4 の高さ]]…]} = ガラスの丸屋根（点群の断面から）"""
 import os, json, math
 import numpy as np, shapely, shapely.geometry as sg, shapely.affinity
 from common import *
@@ -16,6 +20,7 @@ def table():
 
 def which(r):
     k = r.get('key')
+    if r.get('canopy'): return next((c for c in table() if c['at'] == r['canopy']), None)
     if k is not None and (len(k) != 3 or not isinstance(k[2], (int, np.integer))) or not r.get('meshes'): return None
     b = shapely.from_wkb(r['poly']).centroid; x, y = b.x - E0, b.y - N0
     for c in table():
@@ -26,10 +31,31 @@ def normal(r): q = np.roll(r, -1, 0); c = np.cross(r - r[0], q - r[0]).sum(0); a
 def polys(g): return [p for p in getattr(g, 'geoms', [g]) if p.geom_type == 'Polygon' and p.area > 1e-3]
 def kept(c, m): return any(a - .3 <= m[0] <= u + .3 and b - .3 <= m[1] <= v + .3 for a, b, u, v in c.get('keep', []))
 
+def grid(c):
+    """丸屋根の点の並び [断面][右 → 左] (x, y, z)"""
+    v = c['vault']; a = np.array(v['a'], float); e = np.array(v['b'], float) - a; e /= np.hypot(*e); n = np.array([-e[1], e[0]]); G = []
+    for s_, r_, l_, z in v['sec']:
+        k = np.array([-1, -.75, -.5, -.25, 0, .25, .5, .75, 1]); u = np.where(k < 0, k * abs(r_), k * abs(l_)); h = np.interp(abs(k), [0, .25, .5, .75, 1], [*z, c['top']]); G.append(np.c_[a + e * s_ + n * u[:, None], h])
+    return np.array(G)
+
+def remade(c):
+    """作り直す屋根 → (外形（原点からの m）, 立体)。作り直さないなら None"""
+    if 'top' not in c: return None
+    if 'vault' in c:
+        G = grid(c); P = np.r_[G[:, 0], G[::-1, -1]]; F = [[q] for i in range(len(G) - 1) for k in range(G.shape[1] - 1) for q in (G[[i, i + 1, i + 1], [k, k, k + 1]], G[[i, i + 1, i], [k, k + 1, k + 1]])]; n = len(P) - 1       # 始めの断面は建物につながるので、ふちを付けない
+    else:
+        P = np.array(c['poly'], float); P = P if sg.LinearRing(P).is_ccw else P[::-1]; P = np.c_[P, np.full(len(P), c['top'])]
+        if c.get('cross'): M = (P + np.roll(P, -1, 0)) / 2; M[:, 2] = c['hip']; P = np.stack([P, M], 1).reshape(-1, 3)
+        n = len(P); o = np.r_[np.array(sg.Polygon(P[:, :2]).centroid.coords[0]), c.get('hip', 0)]; F = [[np.array([P[i], P[(i + 1) % n], o])] for i in range(n)] if 'hip' in c else [[P]]
+    for i in range(n): a, b = P[i], P[(i + 1) % len(P)]; F.append([np.array([a - [0, 0, c['t']], b - [0, 0, c['t']], b, a])])
+    return sg.Polygon(P[:, :2]).buffer(0), F
+
 def swap(r):
     """開いた屋根なら、壁を軒の厚みだけにした写しを返す"""
     c = which(r)
     if c is None: return r
+    w = remade(c)
+    if w: return dict(r, poly=shapely.to_wkb(shapely.affinity.translate(w[0], E0, N0)), meshes=[[f for f in w[1] if normal(f[0])[1] > 1e-3]], h=float(max(f[0][:, 2].max() for f in w[1]) - r['zg']), canopy=c['at'])
     M = []
     for m in r['meshes']:
         o = []
@@ -59,7 +85,9 @@ def shapes():
                     f = f'{OUT}/bld/{X + i}_{Y + j}.pkl'
                     if os.path.exists(f) and not L: L = [r for r in pickle.load(open(f, 'rb')) if which(r) is c]
             if not L: print('canopy: 建物が見つからない', c['at'], flush=True); continue
-            r = max(L, key=lambda r: shapely.from_wkb(r['poly']).area); g = shapely.affinity.translate(shapely.from_wkb(r['poly']), -E0, -N0); zt = []; wt = []
+            r = max(L, key=lambda r: shapely.from_wkb(r['poly']).area); rm = remade(c)
+            if rm: _S.append((c, rm[0], c['top'] - c['t'] + .02, float(r['zg']))); continue
+            g = shapely.affinity.translate(shapely.from_wkb(r['poly']), -E0, -N0); zt = []; wt = []
             for m in r['meshes']:
                 for q in m:
                     k = np.asarray(q[0], float); n, a = normal(k)
@@ -105,7 +133,17 @@ def solid(bx):
                     V, I = PK.earcut(p); d = shapely.distance(e, shapely.points(V)); s = np.exp(-d / (.8 * max(zu - zg, 2.))); lv = np.round(7 * (1 - s)).astype(int); zf = gz(V[:, 0], V[:, 1], zg) + .03
                     for t in np.asarray(I).reshape(-1, 3):
                         F_ = np.c_[V[t], zf[t]]; F_ = F_ if np.cross(F_[1] - F_[0], F_[2] - F_[0])[2] > 0 else F_[::-1]; k = lv[t] if F_[0] @ F_[0] == np.r_[V[t][0], zf[t][0]] @ np.r_[V[t][0], zf[t][0]] else lv[t][::-1]; R.append((F_, None, None, fl + k))
+                        if 'hip' in c or 'vault' in c: continue
                         U_ = np.c_[V[t], np.full(3, zu)]; U_ = U_ if np.cross(U_[1] - U_[0], U_[2] - U_[0])[2] < 0 else U_[::-1]; R.append((U_, None, None, np.full(3, col(un * (.62 + .38 * s[t].mean())))))
+        for f in remade(c)[1] if 'hip' in c else []:
+            if normal(f[0])[0][2] > .1 and ins(f[0].mean(0)): R.append((f[0][::-1] - [0, 0, .1], None, None, np.full(3, col(un))))
+        if 'vault' in c:
+            G = grid(c) - [0, 0, .1]; bo = c.get('bone', [214, 216, 214])
+            for i in range(len(G) - 1):
+                if not ins(G[i, 4, :2]): continue
+                for k in range(G.shape[1] - 1): Q = [G[i, k], G[i, k + 1], G[i + 1, k + 1], G[i + 1, k]]; R += [(np.array([Q[0], Q[1], Q[2]]), None, None, np.full(3, col(un))), (np.array([Q[0], Q[2], Q[3]]), None, None, np.full(3, col(un)))]
+                d = G[i + 1, 4] - G[i, 4]; d = d / np.linalg.norm(d) * .07
+                for k in range(G.shape[1] - 1): a, b = G[i, k] - [0, 0, .06], G[i, k + 1] - [0, 0, .06]; R.append((np.array([a - d, b - d, b + d, a + d]), None, None, np.full(4, col(bo))))
         P = [tuple(p) for p in c.get('posts', [])]; m = np.array(sg.Polygon(g.exterior if g.geom_type == 'Polygon' else max(g.geoms, key=lambda a: a.area).exterior).minimum_rotated_rectangle.exterior.coords)[:4]; l = [np.hypot(*(m[(k + 1) % 4] - m[k])) for k in range(2)]; ax = (m[1] - m[0]) / l[0] if l[0] >= l[1] else (m[2] - m[1]) / l[1]; ay = np.array([-ax[1], ax[0]]); o = m.mean(0); L, W = max(l), min(l)
         if 'posts' not in c:
             n = max(1, int(round((L - 2 * c.get('end', 1.)) / c.get('step', 6.)))); us = np.linspace(-L / 2 + c.get('end', 1.), L / 2 - c.get('end', 1.), n + 1)
@@ -114,6 +152,10 @@ def solid(bx):
         for p in P:
             if not ins(p): continue
             z = float(gz(p[0], p[1], zg)[0]); hw = c.get('w', .2) / 2
+            if len(p) > 2:                                                                    # 平たい柱
+                t = math.radians(p[4]); u, v = np.array([math.sin(t), math.cos(t)]) * p[2] / 2, np.array([-math.cos(t), math.sin(t)]) * p[3] / 2; Q = [np.array(p[:2]) + a for a in (u + v, v - u, -u - v, u - v)]
+                for e0, e1 in zip(Q, Q[1:] + Q[:1]): R.append((np.array([[*e0, z - .2], [*e1, z - .2], [*e1, zu + .03], [*e0, zu + .03]]), [0, float(np.hypot(*(e1 - e0)))], [0, zu - z + .23], np.full(4, col(c.get('col', [60, 62, 64])))))
+                GD += [(*map(float, Q[0]), *map(float, Q[2]), z + 2.), (*map(float, Q[1]), *map(float, Q[3]), z + 2.)]; continue
             for hh, z0, z1, cc in [(hw, z - .2, zu + .03, c.get('col', [60, 62, 64]))] + ([(c['base'][0] / 2, z - .2, z + c['base'][1], [150, 146, 138])] if c.get('base') else []):
                 n = 4 if hh > .16 or c.get('square') else 6; an = [math.atan2(ax[1], ax[0]) + math.pi / n + 2 * math.pi * k / n for k in range(n)]; rr = hh / math.cos(math.pi / n); Q = [np.array([p[0] + rr * math.cos(t), p[1] + rr * math.sin(t)]) for t in an]
                 for e0, e1 in zip(Q, Q[1:] + Q[:1]): R.append((np.array([[*e0, z0], [*e1, z0], [*e1, z1], [*e0, z1]]), [0, float(np.hypot(*(e1 - e0)))], [0, z1 - z0], np.full(4, col(cc))))
