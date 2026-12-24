@@ -32,7 +32,7 @@ def pre(n, cx, cy, R):
     if q: print('trees', len(q), sh('trees', 0, 0, 'trees.py', n, *q), flush=True)
     print('PRE DONE', round(time.time() - t), 's', flush=True)
 
-def tidy(limit=6e9):
+def tidy(limit=4.2e9):
     """大きい写真の置き場がいっぱいになったら、長く使っていないものから消す（要るときは取り直す）"""
     L = []
     for f in glob.glob(RAW + '/pano/hd/*/*.jpg'):
@@ -81,7 +81,9 @@ def step(tag, X, Y, out):
             if os.path.exists(q): os.remove(q)
         k, u = step('fac', X, Y, out); t += u
         if k: _ml.acquire(); roomy(tag); c, u = sh(tag, X, Y, *a, f'{X},{Y}', limit=2400, begun=_ml.release); t += u
-    if tag == 'fac' and c == 0: open(f, 'w').write('ok')
+    if tag == 'fac' and c == 0:
+        if not os.environ.get('NOPOSE') and not os.path.exists(f'{OUT}/pave/{X}_{Y}.json'): t += sh('pave', X, Y, 'pavenet.py', 'cell', 1, f'{X},{Y}', limit=900)[1]   # いま取り寄せた大きい写真で、舗装の種類も見分けておく
+        open(f, 'w').write('ok')
     if (tag == 'pack' or tag == 'fac' and 'pack' not in STAGE) and c == 0:                                                              # 壁の表は 1 升 10 MB 前後。書き出しが済んだら消す（要るときは作り直す）
         try: os.remove(f'{OUT}/charts/{X}_{Y}.pkl')
         except OSError: pass
@@ -89,9 +91,10 @@ def step(tag, X, Y, out):
     if not ok: open(f'{LG}/fail.txt', 'a').write(f'{tag} {X} {Y} {c}\n')
     return ok, round(t)
 
-def first(n, L, r=9999):
-    """となりの升目からも読まれるので、先に全部作っておく段: 塀と柵（と、まちがいの塀を外す段）、写真で見つける柱、標識、縁石、車止め"""
-    for tag, d, ext in (('fences', 'fen', 'pkl'), ('fenveto', 'fveto', 'json'), ('poles', 'pole', 'json'), ('lanterns', 'lant', 'json'), ('signs', 'sign', 'pkl'), ('kerbs', 'kerb', 'json'), ('posts', 'post', 'json'), ('things sweep', 'thing/raw', 'json'), ('things zoom', 'thing/raw2', 'json')):
+FIRST = (('fences', 'fen', 'pkl'), ('fenveto', 'fveto', 'json'), ('poles', 'pole', 'json'), ('signals', 'signal', 'json'), ('lanterns', 'lant', 'json'), ('signs', 'sign', 'pkl'), ('kerbs', 'kerb', 'json'), ('posts', 'post', 'json'), ('things sweep', 'thing/raw', 'json'), ('things zoom', 'thing/raw2', 'json'))
+def first(n, L, r=9999, steps=FIRST):
+    """となりの升目からも読まれるので、先に全部作っておく段: 塀と柵（と、まちがいの塀を外す段）、写真で見つける柱、信号機、壁の街灯、標識、縁石、車止め、街の小物"""
+    for tag, d, ext in steps:
         q = [f'{x},{y}' for x, y in L if not os.path.exists(f'{OUT}/{d}/{x}_{y}.{ext}')]; k, *op = tag.split(); os.environ['DETM'] = 's' if op or r > 1180 else 'm'
         if q: print(tag, len(q), sh(tag.replace(' ', '_'), 0, 0, k + '.py', *op, n, *q), flush=True)
 
@@ -105,7 +108,7 @@ def posed(need, t0):
 
 def main(n, cx, cy, R, out, rings=(700, 1180, 1640)):
     """中心から輪を広げながら作る。小物と書き出しは、となりの升の下ごしらえと地面（縁石の続き）ができてから"""
-    os.makedirs(out, exist_ok=True); t0 = time.time()
+    os.makedirs(out, exist_ok=True); t0 = time.time(); posed(R, t0); first(n, FO.cells(cx, cy, R + 200), R, (('civrail', 'crail', 'json'),))      # 胸壁か柵かは建物の並び順にかかわるので、全部の升目で先に決める
     for r in [q for q in rings if q < R - 200] + [R]:
         L = FO.cells(cx, cy, r); A = set(L); W = [c for c in FO.cells(cx, cy, min(r + 380, R)) if any((c[0] + a, c[1] + b) in A for a in (-250, 0, 250) for b in (-250, 0, 250))]
         if all(os.path.exists(goal(STAGE[-1], *c, out)) for c in L): continue

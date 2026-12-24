@@ -250,3 +250,22 @@ if __name__ == '__main__' and sys.argv[1] == 'match':
     print('MATCH DONE', flush=True)
 
 if __name__ == '__main__' and sys.argv[1] == 'test': held(load())
+
+def apply(D, dry=False):
+    """使えなかった写真に、つなぎ合わせで決まった位置と向きを入れる（もとの一覧は final_nolink.json に残す）。使えていた写真のうち、撮影車でないものは、誤差がはっきり小さくなったときだけ直す"""
+    import shutil
+    P = F.poses(); f0, f1 = OUT + '/pose/final_nolink.json', OUT + '/pose/final.json'; ids = P['ids']; C0, R0 = P['C'], P['R']; sd = prior(); no = np.unique(np.r_[D[0], D[1]]); q = np.array([k for k in no if P['kind'][k] != 'X']); Z = solve(sd, C0, R0, D, cov=q); mp = {k: i for i, k in enumerate(Z['no'])}; np_ = len(Z['no'])
+    c = np.bincount(np.r_[Z['I'], Z['J']], np.r_[Z['cnt'], Z['cnt']], minlength=np_); k2 = np.bincount(np.r_[Z['I'], Z['J']], np.r_[Z['cnt'] >= 12, Z['cnt'] >= 12].astype(float), minlength=np_); gz = ground_at(Z['C'][:, 0] + E0, Z['C'][:, 1] + N0) - H0
+    J = json.load(open(f0 if os.path.exists(f0) else f1)); new, fix, S = [], [], {}
+    for k in q:
+        i = mp[k]; s = float(np.hypot(*Z['sd'][i, :2])); dz = Z['C'][i, 2] - gz[i] - 1.9; yw = math.degrees(Z['sd'][i, 5]); mv = float(np.hypot(*(Z['C'][i, :2] - C0[k, :2])))
+        ok = s < .3 and yw < .35 and c[i] >= 40 and k2[i] >= 2 and abs(np.nan_to_num(dz)) < .5; S.setdefault((bool(P['use'][k]), str(P['kind'][k])), []).append((ok, s, c[i], dz, mv))
+        if not ok or (P['use'][k] and s > .75 * np.hypot(*sd[k, :2])): continue
+        v = J.setdefault(ids[k], dict(kind=str(P['kind'][k]))); u = Z['sd'][i]; v.update(C=[float(a) for a in Z['C'][i] + [E0, N0, H0]], R=[float(a) for a in Z['R'][i].ravel()], us=[float(u[0]), float(u[1]), float(u[2]), math.degrees(u[5]), math.degrees(u[3]), math.degrees(u[4])], link=int(c[i])); (fix if P['use'][k] else new).append(ids[k]); v['good'] = True
+    for a, v in S.items(): v = np.array(v, float); print('使えていた' if a[0] else '使えなかった', a[1], len(v), '枚 → 決まった', int(v[:, 0].sum()), '誤差 50/90 %', np.percentile(v[v[:, 0] > 0, 1], [50, 90]).round(2) if v[:, 0].any() else '', '動いた距離', np.percentile(v[v[:, 0] > 0, 4], [50, 90]).round(2) if v[:, 0].any() else '')
+    print('new', len(new), 'fixed', len(fix))
+    if dry: return Z, S
+    if not os.path.exists(f0): shutil.copy(f1, f0)
+    json.dump(J, open(f1 + '~', 'w')); os.replace(f1 + '~', f1); json.dump(dict(new=new, fix=fix), open(OUT + '/pose/linked.json', 'w'))
+
+if __name__ == '__main__' and sys.argv[1] in ('apply', 'dry'): apply(load(), sys.argv[1] == 'dry')

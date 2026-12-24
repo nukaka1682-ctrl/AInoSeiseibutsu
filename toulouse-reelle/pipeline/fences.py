@@ -106,7 +106,7 @@ def unary(f):
     """高さの候補 HS ごとの点数。領域（塀・柵 → 空・木）、視差、横の線、点群"""
     U = np.zeros(len(HS)); W = 0.
     if f['n']:
-        a = np.nan_to_num(f['w'] + f['f'] + .35 * f['b'] - f['s'] - .8 * f['v'] - f['g'] * .3); c = np.cumsum(a - 0.02); w = min(1, f['n'] / 3) * min(1, f['o'] * 1.4); U += .30 * w * c; W += w
+        a = np.nan_to_num(f['w'] + f['f'] + .35 * f['b'] - f['s'] - .8 * f['v'] - f['g'] * .3); e = np.nan_to_num(f['w'] + f['f']); lo = np.r_[0, np.maximum.accumulate(np.convolve(np.r_[e[0], e, e[-1]], (1 / 3,) * 3, 'valid'))[:-1]]; a = np.where((lo > .5) & (e < .3) & (np.nan_to_num(f['b']) > .55), -.6, a); c = np.cumsum(a - 0.02)       # 塀・柵の上に建物が見えてきたら、そこが上の端; w = min(1, f['n'] / 3) * min(1, f['o'] * 1.4); U += .30 * w * c; W += w
     t = f['st']
     if t:
         a = np.interp(HS, (np.arange(NB) + .5) * BH, np.clip(t['p'] - np.maximum(t['q'], .22), -.3, .3)); U += .45 * np.cumsum(a); g = np.interp(np.arange(len(HS) * 4) * .0375 + .15, np.arange(len(t['g'])) / DP, t['g']); g = np.array([g[max(0, 4 * i - 2):4 * i + 3].max() for i in range(len(HS))]); U += .55 * np.minimum(g / max(.12, np.percentile(g, 97)), 1) * min(1, g.max() / .06)

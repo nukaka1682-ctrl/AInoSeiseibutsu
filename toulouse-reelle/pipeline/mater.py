@@ -60,6 +60,18 @@ def ways():
         pickle.dump((W, A), open(p + f'.{os.getpid()}', 'wb')); os.replace(p + f'.{os.getpid()}', p)
     W, A = pickle.load(open(p, 'rb')); _W = (W, shapely.STRtree([shapely.LineString(w[0]) for w in W]), A, shapely.STRtree([a[0] for a in A])); return _W
 
+def seen(X, Y, C, M):
+    """360° 写真の見分け（pavenet.py）の票で、車道・歩道それぞれの種類を直す。票の少ない所は、これまでの種類のまま"""
+    import pavenet as PN
+    V = PN.votes(X, Y, 20)
+    if V is None: return M
+    q = labels()[2]; q = q[(np.abs(q[:, 0] - X - 125) < 145) & (np.abs(q[:, 1] - Y - 125) < 145)]; H = np.zeros((290, 290), np.float32)
+    for x, y, _ in q: H[min(289, max(0, int(Y + 270 - y))), min(289, max(0, int(x - X + 20)))] = 1
+    H = np.minimum(cv2.GaussianBlur(H, (0, 0), 7.) * 2 * math.pi * 49, 1)[20:270, 20:270]; M = M.copy(); m = M[2::4, 2::4]                  # H: 目で見分けた所の近く
+    for c in (1, 2):
+        v = V[c][:, 20:270, 20:270]; w = (.7 + 2.2 * H); S = np.stack([v[k] + w * (m == k) for k in range(8)]); t = v.sum(0); S[:, t < .3] *= 0; S = np.stack([cv2.resize(cv2.GaussianBlur(a, (0, 0), 1.), (1000, 1000), interpolation=cv2.INTER_LINEAR) for a in S]); b = S.argmax(0); g = S.max(0) > .25; keep = np.isin(M, (4, 5, 6, 7)) & (S.max(0) < 2.); s = (C == c) & g & ~keep; M[s] = b[s]
+    return M
+
 def cell(X, Y):
     import kerbs as K
     C = K.classes(X, Y)
@@ -80,11 +92,11 @@ def cell(X, Y):
     for i in sorted(TA.query(bx), key=lambda i: -A[i][0].area):
         for g in getattr(A[i][0], 'geoms', [A[i][0]]):
             if g.geom_type == 'Polygon': o = np.zeros((1000, 1000), np.uint8); cv2.fillPoly(o, [px2(np.array(g.exterior.coords))] + [px2(np.array(h.coords)) for h in g.interiors], 1, cv2.LINE_8, 4); Z[o > 0] = area_kind(A[i][0], A[i][1])
-    M = np.where((Z >= 0) & ((C != 1) | (Dv > 3.5)), Z, M); f = f'{OUT}/gnd/{X}_{Y}.webp'; g = cv2.resize(cv2.imread(f), (1000, 1000), interpolation=cv2.INTER_AREA).astype(np.float32); g = cv2.GaussianBlur(g, (0, 0), 3); gr = (2 * g[..., 1] - g[..., 0] - g[..., 2]) / (g.sum(-1) + 20)
+    M = np.where((Z >= 0) & ((C != 1) | (Dv > 3.5)), Z, M); M = seen(X, Y, C, M); f = f'{OUT}/gnd/{X}_{Y}.webp'; g = cv2.resize(cv2.imread(f), (1000, 1000), interpolation=cv2.INTER_AREA).astype(np.float32); g = cv2.GaussianBlur(g, (0, 0), 3); gr = (2 * g[..., 1] - g[..., 0] - g[..., 2]) / (g.sum(-1) + 20)
     M = np.where(C == 3, np.where(gr > .035, 6, 5), np.where((M == 6) & (gr < .02), 5, M)); s_ = cv2.medianBlur(M.astype(np.uint8), 5); k = np.round(a / math.pi * 32).astype(int) % 32; return (s_.astype(int) * 32 + np.where((s_ == 0) | (s_ == 5) | (s_ == 6), 0, k)).astype(np.uint8)
 
 def get(X, Y):
-    p, f = f'{OUT}/gnd/{X}_{Y}_m.png', f'{OUT}/gnd/{X}_{Y}_c.png'; dep = [q for q in (f, f'{OUT}/kerb/{X}_{Y}.json') if os.path.exists(q)]
+    p, f = f'{OUT}/gnd/{X}_{Y}_m.png', f'{OUT}/gnd/{X}_{Y}_c.png'; dep = [q for q in (f, f'{OUT}/kerb/{X}_{Y}.json', f'{OUT}/pave/{X}_{Y}.json') if os.path.exists(q)]
     if os.path.exists(p) and all(os.path.getmtime(p) >= os.path.getmtime(q) for q in dep): return cv2.imread(p, -1)
     a = cell(X, Y)
     if a is not None: cv2.imwrite(p + '.tmp.png', a); os.replace(p + '.tmp.png', p)

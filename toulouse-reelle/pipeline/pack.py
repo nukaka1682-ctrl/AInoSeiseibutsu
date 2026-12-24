@@ -558,6 +558,10 @@ def flat_top(a, f):
     G = cv2.resize(np.clip(G, -1.2, 1.6), (a.shape[1], a.shape[0]), interpolation=cv2.INTER_LINEAR); return np.clip(T.soft_clip((a.astype(np.float32) + 6) * np.exp(G) - 6), 0, 255).astype(np.uint8)
 
 # ---------------------------------------------------------------- 書き出し
+def leafy(c):
+    """葉の色。航空写真で小さい木の色を測るとき、まわりの石畳や砂の明るい色を拾ってしまった物は、ふつうの緑に寄せる"""
+    c = np.array(c, float); s = lambda a, b, x: float(np.clip((x - a) / (b - a), 0, 1)); p = s(94, 124, c.mean()) * (1 - s(12, 32, 2 * c[1] - c[0] - c[2])); return [int(round(v)) for v in c + (np.array([78, 88, 74]) - c) * p]
+
 def trees(t):
     """タイルの木（trees.py の出力）。位置は cm"""
     X = int((t[0] * TS + E0) // 250 * 250); Y = int((t[1] * TS + N0) // 250 * 250); p = f'{OUT}/tree/{X}_{Y}.json'; x0, y0 = t[0] * TS + E0, t[1] * TS + N0
@@ -573,7 +577,7 @@ def trees(t):
             import votes, trees as TR; i = votes.unvox([k, x, y, z, h, d, vs, lo, D, ids])[0]; m = max(0, math.ceil((z + v) / (vs / 100) - lo[2] - .5)) * D[0] * D[1]; i = i[i >= m]
             if len(i) < 8: continue
             ids = TR.vint(np.diff(i, prepend=0))
-        r.append([k, round((x - x0) * 100), round((y - y0) * 100), round((z - H0) * 100), round(h * 10), d, vs, [round(lo[0] * vs - x0 * 100), round(lo[1] * vs - y0 * 100), round(lo[2] * vs - H0 * 100)], D, ids, c])
+        r.append([k, round((x - x0) * 100), round((y - y0) * 100), round((z - H0) * 100), round(h * 10), d, vs, [round(lo[0] * vs - x0 * 100), round(lo[1] * vs - y0 * 100), round(lo[2] * vs - H0 * 100)], D, ids, leafy(c)])
     return r + CAP.trees(x0, y0, TS) + [shrub(q, x0, y0) for q in PJ.get('shrub', []) if x0 <= q[0] < x0 + TS and y0 <= q[1] < y0 + TS]
 
 def shrub(q, x0, y0):
