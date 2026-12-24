@@ -120,6 +120,11 @@ def grid_pts(c, scene):
     L = c['len']; zb, zt = c['z0'], c['z1']; ns = max(3, int(L / 1.6)); nz = max(3, int((zt - zb) / 2.0)); s = (np.arange(ns) + .5) / ns * L; z = zb + (np.arange(nz) + .5) / nz * (zt - zb); S, Z = np.meshgrid(s, z)
     Q, N = chart_points(c, S.ravel(), Z.ravel(), 0.); return Q, np.c_[N, np.zeros(len(N))], (nz, ns)
 
+def lowest(vis, up, shp):
+    """地面より下の点の見通しを、すぐ上の段から写す"""
+    v, u = vis.reshape(shp), up.reshape(shp)
+    for k in range(shp[0] - 2, -1, -1): v[k] |= ~u[k] & v[k + 1]
+
 def pick_far(c, scene, D, near, img, rmax=260.):
     """近くの写真で足りない壁を、遠く（川の対岸など）の写真で補う。白とびした写真は使わない"""
     if c['area'] < 25 or c['z1'] - c['z0'] < 3.5 or 'only' in (c.get('opt') or {}): return []
@@ -132,7 +137,7 @@ def pick_far(c, scene, D, near, img, rmax=260.):
     for i in k:
         d = C[i] - Q; r = np.linalg.norm(d, axis=1); dh = np.hypot(d[:, 0], d[:, 1]); cs = (d * N).sum(1) / np.maximum(dh, .1); j = np.nonzero(up & (cs > .2))[0]
         if len(j) < 2: continue
-        vis = np.zeros(len(Q), bool); vis[j] = ~fs.blocked(Q[j] + N[j] * .3, np.broadcast_to(C[i], (len(j), 3)))
+        vis = np.zeros(len(Q), bool); vis[j] = ~fs.blocked(Q[j] + N[j] * .3, np.broadcast_to(C[i], (len(j), 3))); lowest(vis, up, shp)
         if vis[up].mean() < .4: continue
         out.append((i, np.where(vis, np.clip(ff[i] / r * cs / D, 0, 1) ** .7 * np.clip(cs, 0, 1) ** .5 * P['w'][i], 0), vis))
     sel = []; have = np.zeros(len(Q)); w, h = max(4, int(c['len'] * 2)), max(4, int((c['z1'] - c['z0']) * 2)); n = 0
@@ -148,17 +153,18 @@ def pick_far(c, scene, D, near, img, rmax=260.):
 
 def pick(c, scene, D, kmax=8, rmax=45.):
     """この壁をよく見ている写真を選ぶ。戻り値: (番号, 質 (nz,ns), 見通し (nz,ns)) のリスト"""
-    P = poses(); op = c.get('opt') or {}; rmax = op.get('rmax', rmax); Q, N, shp = grid_pts(c, scene); up = Q[:, 2] > scene.ground(Q[:, 0] + N[:, 0] * .5, Q[:, 1] + N[:, 1] * .5) + .1; mid = Q.mean(0); C = P['C']
+    P = poses(); op = c.get('opt') or {}; rmax = op.get('rmax', rmax); Q, N, shp = grid_pts(c, scene); zf = scene.ground(Q[:, 0] + N[:, 0] * .5, Q[:, 1] + N[:, 1] * .5); up = Q[:, 2] > zf + .1; QV = np.c_[Q[:, :2], np.maximum(Q[:, 2], zf + .22)]      # 地面より下の点は、足元が見えるかどうかで決める（見えない扱いにすると、補間のせいで足元 0.7 m の写真が捨てられる）
+    mid = Q.mean(0); C = P['C']
     here = np.hypot(C[:, 0] - mid[0], C[:, 1] - mid[1]) < rmax + c['len'] / 2; k = np.nonzero(here & P['use'])[0] if 'only' not in op else [P['ids'].index(i) for i in op['only'] if i in P['ids']]; out = []; rough = 0
     for i in (*k, -1, *(np.nonzero(here & P['near'])[0] if 'only' not in op else [])):
         if i < 0:                                                                                # ここから先は、位置が 1 m ほどずれているかもしれない写真: 決まった写真で壁の 3 分の 1 も見えない時だけ
             if up.any() and out and np.any([o[2] for o in out], 0)[up].mean() > .34: break
             rough = 1; continue
-        d = C[i] - Q; r = np.linalg.norm(d, axis=1); dh = np.hypot(d[:, 0], d[:, 1]); cs = (d * N).sum(1) / np.maximum(dh, .1); f = P['f'][i]; ok = (cs > .20) & (r < rmax) & (r > 1.2) & up
-        if ok.sum() < 2: continue
+        d = C[i] - Q; r = np.linalg.norm(d, axis=1); dh = np.hypot(d[:, 0], d[:, 1]); cs = (d * N).sum(1) / np.maximum(dh, .1); f = P['f'][i]; ok = (cs > .20) & (r < rmax) & (r > 1.2)
+        if (ok & up).sum() < 2: continue
         dens = np.minimum(f / r * cs, f / r * dh / r)
-        if (dens[ok] > .2 * D).sum() < 2: continue
-        j = np.nonzero(ok)[0]; vis = np.zeros(len(Q), bool); vis[j] = ~scene.blocked(Q[j] + N[j] * .25, np.broadcast_to(C[i], (len(j), 3)))
+        if (dens[ok & up] > .2 * D).sum() < 2: continue
+        j = np.nonzero(ok)[0]; vis = np.zeros(len(Q), bool); vis[j] = ~scene.blocked(QV[j] + N[j] * .25, np.broadcast_to(C[i], (len(j), 3)))
         if vis.sum() < 2: continue
         q = np.where(vis, np.clip(dens / D, 0, 1) ** .7 * np.clip(cs, 0, 1) ** .5 * (.4 if rough else P['w'][i]), 0); out.append((i, q, vis))
     if not out: return []
@@ -239,6 +245,18 @@ def seam_cut(U, F, need, lam0=.45, lam1=1.0):
         if not ch: break
     return lab, k0
 
+def same(c, V, k, b, z1, img, D=36.):
+    """箱 b = (s0, s1, 下端, 上端) に写った物が、ほかの写真でも壁の同じ場所にあるか（一致度, 比べた枚数）。人は壁より手前にいるか、動くので合わない。同じ日の写真とは、見る向きが十分ちがう時だけ比べる"""
+    mg = .16; s0, s1, a0, a1 = b; w, h = int((s1 - s0 + 2 * mg) * D), int((a1 - a0 + 2 * mg) * D); f = lambda v: rect(c, v['C'], v['R'], v['sd'], D, w, h, z1, 0, ((s0 - mg) * D, (z1 - a1 - mg) * D), 8, scale_h(v['T'], DL, D)); g = hp(f(V[k]), 7); m = int(mg * D); t = g[m:h - m, m + int((s1 - s0) * D * .16):w - m - int((s1 - s0) * D * .16)]; o = []
+    u0, u1, v0, v1 = int(s0 * DL), int(np.ceil(s1 * DL)), int((z1 - a1) * DL), int(np.ceil((z1 - a0) * DL)); v0, u0 = max(v0, 0), max(u0, 0)
+    if min(t.shape) < 6 or t.std() < 1e-3: return 0., 0
+    Q, N = chart_points(c, np.array([(s0 + s1) / 2]), np.array([(a0 + a1) / 2])); tn = lambda v: float((lambda d: (d[0] * N[0, 1] - d[1] * N[0, 0]) / max(d[0] * N[0, 0] + d[1] * N[0, 1], .3))((v['C'] - Q[0])[:2])); day = lambda v: str(img.meta(v['id'])['t'])[:10]; tk, dk = tn(V[k]), day(V[k])
+    for j, v in enumerate(V):
+        if j == k or v['nm'] < 3 or day(v) == dk and abs(tn(v) - tk) < .6 or not v['vis'][v0:v1, u0:u1].size or v['vis'][v0:v1, u0:u1].mean() < .6 or v['q'][v0:v1, u0:u1].mean() < .12: continue
+        o.append(float(cv2.matchTemplate(hp(f(v), 7).astype(np.float32), t.astype(np.float32), cv2.TM_CCOEFF_NORMED).max()))
+        if len(o) > 5: break
+    return (sorted(o)[::-1][(len(o) + 1) // 2 - 1], len(o)) if o else (0., 0)                    # 比べた写真の半分以上で合うこと
+
 def plan(c, scene, img, D=48, dbg=None):
     """小さい写真だけで、どの写真のどこを使うかを決める。戻り値は render に渡す dict（使える写真がなければ None）"""
     P = poses(); L, z0, z1 = c['len'], c['z0'], c['z1']; w, h = max(6, int(round(L * DL))), max(6, int(round((z1 - z0) * DL))); V = []; rz = lambda a: cv2.resize(a.astype(np.float32)[::-1], (w, h), interpolation=cv2.INTER_LINEAR)
@@ -303,17 +321,20 @@ def plan(c, scene, img, D=48, dbg=None):
     w6, h6 = max(3, w // 2), max(3, h // 2); ar = lambda x: cv2.resize(x.astype(np.float32), (w6, h6), interpolation=cv2.INTER_AREA); nd6 = ar(need) > .3
     cut = lambda: seam_cut(np.stack([ar(u) for u in U]), np.stack([ar(cv2.GaussianBlur(f, (0, 0), 1.)) for f in F]), nd6) if n > 1 else (np.zeros((h6, w6), int), 0)
     lab, k0 = cut()
-    for s0_, s1_, a0, a1, sc in c.get('avoid') or []:                                            # 人や車が描かれてしまった所（people.py）: そこだけ、使った写真を外して選び直す
+    for s0_, s1_, a0, a1, sc, veh in c.get('avoid') or []:                                            # 人や車が描かれてしまった所（people.py）: そこだけ、使った写真を外して選び直す
         u0, u1 = (int(np.clip(round(v * DL), 0, w)) for v in (s0_, s1_)); v0, v1 = (int(np.clip(round((z1 - v) * DL), 0, h)) for v in (a1, a0)); fx, fy = w6 / w, h6 / h; q = lab[int(v0 * fy):int(np.ceil(v1 * fy)), int(u0 * fx):int(np.ceil(u1 * fx))]
         if not q.size or u1 <= u0 or v1 <= v0: continue
         for k in np.unique(q):
-            if (q == k).mean() < .04 or sc < .45 and not any(V[j]['m'][v0:v1, u0:u1].mean() > .5 for j in range(n) if j != k): continue      # ほかに写真がなければ、はっきりした時だけ消す
+            if (q == k).mean() < .04: continue
+            oth = any(V[j]['m'][v0:v1, u0:u1].mean() > .5 for j in range(n) if j != k); st = same(c, V, int(k), (s0_ + .1, s1_ - .1, a0 + .12, a1 - .14), z1, img) if veh != 1 else (0., 0)
+            if dbg is not None: dbg.setdefault('same', []).append((round(s0_, 2), sc, veh, int(k), round(st[0], 2), st[1], oth))
+            if st[0] > .57 or not oth and (sc < .45 or veh == 2): continue      # どの写真にも同じ物が写っていれば、壁に本当にある物（ポスター、像、いつもある自転車）。ほかに写真がなければ、はっきりした時だけ消す
             V[k]['b1'][v0:v1, u0:u1] = 1; V[k]['m'][v0:v1, u0:u1] = False; U[k][v0:v1, u0:u1] += 3.
         lab, k0 = cut()
     cnt = np.bincount(lab[nd6].ravel() if nd6.any() else lab.ravel(), minlength=n); used = [int(k) for k in np.argsort(-cnt) if cnt[k] > 0]; k0 = used[0]; lab[~np.isin(lab, used)] = k0; UV = []
     for k in used:
         v = V[k]; ve = np.clip(v['lp'] - 38, 0, 90) * np.clip((v['lp'] / np.maximum(v['md'], 12) - .28) / .25, 0, 1) * .75; k1 = np.clip(v['md'] / np.maximum(v['md'] - ve, 8), 1, 1.6) if ve.max() > 3 else None
-        UV.append(dict(id=v['id'], C=v['C'], R=v['R'], T=v['T'], far=v['far'], hd=v['far'] or bool(k == k0 or cnt[k] > .03 * cnt.sum() or cnt[k] > 36 * 8), lab=(lab == k), m=v['m'], va=(np.clip(1.3 - v['b1'] * 1.7, 0, 1) * np.clip(v['vis'] * 2.5 - .6, 0, 1)).astype(np.float16), sky=v['st'].astype(np.float16), gf=cv2.resize(Gf[k], (max(2, w // 4), max(2, h // 4)), interpolation=cv2.INTER_AREA).astype(np.float16),
+        UV.append(dict(id=v['id'], C=v['C'], R=v['R'], T=v['T'], far=v['far'], hd=v['far'] or bool(k == k0 or cnt[k] > .03 * cnt.sum() or cnt[k] > 36 * 8 or c.get('avoid') and cnt[k] > 9), lab=(lab == k), m=v['m'], va=(np.clip(1.3 - v['b1'] * 1.7, 0, 1) * np.clip(v['vis'] * 2.5 - .6, 0, 1)).astype(np.float16), sky=v['st'].astype(np.float16), gf=cv2.resize(Gf[k], (max(2, w // 4), max(2, h // 4)), interpolation=cv2.INTER_AREA).astype(np.float16),
                        k1=None if k1 is None else cv2.resize(k1, (max(2, w // 4), max(2, h // 4)), interpolation=cv2.INTER_AREA).astype(np.float16), ve=None if k1 is None else cv2.resize(v['md'] * (1 - 1 / k1), (max(2, w // 4), max(2, h // 4)), interpolation=cv2.INTER_AREA).astype(np.float16)))
     va = np.zeros((h, w), np.float32)
     for v in UV: t = cv2.resize(v['lab'].astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST) > 0; va[t] = v['va'][t]

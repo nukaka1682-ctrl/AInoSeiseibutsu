@@ -2,7 +2,7 @@
 点群からは「屋根から地面までつまった箱」になるので、壁を軒の厚みだけ残して切り（load_cells の段階で直すので、写真の貼りつけや地面の写真からも奥が見えるようになる）、
 下面・柱・床を足し、当たりは柱だけにする。場所と形は canopy.json（360° 写真を見て書いた表）:
   at [x, y] 真ん中、t 軒の厚み、col 柱の色、w 柱の太さ、rows 柱の列（外接長方形の短いほうの半分を 1 とした、中心線からのずれ）、step 柱の間、end 端からの余白、
-  base [太さ, 高さ] 柱の足元のコンクリート、under 下面の色、keep [[x0, y0, x1, y1]…] 本当に壁がある部分、posts [[x, y]…] 柱を手で決める時、
+  base [太さ, 高さ] 柱の足元のコンクリート、under 下面の色、keep [[x0, y0, x1, y1]…] 本当に壁がある部分、posts [[x, y]…] 柱を手で決める時（空なら柱なし = 壁から張り出したひさし）、
   box [{p: [[x, y]…], col}] 屋根の下の小さな囲い（エレベーターなど）、floor 床の種類（1 灰色の舗装 2 赤い舗装 3 明るい石）"""
 import os, json, math
 import numpy as np, shapely, shapely.geometry as sg, shapely.affinity
@@ -107,7 +107,7 @@ def solid(bx):
                         F_ = np.c_[V[t], zf[t]]; F_ = F_ if np.cross(F_[1] - F_[0], F_[2] - F_[0])[2] > 0 else F_[::-1]; k = lv[t] if F_[0] @ F_[0] == np.r_[V[t][0], zf[t][0]] @ np.r_[V[t][0], zf[t][0]] else lv[t][::-1]; R.append((F_, None, None, fl + k))
                         U_ = np.c_[V[t], np.full(3, zu)]; U_ = U_ if np.cross(U_[1] - U_[0], U_[2] - U_[0])[2] < 0 else U_[::-1]; R.append((U_, None, None, np.full(3, col(un * (.62 + .38 * s[t].mean())))))
         P = [tuple(p) for p in c.get('posts', [])]; m = np.array(sg.Polygon(g.exterior if g.geom_type == 'Polygon' else max(g.geoms, key=lambda a: a.area).exterior).minimum_rotated_rectangle.exterior.coords)[:4]; l = [np.hypot(*(m[(k + 1) % 4] - m[k])) for k in range(2)]; ax = (m[1] - m[0]) / l[0] if l[0] >= l[1] else (m[2] - m[1]) / l[1]; ay = np.array([-ax[1], ax[0]]); o = m.mean(0); L, W = max(l), min(l)
-        if not P:
+        if 'posts' not in c:
             n = max(1, int(round((L - 2 * c.get('end', 1.)) / c.get('step', 6.)))); us = np.linspace(-L / 2 + c.get('end', 1.), L / 2 - c.get('end', 1.), n + 1)
             for v in c.get('rows', [-.8, .8]):
                 for u in us: p = o + ax * u + ay * v * W / 2; P.append(tuple(p)) if q.buffer(-.1).contains(sg.Point(p)) else None

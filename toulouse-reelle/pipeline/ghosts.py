@@ -8,9 +8,18 @@ from common import *
 GJ = OUT + '/ghosts.json'; _D = None; _E = {}
 # 航空写真を見て、いまは無いと分かった物（道の上のトラック・工事の機械・木の固まり・標識の門）: 箱の真ん中（原点からの m）
 GONE = [(-330, 77), (665, 325), (-898, -1543), (351, -260), (735, 620), (471, 1117), (-2514, -270), (-2560, -248), (-2570, -285), (-2582, -288), (-2571, -244), (-2533, -258), (-2547, -253), (-575, 651), (-1888, -727), (-1885, -732), (-1936, 1857), (-1177, 1888), (-664, 109), (-279, 1023), (-279, 1033), (-281, 1015), (-1055, 1050), (-1970, 57),
-        (-201, -74.5), (470, -131), (350, -140), (433, 161)]                                      # 催しのテント、薬局の日よけ、測量の日のトラック、日傘
+        (-201, -74.5), (470, -131), (350, -140), (433, 161),
+        (962.3, 1754.4), (-1973.3, -413.6)]                                      # 催しのテント、薬局の日よけ、測量の日のトラック、日傘、取り壊された建物、工事の小屋
 # 下が通れる屋根（柱だけの日よけ）: 足元の地面が見えていても残す
 CANOPY = []                                                                                     # ほかに canopy.json の屋根（開いた形にして残す）
+
+def soft(e):
+    """低い箱のうち、足元の地面が 3 割以上見えていて壁は見えない物 = 店の日よけ（exist.py の結果から）。箱はやめて、布の日よけにする"""
+    return .3 <= e[0] < .5 and e[1] < .3 and e[3] >= 3 and 2. <= (e[6] or 0) <= 4.3 and e[7] < 160
+
+def seen(k):
+    if k[:2] not in _E: f = f'{OUT}/exist/{k[0]}_{k[1]}.json'; _E[k[:2]] = json.load(open(f)) if os.path.exists(f) else {}        # 箱の中の地面が写真に見えている（exist.py）
+    return _E[k[:2]].get(str(k[2]))
 
 def hit(r):
     """この箱を外すか（charts.load_cells から）"""
@@ -21,9 +30,8 @@ def hit(r):
     if _D is None: _D = json.load(open(GJ)) if os.path.exists(GJ) else {}
     k = r['key']; q = _D.get(f'{k[0]}_{k[1]}', {}).get(str(k[2]))
     if q and q[0] in ('drop', 'para'): return True
-    if k[:2] not in _E: f = f'{OUT}/exist/{k[0]}_{k[1]}.json'; _E[k[:2]] = json.load(open(f)) if os.path.exists(f) else {}        # 箱の中の地面が写真に見えている（exist.py）
     import canopy as CN
-    e = _E[k[:2]].get(str(k[2])); return bool(e and e[0] >= .5 and (e[3] >= 2 or e[0] >= .8) and not any(abs(x - u) < 3 and abs(y - v) < 3 for u, v in CANOPY) and CN.which(r) is None)
+    e = seen(k); return bool(e and (e[0] >= .5 and (e[3] >= 2 or e[0] >= .8) or soft(e)) and not any(abs(x - u) < 3 and abs(y - v) < 3 for u, v in CANOPY) and CN.which(r) is None)
 
 def terraces(X, Y, m=8):
     """日よけに直す箱の外形（L93 の m）"""
@@ -32,7 +40,7 @@ def terraces(X, Y, m=8):
     o = []; bx = shapely.box(X - m, Y - m, X + 250 + m, Y + 250 + m)
     for i in (-250, 0, 250):
         for j in (-250, 0, 250):
-            k = [int(n) for n, q in _D.get(f'{X + i}_{Y + j}', {}).items() if q[0] == 'para']; f = f'{OUT}/bld/{X + i}_{Y + j}.pkl'
+            k = [int(n) for n, q in _D.get(f'{X + i}_{Y + j}', {}).items() if q[0] == 'para']; f = f'{OUT}/bld/{X + i}_{Y + j}.pkl'; seen((X + i, Y + j, 0)); k += [int(n) for n, e in _E[X + i, Y + j].items() if e[5] == 'lid' and soft(e) and int(n) not in k]
             if k and os.path.exists(f): R = pickle.load(open(f, 'rb')); o += [g for g in (shapely.from_wkb(R[n]['poly']) for n in k) if g.intersects(bx)]
     return o
 
