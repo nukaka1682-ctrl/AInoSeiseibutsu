@@ -21,12 +21,12 @@ def poses():
     global _POSE
     if _POSE is None:
         import pickle
-        cf, key = OUT + '/pose/cache.pkl', [(f, os.path.getmtime(f)) for f in (OUT + '/pose/final.json', OUT + '/pose/pontneuf.json', OUT + '/panos.pkl') if os.path.exists(f)]      # 地面の高さとの照らし合わせに1分以上かかるので、結果をとっておく
+        cf, key = OUT + '/pose/cache.pkl', [2] + [(f, os.path.getmtime(f)) for f in (OUT + '/pose/final.json', OUT + '/pose/pontneuf.json', OUT + '/panos.pkl') if os.path.exists(f)]      # 地面の高さとの照らし合わせに1分以上かかるので、結果をとっておく
         if os.path.exists(cf):
             q = pickle.load(open(cf, 'rb'))
             if q['key'] == key: _POSE = q['p']; return _POSE
         F = json.load(open(OUT + '/pose/final.json')); ids = list(F); kind = np.array([F[i]['kind'] for i in ids]); good = np.array([F[i]['good'] for i in ids]); us = np.array([F[i]['us'] for i in ids])
-        X = kind == 'X'; use = np.where(X, us[:, :2].max(1) < .7, good); w = np.where(X, np.where(good, 1., .85), .70)
+        X = kind == 'X'; use = np.where(X, us[:, :2].max(1) < .7, good); w = np.where(X, np.where(good, 1., .85), .70); near = ~X & ~use & (us[:, :2].max(1) < 1.4) & (us[:, 3] < 5)      # near: 位置が 1 m ほどずれているかもしれない写真（ほかに写真のない壁にだけ使う）
         ex = OUT + '/pose/pontneuf.json'                                      # 目印に合わせて直した写真（ポン・ヌフ）
         if os.path.exists(ex):
             K = PL.panos()
@@ -34,10 +34,10 @@ def poses():
             for i, (C, R, _) in J.items():
                 if K['kind'][K['idx'][i]] == 'X' and abs(C[2] - gz[i] - 2.285) > .2: continue        # 撮影車の高さは決まっている。合わないものは元の姿勢のまま
                 if i in F: F[i].update(C=C, R=R); j = ids.index(i); use[j] = True; w[j] = 1.
-                else: F[i] = dict(C=C, R=R); ids.append(i); kd = K['kind'][K['idx'][i]]; kind = np.append(kind, kd); use = np.append(use, True); w = np.append(w, 1.)
+                else: F[i] = dict(C=C, R=R); ids.append(i); kd = K['kind'][K['idx'][i]]; kind = np.append(kind, kd); use = np.append(use, True); w = np.append(w, 1.); near = np.append(near, False)
             X = kind == 'X'
-        C = np.array([F[i]['C'] for i in ids]); dz = C[:, 2] - ground_at(C[:, 0], C[:, 1]) - np.where(X, 2.285, 1.9); use = use & ~(np.abs(np.nan_to_num(dz)) > np.where(X, .3, .55))      # 地面からの高さがおかしい写真は使わない
-        _POSE = dict(ids=ids, C=C - np.array([E0, N0, H0]), R=np.array([F[i]['R'] for i in ids]).reshape(-1, 3, 3), use=use, w=w, kind=kind, f=np.where(X, 1074., np.where(kind == 'imaj', 900., 700.)))
+        C = np.array([F[i]['C'] for i in ids]); dz = C[:, 2] - ground_at(C[:, 0], C[:, 1]) - np.where(X, 2.285, 1.9); hz = np.abs(np.nan_to_num(dz)) > np.where(X, .3, .55); near = near & ~hz & ~use; use = use & ~hz      # 地面からの高さがおかしい写真は使わない
+        _POSE = dict(ids=ids, C=C - np.array([E0, N0, H0]), R=np.array([F[i]['R'] for i in ids]).reshape(-1, 3, 3), use=use, near=near, w=w, kind=kind, f=np.where(X, 1074., np.where(kind == 'imaj', 900., 700.)))
         t = cf + '.%d' % os.getpid(); pickle.dump(dict(key=key, p=_POSE), open(t, 'wb')); os.replace(t, cf)
     return _POSE
 
@@ -149,15 +149,18 @@ def pick_far(c, scene, D, near, img, rmax=260.):
 def pick(c, scene, D, kmax=8, rmax=45.):
     """この壁をよく見ている写真を選ぶ。戻り値: (番号, 質 (nz,ns), 見通し (nz,ns)) のリスト"""
     P = poses(); op = c.get('opt') or {}; rmax = op.get('rmax', rmax); Q, N, shp = grid_pts(c, scene); up = Q[:, 2] > scene.ground(Q[:, 0] + N[:, 0] * .5, Q[:, 1] + N[:, 1] * .5) + .1; mid = Q.mean(0); C = P['C']
-    k = np.nonzero((np.hypot(C[:, 0] - mid[0], C[:, 1] - mid[1]) < rmax + c['len'] / 2) & P['use'])[0] if 'only' not in op else [P['ids'].index(i) for i in op['only'] if i in P['ids']]; out = []
-    for i in k:
+    here = np.hypot(C[:, 0] - mid[0], C[:, 1] - mid[1]) < rmax + c['len'] / 2; k = np.nonzero(here & P['use'])[0] if 'only' not in op else [P['ids'].index(i) for i in op['only'] if i in P['ids']]; out = []; rough = 0
+    for i in (*k, -1, *(np.nonzero(here & P['near'])[0] if 'only' not in op else [])):
+        if i < 0:                                                                                # ここから先は、位置が 1 m ほどずれているかもしれない写真: 決まった写真で壁の 3 分の 1 も見えない時だけ
+            if up.any() and out and np.any([o[2] for o in out], 0)[up].mean() > .34: break
+            rough = 1; continue
         d = C[i] - Q; r = np.linalg.norm(d, axis=1); dh = np.hypot(d[:, 0], d[:, 1]); cs = (d * N).sum(1) / np.maximum(dh, .1); f = P['f'][i]; ok = (cs > .20) & (r < rmax) & (r > 1.2) & up
         if ok.sum() < 2: continue
         dens = np.minimum(f / r * cs, f / r * dh / r)
         if (dens[ok] > .2 * D).sum() < 2: continue
         j = np.nonzero(ok)[0]; vis = np.zeros(len(Q), bool); vis[j] = ~scene.blocked(Q[j] + N[j] * .25, np.broadcast_to(C[i], (len(j), 3)))
         if vis.sum() < 2: continue
-        q = np.where(vis, np.clip(dens / D, 0, 1) ** .7 * np.clip(cs, 0, 1) ** .5 * P['w'][i], 0); out.append((i, q, vis))
+        q = np.where(vis, np.clip(dens / D, 0, 1) ** .7 * np.clip(cs, 0, 1) ** .5 * (.4 if rough else P['w'][i]), 0); out.append((i, q, vis))
     if not out: return []
     A = np.array([o[1] for o in out]); have = np.zeros((3, A.shape[1])); sel = []; left = list(range(len(out)))
     while left and len(sel) < kmax:
@@ -298,7 +301,15 @@ def plan(c, scene, img, D=48, dbg=None):
         if m.sum() > 80: g = np.array([np.median(r[..., j][m > .5]) for j in range(3)]); f, ww = blur_m(np.clip(r - g, -.8, .8), m, s1); f = cv2.GaussianBlur(g + f * np.clip(ww * 4, 0, 1)[..., None], (0, 0), s1 * .4)
         f = np.clip(f, -1.3, 1.3); Gf[k] = f; F[k] = np.log(lo + 8) + f; t = (accm < .5) & V[k]['m']; acc[t] = (np.exp(F[k]) - 8)[t]; accm = np.maximum(accm, V[k]['m'].astype(np.float32))
     w6, h6 = max(3, w // 2), max(3, h // 2); ar = lambda x: cv2.resize(x.astype(np.float32), (w6, h6), interpolation=cv2.INTER_AREA); nd6 = ar(need) > .3
-    lab, k0 = seam_cut(np.stack([ar(u) for u in U]), np.stack([ar(cv2.GaussianBlur(f, (0, 0), 1.)) for f in F]), nd6) if n > 1 else (np.zeros((h6, w6), int), 0)
+    cut = lambda: seam_cut(np.stack([ar(u) for u in U]), np.stack([ar(cv2.GaussianBlur(f, (0, 0), 1.)) for f in F]), nd6) if n > 1 else (np.zeros((h6, w6), int), 0)
+    lab, k0 = cut()
+    for s0_, s1_, a0, a1, sc in c.get('avoid') or []:                                            # 人や車が描かれてしまった所（people.py）: そこだけ、使った写真を外して選び直す
+        u0, u1 = (int(np.clip(round(v * DL), 0, w)) for v in (s0_, s1_)); v0, v1 = (int(np.clip(round((z1 - v) * DL), 0, h)) for v in (a1, a0)); fx, fy = w6 / w, h6 / h; q = lab[int(v0 * fy):int(np.ceil(v1 * fy)), int(u0 * fx):int(np.ceil(u1 * fx))]
+        if not q.size or u1 <= u0 or v1 <= v0: continue
+        for k in np.unique(q):
+            if (q == k).mean() < .04 or sc < .45 and not any(V[j]['m'][v0:v1, u0:u1].mean() > .5 for j in range(n) if j != k): continue      # ほかに写真がなければ、はっきりした時だけ消す
+            V[k]['b1'][v0:v1, u0:u1] = 1; V[k]['m'][v0:v1, u0:u1] = False; U[k][v0:v1, u0:u1] += 3.
+        lab, k0 = cut()
     cnt = np.bincount(lab[nd6].ravel() if nd6.any() else lab.ravel(), minlength=n); used = [int(k) for k in np.argsort(-cnt) if cnt[k] > 0]; k0 = used[0]; lab[~np.isin(lab, used)] = k0; UV = []
     for k in used:
         v = V[k]; ve = np.clip(v['lp'] - 38, 0, 90) * np.clip((v['lp'] / np.maximum(v['md'], 12) - .28) / .25, 0, 1) * .75; k1 = np.clip(v['md'] / np.maximum(v['md'] - ve, 8), 1, 1.6) if ve.max() > 3 else None

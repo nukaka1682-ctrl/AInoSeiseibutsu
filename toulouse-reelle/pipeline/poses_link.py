@@ -2,7 +2,8 @@
 match: 近くの写真どうしで同じ点（SIFT）を探し、2 枚の位置関係に合うものだけを残す
 solve: 全部の写真を同時に解く。見つけた点は建物の壁（公図の線）か地面の上にある、という条件で、縮尺と位置が決まる
 使い方: python3 poses_link.py match <並列> [E N 半径]     → $OUT/pose/link/<X>_<Y>.npz
-        python3 poses_link.py solve [E N 半径]            → $OUT/pose/linked.json {id: [C(3), R(9), 誤差(3), 点の数, 残差°]}"""
+        python3 poses_link.py match2 <並列>               posefix.py が外した写真と poses_flip.py が向きを直した写真だけを、もう一度見くらべる → $OUT/pose/link2/
+        python3 poses_link.py apply                       全部を同時に解いて final.json に入れる"""
 import sys, os, json, math, time, numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
@@ -130,7 +131,7 @@ def pairs(ids=None, near=4, more=4, rmax=27.):
     """直したい写真と、そのまわりの写真の組"""
     from scipy.spatial import cKDTree
     P = F.poses(); D = PL.panos(); M = D['M']; use, kind, C = P['use'], P['kind'], P['C'][:, :2]; ok = np.isin(kind, KIND); A = np.nonzero(ok & use)[0]; Q = np.nonzero(ok)[0]; Ta, Tq = cKDTree(C[A]), cKDTree(C[Q]); S = set(); seq = {}
-    tgt = np.nonzero(ok & ~use)[0] if ids is None else ids
+    tgt = np.nonzero(ok & ~use)[0] if ids is None else [i for i in ids if ok[i]]
     for i in Q: m = M[D['idx'][P['ids'][i]]]; seq.setdefault(m['col'], []).append((m['rk'] or 0, int(i)))
     pos = {}
     for v in seq.values():
@@ -171,13 +172,38 @@ def split(S):
     for k, v in G.items(): v.sort(key=lambda p: (round((C[p[0], 0] + C[p[0], 1]) / 30), p))
     return G
 
+def again():
+    """もとの位置や向きを直したので、見くらべをやり直す写真（posefix.py が外したもの、poses_flip.py が向きを直したもの）"""
+    A = set()
+    for f in ('again', 'bad'):
+        f = f'{OUT}/pose/{f}.json'
+        if os.path.exists(f): A |= set(json.load(open(f)))
+    return A
+
+def lonely(ix, gap=10., sep=9.):
+    """もう一度見くらべる写真: まだ使えず、位置の見当はついていて、近くに使える写真がなく、建物のそばにあるもの（多すぎると時間がかかるので）"""
+    from scipy.spatial import cKDTree
+    P = F.poses(); C = P['C'][:, :2]; T = cKDTree(C[P['use']]); q = np.nonzero(~P['use'] & np.isin(P['kind'], KIND))[0]; J = json.load(open(OUT + '/pose/final.json')); d = T.query(C[q])[0]
+    q = [i for i, a in zip(q, d) if a > gap and P['ids'][i] in J and max(J[P['ids'][i]]['us'][:2]) < 2.6 and np.hypot(*(C[i] + [E0 - PONT_NEUF[0], N0 - PONT_NEUF[1]])) < 2620]; q.sort(key=lambda i: (int((C[i, 0] + E0) // 250), int((C[i, 1] + N0) // 250), max(J[P['ids'][i]]['us'][:2]))); kept = []; K = {}
+    for i in q:
+        X, Y = int((C[i, 0] + E0) // 250 * 250), int((C[i, 1] + N0) // 250 * 250); G = walls(X, Y)[0]
+        if not len(G): continue
+        m = (G[:, :2] + G[:, 2:]) / 2; k = np.hypot(*(m - C[i]).T) < 26
+        if np.hypot(*(G[k, 2:] - G[k, :2]).T).sum() < 24: continue                                # 建物の壁が近くにほとんどない所（公園、河岸）
+        a, b = int(C[i, 0] // 10), int(C[i, 1] // 10)
+        if any(np.hypot(*(C[i] - C[j])) < sep for u in (-1, 0, 1) for v in (-1, 0, 1) for j in K.get((a + u, b + v), [])): continue      # たがいに近いものは 1 枚に
+        K.setdefault((a, b), []).append(i); kept.append(int(i))
+    return kept
+
 def load():
     import glob
     P = F.poses(); ix = {q: k for k, q in enumerate(P['ids'])}; I, J, A, B, FL, SW, N, S = [], [], [], [], [], [], [], set()
-    for f in sorted(glob.glob(LD + '/*_*.npz')):
+    bad = again()
+    for f in sorted(glob.glob(LD + '2/*_*.npz')) + sorted(glob.glob(LD + '/*_*.npz')):
         if f.endswith('.tmp.npz'): continue
-        z = np.load(f); o = np.r_[0, np.cumsum(z['n'])].astype(int); a, b, ni = z['a'], z['b'], z['ni']; da, db, fl, sw = z['da'], z['db'], z['fl'], z['sw']
+        old = not os.path.dirname(f).endswith('2'); z = np.load(f); o = np.r_[0, np.cumsum(z['n'])].astype(int); a, b, ni = z['a'], z['b'], z['ni']; da, db, fl, sw = z['da'], z['db'], z['fl'], z['sw']
         for k in range(len(a)):
+            if old and (str(a[k]) in bad or str(b[k]) in bad): continue                          # まちがった位置から決めた壁の線がついているので使わない
             i, j = ix.get(str(a[k])), ix.get(str(b[k]))
             if i is None or j is None or (i, j) in S or ni[k] < 14: continue
             s = slice(o[k], o[k + 1]); S.add((i, j)); I.append(i); J.append(j); A.append(da[s]); B.append(db[s]); FL.append(fl[s]); SW.append(sw[s]); N.append(o[k + 1] - o[k])
@@ -241,9 +267,11 @@ def held(D, frac=.5, seed=2):
         if k.sum() > 3: d = np.hypot(*e[k, :2].T); print('sd %.2f-%.2f' % (lo, hi), 'n', k.sum(), 'xy p50/75/90', np.percentile(d, [50, 75, 90]).round(2), 'z', np.percentile(np.abs(e[k, 2]), [50, 90]).round(2), 'yaw', np.percentile(np.abs(yw[k]), [50, 90]).round(2))
     return Z, q
 
-if __name__ == '__main__' and sys.argv[1] == 'match':
+if __name__ == '__main__' and sys.argv[1] in ('match', 'match2'):
     from multiprocessing import Pool
-    n = int(sys.argv[2]); S = pairs(); G = split(S); ce = lambda k: math.hypot(k[0] + 125 - PONT_NEUF[0], k[1] + 125 - PONT_NEUF[1]); L = sorted(G.items(), key=lambda t: ce(t[0])); print('pairs', len(S), 'cells', len(L), flush=True); t0 = time.time()
+    ids = None
+    if sys.argv[1] == 'match2': LD += '2'; ix = {q: k for k, q in enumerate(F.poses()['ids'])}; ids = lonely(ix)
+    n = int(sys.argv[2]); S = pairs(ids) if ids is None else pairs(ids, 3, 1); G = split(S); ce = lambda k: math.hypot(k[0] + 125 - PONT_NEUF[0], k[1] + 125 - PONT_NEUF[1]); L = sorted(G.items(), key=lambda t: ce(t[0])); print('pairs', len(S), 'cells', len(L), flush=True); t0 = time.time()
     if len(sys.argv) > 5: cx, cy, rr = map(float, sys.argv[3:6]); L = [q for q in L if math.hypot(q[0][0] + 125 - cx, q[0][1] + 125 - cy) < rr]
     with Pool(n) as p:
         for k, r in enumerate(p.imap_unordered(cell, L)): print(k + 1, len(L), *r, round(time.time() - t0), 's', flush=True)

@@ -31,8 +31,9 @@ def init(X, Y):
 def work(ch):
     C = G['C'][2]; img = G['img']; P = []; out = []; F.poses()
     for i in ch:
+        i, av = i if isinstance(i, tuple) else (i, None)
         try:
-            t = time.time(); c = C[i]; op = c.get('opt') or {}
+            t = time.time(); c = dict(C[i], avoid=av) if av else C[i]; op = c.get('opt') or {}
             if 'pn' in op:                                                                  # ポン・ヌフの側面は専用の絵から
                 import pontneuf as PN
                 im = PN.chart_image(c, op['pn'], c['z0'], c['z1'], op['D']); out.append((i, dict(zg=np.full(4, c['z0'], np.float32), len=c['len'], ids=[], n=1, nm=[], q=1., hz=0., lum=120., miss=0., fin=True, b=[dict(zt=c['z1'], zb=c['z0'], D=op['D'], sh=im.shape[:2], im=cv2.imencode('.webp', im, [cv2.IMWRITE_WEBP_QUALITY, 92])[1].tobytes(), cov=cv2.imencode('.png', np.full((4, 4), 255, np.uint8))[1].tobytes())], dt=0.))); continue
@@ -75,6 +76,16 @@ def cell(X, Y, n):
         for j, o in enumerate(pool.imap_unordered(work, ch)):
             res.update(o)
             if j % 10 == 9: print(X, Y, j + 1, len(ch), round(time.time() - t0), 's', flush=True)
+        import people as PE
+        AV = {}; ks = None; nb = 0
+        for _ in range(3):                                                                       # 人や車が描かれてしまった所を、別の写真に差し替える
+            try: new = PE.find(C, res, ks)
+            except Exception as e: print('people', repr(e)[:200], flush=True); break
+            if not new: break
+            for i, v in new.items(): AV.setdefault(i, []).extend(v); nb += len(v)
+            k2 = sorted(new); ks = set(k2)
+            for o in pool.imap_unordered(work, [[(i, AV[i]) for i in k2[j:j + 6]] for j in range(0, len(k2), 6)]): res.update({i: r for i, r in o if r and 'b' in r})
+        print(X, Y, 'people', len(AV), 'walls', nb, 'boxes', round(time.time() - t0), 's', flush=True)
     er = [r['err'] for r in res.values() if r and 'err' in r]; ok = [r for r in res.values() if r and 'b' in r]; pickle.dump(res, open(p + '.tmp', 'wb')); os.replace(p + '.tmp', p)
     print(X, Y, 'DONE', round(time.time() - t0), 's ok', len(ok), 'none', sum(r is None for r in res.values()), 'err', len(er), er[:2], 'MB', round(sum(len(b['im']) for r in ok for b in r['b']) / 1e6, 1), 'Mpx', round(sum(b['sh'][0] * b['sh'][1] for r in ok for b in r['b']) / 1e6, 1), flush=True); clean()
 

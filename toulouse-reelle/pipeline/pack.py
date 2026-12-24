@@ -465,7 +465,8 @@ def outlines(t, B):
     U = shapely.union_all([b['poly'].buffer(.05, join_style='mitre') for b in B if b['poly'].intersects(bx)]) if B else None
     if U is None or U.is_empty: return R
     import porches as PO; Q = PO.near(*bx.bounds)                                                             # 下を通り抜ける道は、当たりからも抜く
-    if Q: U = U.difference(shapely.union_all([r['q'] for r in Q]))
+    import canopy as CN; Q = [r['q'] for r in Q] + CN.open_(bx.bounds)                                        # 柱だけの大きな屋根の下も通れる
+    if Q: U = U.difference(shapely.union_all(Q))
     for p in polys(U.buffer(-.05, join_style='mitre').simplify(.12).intersection(bx)):
         for r in [p.exterior] + list(p.interiors): c = np.array(r.coords)[:-1]; R.append(M.delta(C100(c - O)))
     return R

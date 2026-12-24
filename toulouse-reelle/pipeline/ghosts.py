@@ -10,7 +10,7 @@ GJ = OUT + '/ghosts.json'; _D = None; _E = {}
 GONE = [(-330, 77), (665, 325), (-898, -1543), (351, -260), (735, 620), (471, 1117), (-2514, -270), (-2560, -248), (-2570, -285), (-2582, -288), (-2571, -244), (-2533, -258), (-2547, -253), (-575, 651), (-1888, -727), (-1885, -732), (-1936, 1857), (-1177, 1888), (-664, 109), (-279, 1023), (-279, 1033), (-281, 1015), (-1055, 1050), (-1970, 57),
         (-201, -74.5), (470, -131), (350, -140), (433, 161)]                                      # 催しのテント、薬局の日よけ、測量の日のトラック、日傘
 # 下が通れる屋根（柱だけの日よけ）: 足元の地面が見えていても残す
-CANOPY = [(371, -171), (49, 104)]
+CANOPY = []                                                                                     # ほかに canopy.json の屋根（開いた形にして残す）
 
 def hit(r):
     """この箱を外すか（charts.load_cells から）"""
@@ -22,7 +22,8 @@ def hit(r):
     k = r['key']; q = _D.get(f'{k[0]}_{k[1]}', {}).get(str(k[2]))
     if q and q[0] in ('drop', 'para'): return True
     if k[:2] not in _E: f = f'{OUT}/exist/{k[0]}_{k[1]}.json'; _E[k[:2]] = json.load(open(f)) if os.path.exists(f) else {}        # 箱の中の地面が写真に見えている（exist.py）
-    e = _E[k[:2]].get(str(k[2])); return bool(e and e[0] >= .5 and (e[3] >= 2 or e[0] >= .8) and not any(abs(x - u) < 3 and abs(y - v) < 3 for u, v in CANOPY))
+    import canopy as CN
+    e = _E[k[:2]].get(str(k[2])); return bool(e and e[0] >= .5 and (e[3] >= 2 or e[0] >= .8) and not any(abs(x - u) < 3 and abs(y - v) < 3 for u, v in CANOPY) and CN.which(r) is None)
 
 def terraces(X, Y, m=8):
     """日よけに直す箱の外形（L93 の m）"""
