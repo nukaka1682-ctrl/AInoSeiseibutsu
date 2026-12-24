@@ -19,13 +19,13 @@ def crop(path, C, R, yaw, pit, w, hf=HF, ar=AR):
 
 def forward(R): v = R[:, 1]; return math.degrees(math.atan2(v[0], v[1])) % 360       # 車の進む向き
 
-def when(m):
+def when(m, kind=''):
     """撮った時刻（太陽の位置で数える 0〜24 時、日本でいう夏時間のない現地時刻に近い値）と通し日"""
     import datetime as D; t = m.get('t') or m.get('datetime') or m.get('date'); 
     try: d = D.datetime.fromisoformat(str(t).replace('Z', '+00:00'))
     except Exception: return 15., 150
     if d.tzinfo: d = d.astimezone(D.timezone.utc)
-    return d.hour + d.minute / 60 + 2., d.timetuple().tm_yday      # sunAt は夏時間（UTC+2）で数える
+    return d.hour + d.minute / 60 + (0. if kind == 'osm' else 2.), d.timetuple().tm_yday      # sunAt は夏時間（UTC+2）で数える。OSM フランスの写真の時刻は、もともと現地の時刻
 
 def lab(pid, C, R, yaw, pit, n=160):
     """切り出す範囲に写っている物の割合（街なみの写真の種類分け 0〜18）と、空の青さ"""
@@ -34,26 +34,40 @@ def lab(pid, C, R, yaw, pit, n=160):
     W = PL.SEG_W; H = W // 2; full = np.full((H, W), 255, np.uint8); full[PL.SEG_Y0:PL.SEG_Y0 + PL.SEG_H] = sg; h = int(n / AR); f = n / 2 / math.tan(math.radians(HF / 2)); a, p = math.radians(yaw), math.radians(pit); fw = np.array([math.sin(a) * math.cos(p), math.cos(a) * math.cos(p), math.sin(p)]); rt = np.array([math.cos(a), -math.sin(a), 0]); up = np.cross(rt, fw)
     x, y = np.meshgrid(np.arange(n) + .5 - n / 2, h / 2 - np.arange(h) - .5); d = fw * f + x[..., None] * rt + y[..., None] * up; u, v, _ = project_equirect(d.reshape(-1, 3) + C, C, R, W, H); l = full[np.clip(v.astype(int), 0, H - 1), u.astype(int) % W]; b = np.bincount(l, minlength=256)[:19] / len(l); return b
 
+def tone_ok(m, C, R, yaw, pit):
+    """白とび・黒つぶれ・逆光がなく、のっぺりしていない絵か → 0（だめ）〜1"""
+    p = PL.get_pano(m, 'sd'); im = crop(p, C, R, yaw, pit, 320) if p else None
+    if im is None: return 0.
+    g = im.astype(np.float32); y = g @ np.float32([.114, .587, .299]); lo = y[60:]; e = cv2.Laplacian(cv2.GaussianBlur(y, (0, 0), 1.), cv2.CV_32F); d = float((np.abs(e[60:]) > 3).mean())
+    return max(0., 1 - 5 * max(0, float((y > 251).mean()) - .10) - 4 * max(0, float((lo < 16).mean()) - .04) - 2.5 * max(0, float((lo > 246).mean()) - .02) - .012 * max(0, 78 - float(np.median(lo))) - 3 * max(0, .22 - d))
+
 def choose(R_, gap, cap):
     """見比べる場所を選ぶ。名所のそばを先に、残りは街じゅうに散らす → [(写真の番号, 方位, 仰角, 題)]"""
-    import landmarks as LM; P = F.poses(); C = P['C']; ok = P['use'] & (P['w'] >= .7) & (np.hypot(C[:, 0] + E0 - PONT_NEUF[0], C[:, 1] + N0 - PONT_NEUF[1]) < R_ - 15); K = np.nonzero(ok)[0]; xy = C[K, :2]; rng = np.random.default_rng(5); got = []; out = []
-    good = lambda b: b is not None and b[[13, 14, 15, 16]].sum() < .07 and b[[11, 12, 17, 18]].sum() < .05 and b[8] < .45 and b[2] > .16 and .08 < b[10] < .62
-    val = lambda b: b[2] * 1.2 + b[10] * .4 - b[[13, 14, 15]].sum() * 5 - b[[11, 12, 17, 18]].sum() * 4 - max(0, b[8] - .2)
+    import landmarks as LM; P = F.poses(); D = PL.panos(); M = lambda i: D['M'][D['idx'][P['ids'][i]]]; C = P['C']; ok = P['use'] & (P['w'] >= .7) & (np.hypot(C[:, 0] + E0 - PONT_NEUF[0], C[:, 1] + N0 - PONT_NEUF[1]) < R_ - 15); K = np.nonzero(ok)[0]; xy = C[K, :2]; rng = np.random.default_rng(5); got = []; out = []
+    def val(b):
+        """写っている物の割合から: 建物・空・地面がほどよく入り、車や人が少ないほどよい"""
+        if b is None or b[[13, 14, 15, 16]].sum() > .07 or b[[11, 12, 17, 18]].sum() > .05 or b[8] > .45 or not .16 < b[2] + b[3] < .70 or not .08 < b[10] < .58 or b[[0, 1, 9]].sum() < .07: return None
+        return .9 - 1.2 * abs(b[2] - .42) - .5 * abs(b[10] - .28) - b[[13, 14, 15]].sum() * 5 - b[[11, 12, 17, 18]].sum() * 4 - max(0, b[8] - .2) + .1 * min(1, b[1] * 5)
     for q in LM.L:
-        x, y = q[3] - E0, q[4] - N0; d = np.hypot(xy[:, 0] - x, xy[:, 1] - y); r = min(q[5], 70); c = K[(d > max(14, r * .35)) & (d < r + 75)]; best = None
-        for i in rng.permutation(c)[:60]:
-            yaw = math.degrees(math.atan2(x - C[i, 0], y - C[i, 1])) % 360; b = lab(P['ids'][i], C[i], P['R'][i], yaw, 7)
-            if not good(b): continue
-            v = val(b) + (.15 if P['kind'][i] == 'X' else 0) - abs(math.hypot(x - C[i, 0], y - C[i, 1]) - r - 15) / 250
-            if best is None or v > best[0]: best = (v, i, yaw)
-        if best: out.append((best[1], best[2], 7., q[2])); got.append(C[best[1], :2])
+        x, y = q[3] - E0, q[4] - N0; d = np.hypot(xy[:, 0] - x, xy[:, 1] - y); r = min(q[5], 70); c = K[(d > max(14, r * .35)) & (d < r + 85)]; best = []
+        for i in rng.permutation(c)[:140]:
+            y0 = math.degrees(math.atan2(x - C[i, 0], y - C[i, 1])) % 360
+            for a in (0, -22, 22):
+                v = val(lab(P['ids'][i], C[i], P['R'][i], y0 + a, 8))
+                if v is not None: best.append((v + (.12 if P['kind'][i] == 'X' else 0) - .004 * abs(a) - abs(math.hypot(x - C[i, 0], y - C[i, 1]) - r - 18) / 250, int(i), (y0 + a) % 360))
+        best.sort(reverse=True); t = [(v + .9 * tone_ok(M(i), C[i], P['R'][i], a, 8), i, a) for v, i, a in best[:14]]
+        if t:
+            v = max(t)
+            if v[0] > .9: out.append((v[1], v[2], 8., q[2])); got.append(C[v[1], :2])
     n0 = len(out)
     for i in rng.permutation(K):
         if len(out) >= cap: break
         if any(np.hypot(*(C[i, :2] - g)) < gap for g in got): continue
         t = []
-        for a in (0, 180, 50, -50): yaw = (forward(P['R'][i]) + a) % 360; b = lab(P['ids'][i], C[i], P['R'][i], yaw, 6); t.append((val(b) - (.12 if a in (50, -50) else 0), yaw)) if good(b) else None
-        if t: v = max(t); out.append((int(i), v[1], 6., '')); got.append(C[i, :2])
+        for a in (0, 180, 40, -40): yaw = (forward(P['R'][i]) + a) % 360; v = val(lab(P['ids'][i], C[i], P['R'][i], yaw, 6)); t.append((v - (.06 if abs(a) == 40 else 0), yaw)) if v is not None else None
+        if not t: continue
+        v = max(t)
+        if v[0] > .45 and tone_ok(M(i), C[i], P['R'][i], v[1], 6) > .72: out.append((int(i), v[1], 6., '')); got.append(C[i, :2])
     print('compare', len(out), 'landmark', n0); return out
 
 WHO = dict(toulouse_metropole_topo='Toulouse Métropole', topologie11='Topologie', imasup='IMAJNET', sc_vigicrues='SCHAPI Vigicrues'); WHO['sogefi sig'] = 'SOGEFI'
@@ -67,7 +81,7 @@ def make_set(R_, dst, gap=170, cap=110, w=1280):
     for i, yaw, pit, cap_ in choose(R_, gap, cap):
         m = M['M'][M['idx'][P['ids'][i]]]; pth = PL.get_pano(m, 'hd')
         if not pth: continue
-        im = crop(pth, P['C'][i], P['R'][i], yaw, pit, w); h, day = when(m); top = im[:im.shape[0] // 3].reshape(-1, 3).astype(float); sk = top[top.mean(1) > 90]; br = float(np.median(sk[:, 0] / np.maximum(sk[:, 2], 1))) if len(sk) > 500 else 1.3; cl = .2 if br > 1.35 else .55 if br > 1.12 else .95
+        im = crop(pth, P['C'][i], P['R'][i], yaw, pit, w); h, day = when(m, P['kind'][i]); top = im[:im.shape[0] // 3].reshape(-1, 3).astype(float); sk = top[top.mean(1) > 90]; br = float(np.median(sk[:, 0] / np.maximum(sk[:, 2], 1))) if len(sk) > 500 else 1.3; cl = .2 if br > 1.35 else .55 if br > 1.12 else .95
         cr = f"{credit(m)} {str(m.get('t') or m.get('datetime') or m.get('date') or '')[:7]}"; S.append(cr) if cr not in S else None
         cv2.imwrite(f'{dst}/cmp/{k}.webp', im, [cv2.IMWRITE_WEBP_QUALITY, 80]); c = P['C'][i]; L.append([int(round(c[0] * 100)), int(round(c[1] * 100)), int(round(c[2] * 100)), int(round(yaw * 100)), int(pit * 100), cap_, S.index(cr), int(round(min(20.3, max(7.5, h)) * 100)), day, int(cl * 100)]); k += 1
     json.dump(dict(p=L, f=[HF, AR], s=S), open(dst + '/cmp.json', 'w'), ensure_ascii=False, separators=(',', ':')); print('cmp', len(L), sum(os.path.getsize(f'{dst}/cmp/{j}.webp') for j in range(k)) // 1024, 'KB')
@@ -83,7 +97,7 @@ if __name__ == '__main__':
             if any(np.hypot(*(q[:2] - g)) < 28 for g in got): continue
             pth = H(i)
             if not pth: continue
-            got.append(q[:2]); yaw = (forward(P['R'][i]) + rng.choice([0, 0, 180, 60, -60, 120])) % 360; h, day = when(M[ix[P['ids'][i]]]); cv2.imwrite(f'{out}_{len(L)}.jpg', crop(pth, P['C'][i], P['R'][i], yaw, 6, 960), [1, 90]); L.append([*np.round(q, 2).tolist(), round(yaw, 1), 6, round(min(20.5, max(7.5, h)), 2), day, P['ids'][i], P['kind'][i]])
+            got.append(q[:2]); yaw = (forward(P['R'][i]) + rng.choice([0, 0, 180, 60, -60, 120])) % 360; h, day = when(M[ix[P['ids'][i]]], P['kind'][i]); cv2.imwrite(f'{out}_{len(L)}.jpg', crop(pth, P['C'][i], P['R'][i], yaw, 6, 960), [1, 90]); L.append([*np.round(q, 2).tolist(), round(yaw, 1), 6, round(min(20.5, max(7.5, h)), 2), day, P['ids'][i], P['kind'][i]])
             if len(L) == n: break
         json.dump(L, open(out + '.json', 'w')); print(json.dumps(L))
     elif sys.argv[1] == 'set': make_set(float(sys.argv[2]), sys.argv[3], *map(float, sys.argv[4:5]))

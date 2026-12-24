@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np, shapely, shapely.geometry as sg
 from common import *
 NJ = OUT + '/newer.json'; _D = None
-LOST = [(-1882.3, 1119.9)]                                                                   # 測量の後に取り壊された建物（写真で確かめた物。真ん中の位置）
+LOST = [(-1882.3, 1119.9), (774.1, 104.4), (753.8, 90.8), (-1458.6, 471.7), (1606.0, -1491.0), (-634.7, -1606.0)]                                                                   # 測量の後に取り壊された建物（写真で確かめた物。真ん中の位置）
 
 def lost(r):
     b = shapely.from_wkb(r['poly']).centroid; return any(abs(b.x - E0 - x) < 2 and abs(b.y - N0 - y) < 2 for x, y in LOST)
@@ -14,7 +14,8 @@ def lost(r):
 def fix(r):
     """r の高さを直す（charts.load_cells から）。作らない建物なら True"""
     global _D
-    if not r.get('new'): return lost(r)
+    if lost(r): return True
+    if not r.get('new'): return False
     if _D is None: _D = json.load(open(NJ)) if os.path.exists(NJ) else {}
     h = _D.get(str(r['id']))
     if h is None: return False
@@ -28,7 +29,7 @@ def gone(X, Y, m):
     for i in (-1, 0, 1):
         for j in (-1, 0, 1):
             p = f'{OUT}/bld/{X + 250 * i}_{Y + 250 * j}.pkl'
-            if os.path.exists(p): o += [shapely.from_wkb(r['poly']) for r in pickle.load(open(p, 'rb')) if (_D.get(str(r['id'])) == 0 if r.get('new') else lost(r))]
+            if os.path.exists(p): o += [shapely.from_wkb(r['poly']) for r in pickle.load(open(p, 'rb')) if lost(r) or r.get('new') and _D.get(str(r['id'])) == 0]
     bx = shapely.box(X - m, Y - m, X + 250 + m, Y + 250 + m); return [q for q in o if q.intersects(bx)]
 
 def judge(q, F, T):
