@@ -118,11 +118,14 @@ def cell(X, Y, V=None):
     T = cKDTree(P[:, :2]) if len(P) else None; RD = roads(); RD = RD[(abs(RD[:, 0] - X - 125) < 180) & (abs(RD[:, 1] - Y - 125) < 180)]; RT = cKDTree(RD[:, :2]) if len(RD) else None
     # ---- 日よけ・屋台: 高さ 2〜3.4 m に面があって、下があまりない
     CF = osm(); CF = CF[(CF[:, 2] == KIND.index('cafe')) & (abs(CF[:, 0] - X - 125) < 160) & (abs(CF[:, 1] - Y - 125) < 160)]; CF = cKDTree(CF[:, :2]) if len(CF) else None
-    for c in label((h > 1.9) & (h < 3.5), 3):
-        if len(c) < 25: continue
+    import awnings as AN; AW, ua = AN.find(P, h, [b['poly'] for b in B if not b['civ']], E0, N0, shapely.box(X - E0 - 4, Y - N0 - 4, X - E0 + 254, Y - N0 + 254))
+    AW = [q for q in AW if any(shapely.contains_xy(g_, q[0] + np.cos(q[2]) * q[4] * .6, q[1] + np.sin(q[2]) * q[4] * .6) for g_ in TE) or CF is not None and CF.query(q[:2])[0] < 16]
+    if AW: used |= ua
+    for c in AN.parasols(P, h, ~used, X, Y, m):
         x, y, l, w, a = rect(P[c, :2]); hm = np.percentile(h[c], 80)
         if w < 1.5 or l < 1.6: continue
-        d = P[c, :2] - (x, y); u, v = d @ (np.cos(a), np.sin(a)), d @ (-np.sin(a), np.cos(a)); nu, nv = max(1, round(l / 3.3)), max(1, round(w / 3.3)); su, sv = l / nu, w / nv
+        d = P[c, :2] - (x, y); u, v = d @ (np.cos(a), np.sin(a)), d @ (-np.sin(a), np.cos(a))
+        nu, nv = max(1, round(l / 4.3)), max(1, round(w / 4.3)); su, sv = l / nu, w / nv
         for i in range(nu):
             for k in range(nv):
                 q = (np.floor((u + l / 2) / su).clip(0, nu - 1) == i) & (np.floor((v + w / 2) / sv).clip(0, nv - 1) == k); A = len(np.unique(np.floor(np.c_[u[q], v[q]] / .25), axis=0)) * .0625 / (su * sv)
@@ -191,11 +194,29 @@ def cell(X, Y, V=None):
     out['car'] = [c for _, c in GO]
     cars = np.float64([[c[0], c[1]] for c in out['car']] or [[-1e9, -1e9]]); CT = cKDTree(cars)
     old, oldw = shapely.prepared.prep(OLD), shapely.prepared.prep(OLDW); onb = lambda x, y: bg.max() > 0 and bool((bg[max(0, int((Y + 252 + m - y) / .25) - 6):int((Y + 252 + m - y) / .25) + 7, max(0, int((x - X + m + 2) / .25) - 6):int((x - X + m + 2) / .25) + 7] > 0).mean() > .3)
+    # ---- 布の色: 2 つの航空写真のうち、布が写っている方（まわりの地面と色のちがう方）から。どちらにも写っていなければ、よくある色
+    pc_ = TR.ortho('pcrs', X, Y, m, .2)
+    def cloth(x, y, a, l, w, out_=None):
+        B_ = []
+        for im in (pc_, hr):
+            pk = lambda cx, cy, L_, W_: im[tuple(np.clip(q, 0, im.shape[0] - 1) for q in (lambda u, v: (((Y + 250 + m - (cy + u * np.sin(a) + v * np.cos(a))) / .2).astype(int), ((cx + u * np.cos(a) - v * np.sin(a) - X + m) / .2).astype(int)))(*[q.ravel() for q in np.meshgrid(np.linspace(-L_ / 2, L_ / 2, 16), np.linspace(-W_ / 2, W_ / 2, 10))]))].astype(np.float32)[:, ::-1]
+            q = pk(x, y, l * .8, w * .75); br = q.sum(1); c_ = np.median(q[br >= np.percentile(br, 40)], 0); D_ = []
+            for r_ in ((out_,) if out_ is not None else np.arange(0, 6.2, np.pi / 2) + a): R_ = pk(x + np.cos(r_) * (max(l, w) / 2 + .9), y + np.sin(r_) * (max(l, w) / 2 + .9), 1., 1.); D_.append(np.median(R_, 0))
+            t_ = lambda v: np.r_[v.mean() * .55, (v - v.mean()) * 1.6]; B_.append((float(np.median([np.linalg.norm(t_(c_) - t_(d_)) for d_ in D_])), c_))
+        dd, c_ = max(B_, key=lambda b: b[0])
+        if dd < 13: c_ = np.array([(203, 188, 160), (216, 212, 204), (196, 180, 150), (208, 200, 186), (122, 34, 36), (40, 50, 82), (98, 98, 101), (44, 44, 46)][int(abs(np.sin(x * 12.9898 + y * 78.233)) * 43758.5453 % 1 * 8)], float)
+        return [int(v) for v in np.clip(c_, 0, 255)]
     # ---- 日よけのうち、車（バンやバス）でないもの
     PA, out['para'] = out['para'], []
     for x, y, l, w, a, hm, q, low in PA:
         if not inn(x, y) or CT.query((x, y))[0] < 1.5: continue
-        br = q.sum(1); c = np.median(q[br >= np.percentile(br, 40)], 0); out['para'].append([round(x, 2), round(y, 2), round(gz1(x, y), 2), round(float(np.degrees(a)), 1), round(l, 2), round(w, 2), round(float(hm), 2), [int(v) for v in c]])
+        t_ = np.arange(0, 2 * np.pi, .4); zc_ = gz(x + np.r_[0, np.cos(t_)] * .8, y + np.r_[0, np.sin(t_)] * .8); zr_ = np.stack([gz(x + r_ * np.cos(t_), y + r_ * np.sin(t_)) for r_ in (3.5, 5.)])
+        if np.percentile(zr_, 75) - np.median(zc_) > .7 or np.ptp(zc_) > .55: continue            # 地下駐車場へ下りる坂の中や、段の上には日よけを置かない
+        c = cloth(x, y, a, l, w); out['para'].append([round(x, 2), round(y, 2), round(gz1(x, y), 2), round(float(np.degrees(a)), 1), round(l, 2), round(w, 2), round(float(hm), 2), [int(v) for v in c]])
+    for x, y, a, l, w, hw, dr_ in AW:                                                         # 壁の日よけ: a = 壁から外へ向かう向き、9 番目 = 前の端が下がる高さ
+        mx_, my_ = x + np.cos(a) * w * .5, y + np.sin(a) * w * .5
+        if not inn(x, y) or CT.query((mx_, my_))[0] < 1.3: continue
+        out['para'].append([round(x, 2), round(y, 2), round(gz1(mx_, my_), 2), round(float(np.degrees(a)), 1), round(l, 2), round(w, 2), round(hw, 2), cloth(mx_, my_, a + np.pi / 2, l, w, a), round(dr_, 2)])
     # ---- 街灯: 市の位置 + LiDAR の柱と先端
     # まず 360° 写真で見つけた柱（poles.py）と対応づける。写真に写るはずの所に柱がなければ、置かない（地面の灯・壁の灯・古いデータ）
     import poles as PO

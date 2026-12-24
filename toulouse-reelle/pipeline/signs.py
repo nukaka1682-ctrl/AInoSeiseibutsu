@@ -142,20 +142,59 @@ def moved(X, Y):
     """標識の奥行きを直した時の、柱の新しい位置 {(元の x, y): (x, y)}"""
     f = f'{OUT}/sign/{X}_{Y}.pkl'; return {(q['px'], q['py']): (q['x'], q['y']) for q in sorted(pickle.load(open(f, 'rb')), key=lambda q: q['nc']) if q['nc'] >= .5 and q['fz'] != 1} if os.path.exists(f) else {}
 
+_PO = None
+def outline(q, im):
+    """矢じり形の案内板や、何枚か重なった板: 四角の中に空や木が入っていたら、板だけの輪かくに切り直す（元の写真の領域 + 色の切り分け）。→ 輪かくの並び [[(s, h)…]…]"""
+    global _PO
+    if _PO is None: P = F.poses(); _PO = (P, {k: i for i, k in enumerate(P['ids'])})
+    P, IX = _PO; i = IX.get(q['src']); M = PL.panos()
+    if i is None: return q['poly']
+    m = M['M'][M['idx'][q['src']]]; a = PL.seg(m)
+    if a is None: return q['poly']
+    full = np.full((PL.SEG_W // 2, PL.SEG_W), 255, np.uint8); full[PL.SEG_Y0:PL.SEG_Y0 + PL.SEG_H] = a; H, W = im.shape[:2]; C = P['C'][i]; fz = q['fz']; s, h = q['s0'] + (np.arange(W) + .5) / q['ppm'], q['z1'] - (np.arange(H) + .5) / q['ppm']; u = (plane(q, q['az'] * DR, s, h) - C) @ P['R'][i]; l = np.linalg.norm(u, axis=-1); k = full[np.clip(((.5 - np.arcsin(np.clip(u[..., 2] / l, -1, 1)) / np.pi) * PL.SEG_W / 2).astype(int), 0, PL.SEG_W // 2 - 1), ((np.arctan2(u[..., 0], u[..., 1]) / (2 * np.pi) + .5) * PL.SEG_W).astype(int) % PL.SEG_W]
+    sg, bk = (k == 7).astype(np.uint8), np.isin(k, (2, 8, 10)).astype(np.uint8); O = []; lab = cv2.cvtColor(im, cv2.COLOR_BGR2LAB).astype(np.float32); sk = cv2.erode((k == 10).astype(np.uint8), np.ones((7, 7), np.uint8)) > 0; b_ = im.astype(np.float32); no = (2 * b_[..., 1] - b_[..., 0] - b_[..., 2] > 24)
+    if sk.sum() > 60: d_ = np.abs(lab - np.median(lab[sk], 0)) * (.5, 1, 1); no |= d_.sum(-1) < 13                       # 空の色・葉の色
+    kd = q['kd'] if len(q['kd']) == len(q['poly']) else 'r' * len(q['poly'])
+    for p, kk in zip(q['poly'], kd):
+        z = np.zeros((H, W), np.uint8); cv2.fillPoly(z, [np.round(np.float64([[(a_ - q['s0']) * q['ppm'], (q['z1'] - b_) * q['ppm']] for a_, b_ in p]) * 8).astype(np.int32)], 1, shift=3); n = z.sum()
+        w_, h_ = np.ptp([e[0] for e in p]), np.ptp([e[1] for e in p]); lim = .05
+        if kk == 'o':                                                                         # 四角い板を丸と取りちがえていないか: 丸の外の四すみも板なら、四角に直す
+            c_ = np.float64([[(a_ - q['s0']) * q['ppm'], (q['z1'] - b_) * q['ppm']] for a_, b_ in p]); m0, r_ = c_.mean(0), np.ptp(c_[:, 0]) / 2; yy, xx = np.mgrid[:H, :W]; sq = np.maximum(abs(xx + .5 - m0[0]), abs(yy + .5 - m0[1])) < r_ * .9; b_im = im.astype(np.float32); rr_ = np.hypot(xx + .5 - m0[0], yy + .5 - m0[1]); th = np.degrees(np.arctan2(yy + .5 - m0[1], xx + .5 - m0[0])) % 360; St = []
+            for a_ in (45, 135, 225, 315):                                                    # ななめの 4 方向で、丸のふちの内と外の色の差
+                v_ = abs((th - a_ + 180) % 360 - 180) < 20; i_, o_ = v_ & (rr_ > r_ * .80) & (rr_ < r_ * .93), v_ & (rr_ > r_ * 1.07) & (rr_ < r_ * 1.24); St.append(float(np.linalg.norm(np.median(lab[i_], 0) - np.median(lab[o_], 0))) if i_.sum() > 5 and o_.sum() > .6 * i_.sum() else 99.)
+            if sum(e < 22 for e in St) >= 2:
+                c0_ = b_im[sq]; mx_, mn_ = c0_.max(1), c0_.min(1)
+                if np.percentile((mx_ - mn_) / (mx_ + 20), 75) < .25 and c0_.mean() < 150: continue      # 灰色の灯具などは標識ではない
+                x0, y0, x1, y1 = max(0, m0[0] - r_ * 1.05), max(0, m0[1] - r_ * 1.05), min(W, m0[0] + r_ * 1.05), min(H, m0[1] + r_ * 1.05); O.append([(float(q['s0'] + x / q['ppm']), float(q['z1'] - y / q['ppm'])) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]); continue
+        if kk != 'r' or max(w_, h_) < .86 or n < 900 or min(w_, h_) < .3 or (z & (bk | no)).sum() < lim * n or (z & sg).sum() < .25 * n: O.append(p); continue
+        g = np.full((H, W), cv2.GC_PR_BGD, np.uint8); g[sg > 0] = cv2.GC_PR_FGD; g[cv2.erode(sg, np.ones((9, 9), np.uint8)) > 0] = cv2.GC_FGD; g[no & (g == cv2.GC_FGD)] = cv2.GC_PR_BGD; g[no & (g == cv2.GC_PR_FGD)] = cv2.GC_PR_BGD; g[cv2.erode(bk, np.ones((9, 9), np.uint8)) > 0] = cv2.GC_BGD
+        if not (g == 1).any() or not (g == 0).any(): O.append(p); continue
+        try: cv2.setRNGSeed(1); cv2.grabCut(im, g, None, np.zeros((1, 65)), np.zeros((1, 65)), 4, cv2.GC_INIT_WITH_MASK)
+        except cv2.error: O.append(p); continue
+        f = (np.isin(g, (1, 3)) & (z > 0)).astype(np.uint8); f = cv2.morphologyEx(cv2.morphologyEx(f, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8)), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8)); T = []
+        for c in cv2.findContours(f, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0]:
+            if cv2.contourArea(c) < .025 * q['ppm'] ** 2: continue
+            c = cv2.approxPolyDP(c, 2.2, True)[:, 0].astype(float) + .5
+            if len(c) > 2: T.append([(float(q['s0'] + x / q['ppm']), float(q['z1'] - y / q['ppm'])) for x, y in c])
+        if sum(cv2.contourArea(np.float32([[a_ * q['ppm'], b_ * q['ppm']] for a_, b_ in t])) for t in T) < .45 * (z & sg & ~no).sum(): O.append(p)
+        else: O += T
+    return O
+
 def load(X, Y):
     """pack.py で使う: 暗い・灰色だけの板と、隣の柱から二重に取れた板を除き、明るさをそろえる"""
     f = f'{OUT}/sign/{X}_{Y}.pkl'; R = []
     if not os.path.exists(f): return R
     for q in pickle.load(open(f, 'rb')):
         im = cv2.imdecode(np.frombuffer(q['im'], np.uint8), 1); keep = []; S = 0.
-        for p in q['poly']:
+        for p, kk in zip(q['poly'], q['kd']):
             a = np.float64([[(s - q['s0']) * q['ppm'], (q['z1'] - h) * q['ppm']] for s, h in p]); z = np.zeros(im.shape[:2], np.uint8); cv2.fillPoly(z, [np.round(a * 8).astype(np.int32)], 1, shift=3); c = im[z > 0].astype(np.float32)
             if len(c) < 60: continue
             mx, mn = c.max(1), c.min(1); sat = float(np.percentile((mx - mn) / (mx + 20), 75)); l = c.mean(1); hi = float(np.percentile(l, 95))
             wd, hg = np.ptp([e[0] for e in p]), np.ptp([e[1] for e in p])
             if hi < 62 or l.mean() < 75 and sat < .42 or hg > 1.55 * wd and l.mean() < 100 or sat < .13 and l.std() < 26 or q['nc'] < .5 and (q['sc'] < .6 or sat < .32 and l.std() < 40): continue
-            keep.append((p, hi, sat)); S += float(z.sum()) / q['ppm'] ** 2 * (.4 + min(sat, .6))
+            keep.append((p, hi, sat, kk)); S += float(z.sum()) / q['ppm'] ** 2 * (.4 + min(sat, .6))
         if not keep: continue
+        q['poly'] = [k[0] for k in keep]; q['kd'] = ''.join(k[3] for k in keep); hi_ = max(k[1] for k in keep); keep = [(p, hi_, 1.) for p in outline(q, im)]
         g = float(np.clip(212 / max(k[1] for k in keep), .72, 1.9)); im = np.clip(im.astype(np.float32) * g, 0, 255).astype(np.uint8); n = np.array([np.sin(q['az'] * DR), np.cos(q['az'] * DR)]); r = np.array([-n[1], n[0]]); C = [np.r_[np.array([q['x'], q['y']]) + r * np.mean([a for a, _ in p]), q['z'] + np.mean([b for _, b in p])] for p, *_ in keep]
         R.append(dict(q, im=im, poly=[k[0] for k in keep], C=C, v=q['sc'] * S * (1 if q['nc'] >= .5 else .4)))
     R.sort(key=lambda q: -q['v']); K = []
