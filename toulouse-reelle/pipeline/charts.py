@@ -23,11 +23,15 @@ def load_cells(X, Y, m=1, fen=True):
             p = f'{OUT}/fen/{X + 250 * i}_{Y + 250 * j}.pkl'                      # 敷地の塀・柵（fences.py）
             if fen and os.path.exists(p):
                 for k, r in enumerate(pickle.load(open(p, 'rb'))['rec']): r['key'] = (X + 250 * i, Y + 250 * j, 'f', k); r['own'] = (i == 0 and j == 0); R.append(r)
-    import ruin as RU, decks as DK, ghosts as GH, newer as NW, scaff as SF, notches as NT, fenveto as FV, festival as FS, civrail as CR, canopy as CN; R = [q for r in R for q in CR.swap(r)]; return [CN.swap(q) for r in R if not FV.hit(r) and not FS.hit(r) and not RU.hit(r) and not DK.hit(r) and not GH.hit(r) and not SF.hit(r) and not NW.fix(r) for q in NT.swap(r)]
+    import ruin as RU, decks as DK, ghosts as GH, newer as NW, scaff as SF, notches as NT, fenveto as FV, festival as FS, civrail as CR, canopy as CN, rails as RL; R = [q for r in R for q in CR.swap(r)]; return [CN.swap(q) for r in R if not FV.hit(r) and not FS.hit(r) and not RU.hit(r) and not DK.hit(r) and not GH.hit(r) and not SF.hit(r) and not NW.fix(r) for p in NT.swap(r) for q in RL.swap(p)]
 
 def rail(b):
     """向こうが透ける柵か（写真を貼らず、棒で描く）"""
     a = (b.get('rec') or {}).get('attr') or {}; return a.get('src') == 'fen' and a.get('kind') == 2
+
+def was(b):
+    """もとは柵だが、向こうが透けないので写真を貼る物（rails.py）"""
+    a = (b.get('rec') or {}).get('attr') or {}; return a.get('was') == 2
 
 def normal(r):
     q = np.roll(r, -1, 0); c = np.cross(r - r[0], q - r[0]).sum(0); a = np.linalg.norm(c); return c / max(a, 1e-9), a / 2

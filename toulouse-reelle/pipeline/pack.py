@@ -211,7 +211,7 @@ def cell_walls(X, Y, dens=(48., 28.)):
     for i, c in enumerate(C):
         if c['b'] in HB: continue
         m, _ = F.chart_points(c, np.array([c['len'] / 2]), np.array([0.])); t = own_t(m[0]); r = nosky(tarp(R.get(i))) if i not in LQ and not CH.rail(B[c['b']]) else None; r = r if r and 'b' in r and r['miss'] < .55 and r['q'] > .12 else None; tiles.setdefault(t, []).append((i, c, r))
-    RL = {i for i, c in enumerate(C) if CH.rail(B[c['b']])}; nr = {}                                     # 透ける柵: 写真を貼らず、棒で描く
+    RL = {i for i, c in enumerate(C) if CH.rail(B[c['b']])} | {i for L in tiles.values() for i, c, r in L if r is None and CH.was(B[c['b']])}; nr = {}      # 透ける柵: 写真を貼らず、棒で描く（透けない柵も、写真がなければ同じ）
     for i, w in enumerate(W):                                               # どのチャートにも入らない小さな壁
         if w['own'] and w['b'] not in HB and not w['vis'].is_empty and w['vis'].area > .02 and w.get('ring', -1) == -1: q = w['q'][0][:, :2].mean(0); nr.setdefault(own_t(q), []).append(w)
     # 写真のない壁に貸す、本物の壁の候補（升目全体）。同じ建物・似た高さ・近い所を優先する
@@ -310,15 +310,19 @@ def lowq(b, ws):
 
 BR = sg.LineString([(-272, 10), (60, 87)])                                  # ポン・ヌフの中心の線（両はしの坂まで）
 bkey = lambda B, i: int(abs(hash((round(float(B[i]['poly'].centroid.x)), round(float(B[i]['poly'].centroid.y)))))) % 97
+def railk(c, zb):
+    """柵の種類の番号。c: 棒の色（線形 rgb、rails.py）。なければ、前からの黒か灰"""
+    if not c: return 110 if zb is None else 112
+    q = [int(np.clip(round((12.92 * v if v <= .0031308 else 1.055 * v ** (1 / 2.4) - .055) * 15), 0, 15)) for v in c]; q[1] = max(q[1], 1); return 18400 + (0 if zb is None else 4096) + (q[0] << 8 | q[1] << 4 | q[2])
 def generic(gen, w, O, B, base, col=None):
     """写真のない壁: 位置 + (横 m, 高さ m) + 種類"""
-    b = B[w['b']]; zg = b['rec']['zg']; k = bkey(B, w['b']); at = b['rec'].get('attr') or {}; rail = CH.rail(b); zb = at.get('zb'); k = k if col is None else code555(col)      # rail: 柵。zb = 足元の高さ（下が壁の時）。None なら低い土台を付ける
+    b = B[w['b']]; zg = b['rec']['zg']; k = bkey(B, w['b']); at = b['rec'].get('attr') or {}; rail = CH.rail(b) or CH.was(b); zb = at.get('zb'); k = k if col is None else code555(col)      # rail: 柵。zb = 足元の高さ（下が壁の時）。None なら低い土台を付ける
     if w.get('lq') or lowq(b, [w]): k = 105 if BR.distance(sg.Point(w['q'][0][:, :2].mean(0))) < 14 else 101 if w.get('lc') is None else 2000 + (int(w['lc'][2]) >> 3 << 9 | int(w['lc'][1]) >> 3 << 4 | int(w['lc'][0]) >> 4); zg = w['vis'].bounds[3] - .95 if not w['vis'].is_empty else zg        # ポン・ヌフのたもとの胸壁は石
     for q in polys(w['vis']):
         if q.area < .02: continue
         if rail and (w['n'][0] + .001 * w['n'][1] <= 0 or q.bounds[2] - q.bounds[0] < .3): continue      # 柵は薄いので、向かい合う 2 面の片方だけを描く（2 重に見えないように）
         if rail:                                                                               # 上の線からの深さを渡す
-            e = np.array(q.exterior.coords); a, c = e[:, 0].min(), e[:, 0].max(); f = lambda s_: e[np.abs(e[:, 0] - s_) < .02 + .02 * (c - a), 1].max(); za, zc = f(a), f(c); V, I = earcut(q.simplify(.01)); xy = np.outer(V[:, 0], w['d']) + w['n'] * float(w['q'][0][:, :2].mean(0) @ w['n']) - O; gen.add(np.c_[C100(xy), C100(V[:, 1:]), C100(V[:, :1] - w['sz'].bounds[0]), C100((za + (zc - za) * (V[:, 0] - a) / max(c - a, .01) - V[:, 1])[:, None]), np.full(len(V), 110 if zb is None else 112)], I); continue
+            e = np.array(q.exterior.coords); a, c = e[:, 0].min(), e[:, 0].max(); f = lambda s_: e[np.abs(e[:, 0] - s_) < .02 + .02 * (c - a), 1].max(); za, zc = f(a), f(c); V, I = earcut(q.simplify(.01)); xy = np.outer(V[:, 0], w['d']) + w['n'] * float(w['q'][0][:, :2].mean(0) @ w['n']) - O; gen.add(np.c_[C100(xy), C100(V[:, 1:]), C100(V[:, :1] - w['sz'].bounds[0]), C100((za + (zc - za) * (V[:, 0] - a) / max(c - a, .01) - V[:, 1])[:, None]), np.full(len(V), railk(at.get('col'), zb))], I); continue
         V, I = earcut(q.simplify(.01)); xy = np.outer(V[:, 0], w['d']) + w['n'] * float(w['q'][0][:, :2].mean(0) @ w['n']) - O; gen.add(np.c_[C100(xy), C100(V[:, 1:]), C100(V[:, :1] - w['sz'].bounds[0]), C100(V[:, 1:] - zg), np.full(len(V), k)], I)
 
 # ---------------------------------------------------------------- 屋根・軒

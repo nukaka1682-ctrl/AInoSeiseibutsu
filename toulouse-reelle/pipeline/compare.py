@@ -56,6 +56,11 @@ def choose(R_, gap, cap):
         if t: v = max(t); out.append((int(i), v[1], 6., '')); got.append(C[i, :2])
     print('compare', len(out), 'landmark', n0); return out
 
+WHO = dict(toulouse_metropole_topo='Toulouse Métropole', topologie11='Topologie', imasup='IMAJNET', sc_vigicrues='SCHAPI Vigicrues'); WHO['sogefi sig'] = 'SOGEFI'
+def credit(m):
+    """写真の撮影者と使用条件（Panoramax の記録のまま）"""
+    w = str(m.get('who') or '?'); c = str(m.get('lic') or ''); return f"© {WHO.get(w, w)} (Panoramax, {'CC BY-SA 4.0' if 'BY-SA' in c.upper() else 'Licence Ouverte 2.0'})"
+
 def make_set(R_, dst, gap=170, cap=110, w=1280):
     """cmp.json と cmp/<番号>.webp"""
     P = F.poses(); M = PL.panos(); os.makedirs(dst + '/cmp', exist_ok=True); L = []; S = []; k = 0
@@ -63,7 +68,7 @@ def make_set(R_, dst, gap=170, cap=110, w=1280):
         m = M['M'][M['idx'][P['ids'][i]]]; pth = PL.get_pano(m, 'hd')
         if not pth: continue
         im = crop(pth, P['C'][i], P['R'][i], yaw, pit, w); h, day = when(m); top = im[:im.shape[0] // 3].reshape(-1, 3).astype(float); sk = top[top.mean(1) > 90]; br = float(np.median(sk[:, 0] / np.maximum(sk[:, 2], 1))) if len(sk) > 500 else 1.3; cl = .2 if br > 1.35 else .55 if br > 1.12 else .95
-        cr = {'X': '© IGN (Panoramax)', 'osm': '© barnes38 (Panoramax, CC BY-SA 4.0)'}.get(P['kind'][i], '© IGN / Panoramax'); cr += f" {str(m.get('t') or m.get('datetime') or m.get('date') or '')[:7]}"; S.append(cr) if cr not in S else None
+        cr = f"{credit(m)} {str(m.get('t') or m.get('datetime') or m.get('date') or '')[:7]}"; S.append(cr) if cr not in S else None
         cv2.imwrite(f'{dst}/cmp/{k}.webp', im, [cv2.IMWRITE_WEBP_QUALITY, 80]); c = P['C'][i]; L.append([int(round(c[0] * 100)), int(round(c[1] * 100)), int(round(c[2] * 100)), int(round(yaw * 100)), int(pit * 100), cap_, S.index(cr), int(round(min(20.3, max(7.5, h)) * 100)), day, int(cl * 100)]); k += 1
     json.dump(dict(p=L, f=[HF, AR], s=S), open(dst + '/cmp.json', 'w'), ensure_ascii=False, separators=(',', ':')); print('cmp', len(L), sum(os.path.getsize(f'{dst}/cmp/{j}.webp') for j in range(k)) // 1024, 'KB')
 
