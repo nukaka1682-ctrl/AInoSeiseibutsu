@@ -180,6 +180,24 @@ def photo_lines(X, Y, G, L):
                 if (b_ - a_) * .2 >= 2.4: o.append(fair(q[a_:b_], 4.6, .26))
     return o
 
+def snap(G, q, lim=.7, dbg=None, rest=-.10):
+    """点群の縁石の線を、地面の絵に写っている縁石の車道側のふち（暗い路面から、明るい石・歩道へ変わる所）に合わせて、横へ動かす（±0.7 m まで、ゆっくり変わる）。見えない所は rest（点群の線の、ふだんのずれ）だけ動かす"""
+    d = np.r_[0, np.cumsum(np.hypot(*np.diff(q[:, :2], axis=0).T))]
+    if d[-1] < 2.4: return q
+    w = np.linspace(0, d[-1], int(round(d[-1] / .2)) + 1); P = np.c_[np.interp(w, d, q[:, 0]), np.interp(w, d, q[:, 1])]; s_ = gaussian_filter1d(P, 2.5, axis=0, mode='nearest'); t = np.gradient(s_, axis=0); t /= np.maximum(np.hypot(t[:, 0], t[:, 1]), 1e-6)[:, None]; N = np.c_[-t[:, 1], t[:, 0]]; st = .05; U = np.arange(-1.2, 1.2 + 1e-6, st); K = np.flatnonzero(abs(U) < lim + .01); A = gaussian_filter1d(G.at(P[:, None] + N[:, None] * U[None, :, None]), 3.5, axis=0, mode='nearest')
+    C = np.concatenate([np.zeros_like(A[:, :1]), np.cumsum(A, 1)], 1); n = len(U)
+    def mean(a, b): i, j = np.clip(np.arange(n) + int(round(a / st)), 0, n), np.clip(np.arange(n) + int(round(b / st)) + 1, 0, n); return (C[:, j] - C[:, i]) / np.maximum(j - i, 1)[None, :, None]
+    m, l, h, h2 = mean(.05, .15), mean(-.25, -.05), mean(.05, .30), mean(.25, .45); e1 = (m - l)[..., 0]; gr = np.abs(h - l).max(-1); yl = np.minimum(l[..., 2], h2[..., 2]) - m[..., 2]      # 黄色い線は、青みが両側より低い
+    sc = (np.clip(e1, -.05, .16) + .3 * np.clip(gr, 0, .2) - .03 * (U / lim) ** 2 - 1. * np.clip(yl - .10, 0, .3) - .5 * np.clip(e1 - .45, 0, .4))[:, K]; M = len(P); B = np.zeros((M, len(K)), np.int8); v = sc[0].copy()
+    for i in range(1, M): z = np.stack([np.r_[-1e9, v[:-1]] - .02, v, np.r_[v[1:], -1e9] - .02]); b = z.argmax(0); B[i] = b - 1; v = z.max(0) + sc[i]
+    k = int(v.argmax()); path = np.zeros(M, int)
+    for i in range(M - 1, -1, -1): path[i] = k; k = k + B[i][k] if i else k
+    g = K[path]; I = np.arange(M); u = U[g]; a, b, c = uniform(e1[I, g], 15), uniform(gr[I, g], 15), uniform(yl[I, g], 15); ok = (a > .035) | (a > .015) & (b > .08); ok &= c < .12
+    if ok.sum() < 8: return np.c_[np.interp(d, w, P[:, 0] + rest * N[:, 0]), np.interp(d, w, P[:, 1] + rest * N[:, 1]), q[:, 2:4]] if rest else q
+    e = np.interp(w, w[ok], u[ok]); dn = np.abs(w[:, None] - w[ok][None]).min(1) if M * ok.sum() < 4e6 else np.where(ok, 0, 9.); e = gaussian_filter1d(rest + (e - rest) * np.clip(1.5 - dn / 4., 0, 1), 5., mode='nearest'); x = np.unique(np.r_[d, w[::4], w[-1]]); f = lambda a: np.interp(x, w, a); o = np.c_[np.interp(x, d, q[:, 0]) + f(e) * f(N[:, 0]), np.interp(x, d, q[:, 1]) + f(e) * f(N[:, 1]), np.interp(x, d, q[:, 2]), np.interp(x, d, q[:, 3])]
+    if dbg is not None: dbg.append((float(d[-1]), float(ok.mean()), float(np.abs(e).mean()), float(e.mean())))
+    i = shapely.LineString(o[:, :2]).simplify(.02); c = np.array(i.coords); k = cKDTree(o[:, :2]).query(c)[1]; k = np.unique(np.r_[0, k, len(o) - 1]); return o[k]
+
 def foot(X, Y, n):
     """建物の中（True）。行 0 = 北"""
     import pack as PK, facades_run as FR
@@ -217,7 +235,7 @@ def current(X, Y):
         for a, b in zip(e[::2], e[1::2]):
             a, b = w[a], (d[-1] if b >= len(w) else w[b - 1])
             if b - a > 1.5: z = np.r_[a, d[(d > a + .05) & (d < b - .05)], b]; k_.append(np.stack([np.interp(z, d, q[:, c]) for c in range(4)], 1))
-    o = k_; J = [(1, q) for q in o if np.hypot(*np.diff(q[:, :2], axis=0).T).sum() > 1.5]
+    o = [snap(G, q) for q in k_]; J = [(1, q) for q in o if np.hypot(*np.diff(q[:, :2], axis=0).T).sum() > 1.5]
     if N:
         import facades as F, pack as PK
         g_ = F.fill_nan(ras_window('gnd', X - 8, Y - 8, X + 258, Y + 258)).astype(np.float32); g_ = PK.smooth_ground(g_, np.zeros(g_.shape, bool)); A = np.concatenate([q[:, :2] for q in bad]) if bad else np.full((1, 2), 1e9); BT = cKDTree(A)
@@ -229,7 +247,7 @@ def current(X, Y):
                 if ok.any(): z_ = EL[np.where(ok, l_, 9e9).argmin(), :2][None]; q = np.r_[z_, q[:, :2]] if i == 0 else np.r_[q[:, :2], z_]
             N[n_] = q
         for q in N:
-            k = shapely.LineString(q[:, :2]).simplify(.05); c = np.array(k.coords); d = np.r_[0, np.cumsum(np.hypot(*np.diff(c, axis=0).T))]; w = np.unique(np.r_[d, np.arange(0, d[-1], 3.)]); c = np.c_[np.interp(w, d, c[:, 0]), np.interp(w, d, c[:, 1])]; z = cv2.remap(g_, ((c[:, 0] + E0 - X + 8) / .5 - .5).astype(np.float32), ((Y + 258 - N0 - c[:, 1]) / .5 - .5).astype(np.float32), cv2.INTER_LINEAR).ravel() - H0; J.append((2, np.c_[c, z - .035, z + .055]))
+            q = snap(G, np.c_[q[:, :2], np.zeros((len(q), 2))], .3, None, -.10); k = shapely.LineString(q[:, :2]).simplify(.05); c = np.array(k.coords); d = np.r_[0, np.cumsum(np.hypot(*np.diff(c, axis=0).T))]; w = np.unique(np.r_[d, np.arange(0, d[-1], 3.)]); c = np.c_[np.interp(w, d, c[:, 0]), np.interp(w, d, c[:, 1])]; z = cv2.remap(g_, ((c[:, 0] + E0 - X + 8) / .5 - .5).astype(np.float32), ((Y + 258 - N0 - c[:, 1]) / .5 - .5).astype(np.float32), cv2.INTER_LINEAR).ravel() - H0; J.append((2, np.c_[c, z - .035, z + .055]))
     json.dump([[k, np.round(q, 3).tolist()] for k, q in J], open(p + f'.{os.getpid()}', 'w'), separators=(',', ':')); os.replace(p + f'.{os.getpid()}', p); return J
 
 _K = {}

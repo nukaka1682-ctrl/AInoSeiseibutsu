@@ -10,6 +10,10 @@ float shadowAt(vec3 w, vec3 n) {
   q = uShM[1] * vec4(w + n * (uShT.y * (1. + b * 1.5)), 1.); a = abs(q.xyz - .5); if (max(a.x, a.y) < .49 && a.z < .5) return shTap(uSh1, q.xyz, .0006);
   q = uShM[2] * vec4(w + n * (uShT.z * (1. + b * 1.2)), 1.); a = abs(q.xyz - .5); if (max(a.x, a.y) < .49 && a.z < .5) return shTap(uSh2, q.xyz, .0005);
   return 1.; }
+float shadow1(vec3 w) { // 1 点だけの影（葉の厚みを量るのに使う）
+  vec4 q = uShM[0] * vec4(w, 1.); vec3 a = abs(q.xyz - .5); if (max(a.x, a.y) < .485 && a.z < .5) return texture(uSh0, q.xyz);
+  q = uShM[1] * vec4(w, 1.); a = abs(q.xyz - .5); if (max(a.x, a.y) < .49 && a.z < .5) return texture(uSh1, q.xyz);
+  q = uShM[2] * vec4(w, 1.); a = abs(q.xyz - .5); if (max(a.x, a.y) < .49 && a.z < .5) return texture(uSh2, q.xyz); return 1.; }
 vec3 toLin(vec3 c) { return c * (c * (c * .305306011 + .682171111) + .012522878); }
 vec3 ambient(vec3 n, float ao) { float u = n.y * .5 + .5; vec3 h = mix(uSkyHor, uSkyUp, clamp(n.y, 0., 1.)); return (h * mix(.5, 1., u) + uBounce * (1. - u) * .9) * ao; }
 vec3 fog(vec3 c, vec3 w) { vec3 v = w - uCam; float d = length(v); v /= d; float f = 1. - exp(-pow(d * uFogK, 1.25)); float s = pow(max(dot(v, uSunDir), 0.), 6.); return mix(c, mix(uFogCol, uFogSun, s * .8), f * uHaze); }

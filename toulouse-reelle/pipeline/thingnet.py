@@ -16,7 +16,7 @@ def feat(g, h, w): h, w = max(h, .1), max(w, .1); return np.float32([*(g == k fo
 def deep(thumbs):
     """小さな絵 → 1280 個の特徴（左右を返した絵との平均、長さ 1）"""
     if 'b' not in _S:
-        import onnxruntime as ort; o = ort.SessionOptions(); o.intra_op_num_threads = 1; o.log_severity_level = 3; _S['b'] = ort.InferenceSession(BACK, o, providers=['CPUExecutionProvider'])
+        import fastnet; _S['b'] = fastnet.net(BACK)
     x = np.stack([cv2.resize(dec(t), (PX, PX), interpolation=cv2.INTER_CUBIC) for t in thumbs])[..., ::-1].astype(np.float32).transpose(0, 3, 1, 2) / 255; r = [_S['b'].run(None, {'x': q})[0] for i in range(0, len(x), 16) for q in (np.ascontiguousarray(np.concatenate([x[i:i + 16], x[i:i + 16][..., ::-1]])),)]; f = np.concatenate([(a[:len(a) // 2] + a[len(a) // 2:]) / 2 for a in r]); return f / np.maximum(np.linalg.norm(f, axis=1, keepdims=True), 1e-6)
 
 def logit(f, geo):

@@ -16,7 +16,7 @@ def lift(g, orthos, road, res):
     for o in orthos:
         o = s(o)
         if not o.any(): continue
-        e, _ = depth(np.log(o.astype(np.float32) + 6).mean(-1), r); c = np.maximum(c, cv2.dilate(e, K)); seen |= o.max(-1) > 0
+        a = cv2.GaussianBlur(np.log(o.astype(np.float32) + 6).mean(-1), (0, 0), .09 / r); e = cv2.morphologyEx(a, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * int(round(.75 / r)) + 1,) * 2)) - a; c = np.maximum(c, cv2.dilate(e, K)); seen |= o.max(-1) > 0      # 1.5 m より小さい暗い所だけ（木や建物の影のふちは数えない）
     u = np.clip(d - 1.25 * np.maximum(c, 0) - .05, 0, 1); core = (u > .10).astype(np.uint8); core = cv2.morphologyEx(core, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
     if core.sum() < 4: return g
     k, lb, st, _ = cv2.connectedComponentsWithStats(core, connectivity=8); ok = np.zeros(k, bool); ok[1:] = (st[1:, 4] * r * r > .03) & (st[1:, 4] * r * r < 3.2); el = lambda q: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * int(round(q / r)) + 1,) * 2)

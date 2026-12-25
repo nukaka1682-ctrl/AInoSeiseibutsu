@@ -11,8 +11,7 @@ LAMP = ('lamp', 'lantern', 'street light', 'wall lamp', 'lamp post', 'light fixt
 def net(k='m', n=1):
     """学習済みモデルと、言葉の一覧"""
     if k not in _S:
-        import onnxruntime as ort
-        o = ort.SessionOptions(); o.intra_op_num_threads = n; o.log_severity_level = 3; f = WORK + f'/models/yoloe/yoloe-{k}'; _S[k] = (ort.InferenceSession(f + '.onnx', o, providers=['CPUExecutionProvider']), json.load(open(f + '.json')))
+        import fastnet; f = WORK + f'/models/yoloe/yoloe-{k}'; _S[k] = (fastnet.net(f + '.onnx', n), json.load(open(f + '.json')))
     return _S[k]
 
 def detect(im, words, conf=.08, k=os.environ.get('DETM', 'm'), iou=.5):

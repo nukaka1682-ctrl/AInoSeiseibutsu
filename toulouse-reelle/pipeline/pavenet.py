@@ -54,7 +54,7 @@ def deep(A):
     """240 px の絵 → 画像の特徴（1.28 m の切り抜き 4 枚の平均 + 全体）"""
     import thingnet as TN
     if 'b' not in _S:
-        import onnxruntime as ort; o = ort.SessionOptions(); o.intra_op_num_threads = 1; o.log_severity_level = 3; _S['b'] = ort.InferenceSession(TN.BACK, o, providers=['CPUExecutionProvider'])
+        import fastnet; _S['b'] = fastnet.net(TN.BACK)
     n = 128; R = []
     for a in A:
         a = even(a); T = [a[i:i + n, j:j + n] for i in (0, S - n) for j in (0, S - n)] + [cv2.resize(a, (n, n), interpolation=cv2.INTER_AREA)]; x = np.stack(T)[..., ::-1].astype(np.float32).transpose(0, 3, 1, 2) / 255; f = _S['b'].run(None, {'x': np.ascontiguousarray(x)})[0]; u, v = f[:4].mean(0), f[4]; R.append(np.r_[u / max(np.linalg.norm(u), 1e-6), v / max(np.linalg.norm(v), 1e-6)])
