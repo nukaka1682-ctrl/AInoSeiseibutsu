@@ -157,6 +157,17 @@ def load_all(X, Y):
             if os.path.exists(p): R += [q for q in json.load(open(p)) if X - 12 < q['x'] + E0 < X + 262 and Y - 12 < q['y'] + N0 < Y + 262]
     return R
 
+def clear(A, X, Y, r=.45):
+    """点 A（L93）が、塀・柵・歩道の端の柵の線から r m より離れているか"""
+    import pickle, barriers as BA; from shapely import points, STRtree; from shapely.geometry import LineString; L = []
+    for u in (-250, 0, 250):
+        for v in (-250, 0, 250):
+            f = f'{OUT}/fen/{X + u}_{Y + v}.pkl'
+            if os.path.exists(f): L += [LineString(np.float64([q[:2] for q in d['P']])) for d in pickle.load(open(f, 'rb'))['L'] if len(d['P']) > 1]
+    L += [LineString(np.float64([q[:2], q[2:4]]) + (E0, N0)) for q in BA.load_all(X, Y)]
+    if not L or not len(A): return np.ones(len(A), bool)
+    b = [g.bounds for g in L]; L = [g if b_[0] > 1e5 else LineString(np.float64(g.coords) + (E0, N0)) for g, b_ in zip(L, b)]; i, d = STRtree(L).query_nearest(points(A), return_distance=True, all_matches=False); o = np.zeros(len(A)); o[i[0]] = d; return o > r
+
 def pick(X, Y, cls=None, near=(), cars=(), lid=()):
     """候補から車止めを選ぶ。1 本だけの物は証拠が強い時だけ、並んでいる物は弱めでもよい。
     cls: 0.25 m の地面の種類（1 車道）。near: ほかの柱・木など [(x, y, 半径)]。cars: 車 [(x, y, 角度°, 長さ, 幅)]。lid: 点群で見つけた低い杭 [(x, y, 高さ)]（すべて L93）"""
@@ -181,7 +192,8 @@ def pick(X, Y, cls=None, near=(), cars=(), lid=()):
         for p, v in zip(b, V):
             e, k = T.query(A[p] + v)
             if g[k] and e < .2 * np.hypot(*v): C[a] = .22
-    F = np.flatnonzero(ok & (S + C > .78)); K = []
+    lo = ok & (S + C > .70) & (S + C <= .78) & (H < 1.12); lo[lo] = clear(A[lo], X, Y)             # 点数がやや低い物は、柵や塀の一部でない時だけ
+    F = np.flatnonzero(ok & ((S + C > .78) | lo)); K = []
     for a in F[np.argsort(-(S + C)[F])]:
         if all(np.hypot(*(A[a] - A[b])) > .55 for b in K): K.append(a)
     for a in K:

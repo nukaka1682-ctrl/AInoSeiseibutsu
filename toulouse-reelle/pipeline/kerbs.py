@@ -160,7 +160,7 @@ def photo_lines(X, Y, G, L):
             if f(.5) > f(-.5): q = q[::-1]; t = -t[::-1]; N = np.c_[-t[:, 1], t[:, 0]]                # 歩道の側（高い側）を左に
             A = gaussian_filter1d(G.at(q[:, None] + N[:, None] * U[None, :, None]), 2., axis=0, mode='nearest'); m, l, h, l2, h2 = Cu(A, -.10, .10), Cu(A, -.46, -.20), Cu(A, .20, .46), Cu(A, -.22, -.04), Cu(A, .04, .22); sp = m[..., 0] - np.maximum(l[..., 0], h[..., 0]); gr = np.abs(h2 - l2).max(-1); sc = (np.clip(sp, -.1, .13) + .5 * np.clip(gr, 0, .2) - .05 * (U / .9) ** 2)[:, K]; P_ = q[:, None] + N[:, None] * U[K][None, :, None]; sc = sc - 1. * (cv2.remap(dw, ((P_[..., 0] + E0 - X) / r - .5).astype(np.float32), ((Y + 250 - N0 - P_[..., 1]) / r - .5).astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE) < .62); M = len(q); B = np.zeros((M, len(K)), np.int8); v = sc[0].copy()
             for i in range(1, M):
-                z = np.stack([np.r_[-9, v[:-1]] - .012, v, np.r_[v[1:], -9] - .012]); b_ = z.argmax(0); B[i] = b_ - 1; v = z.max(0) + sc[i]
+                z = np.stack([np.r_[-1e9, v[:-1]] - .012, v, np.r_[v[1:], -1e9] - .012]); b_ = z.argmax(0); B[i] = b_ - 1; v = z.max(0) + sc[i]
             k = int(v.argmax()); path = np.zeros(M, int)
             for i in range(M - 1, -1, -1): path[i] = k; k = k + B[i][k] if i else k
             g = K[path]; I = np.arange(M); u = gaussian_filter1d(U[g], 2., mode='nearest'); q = q + N * u[:, None]; far = np.abs(h[I, g] - l[I, g]).max(-1); wt = uniform(sp[I, g], 11), uniform(gr[I, g], 11), uniform(far, 11); good = ((wt[0] > .045) | (wt[1] > .075) & (wt[2] > .06)) & (sc[I, path] > -.5); good = uniform(good.astype(float), 9) > .5; e2 = np.flatnonzero(np.diff(np.r_[0, good.astype(np.int8), 0]))

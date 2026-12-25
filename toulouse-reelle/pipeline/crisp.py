@@ -12,6 +12,7 @@ def _axis(g, v, m, r, c0, c1, w, out):
     s = cv2.GaussianBlur(v, (0, 0), .8); K = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)); lo, hi = cv2.erode(s, K), cv2.dilate(s, K); C = hi - lo
     k = np.clip((v - lo) / np.maximum(C, 1), 0, 1); q = np.clip((k - .5 + w) / (2 * w), 0, 1); q = q * q * (3 - 2 * q); d = (q - k) * C
     mv = _box(v, r); var = _box(v * v, r) - mv * mv + 4.; a = np.clip((C - c0) / (c1 - c0), 0, 1) * m
+    gr = cv2.dilate(np.hypot(cv2.Sobel(v, cv2.CV_32F, 1, 0), cv2.Sobel(v, cv2.CV_32F, 0, 1)) / 8, np.ones((5, 5), np.uint8)); a = a * np.clip((.46 - gr / np.maximum(C, 1)) / .16, 0, 1)      # もともと 2 画素以内で変わるふちは、なめらかなまま残す（ゲームの描き方がふちを読み取れるように）
     for c in range(3): x = g[..., c]; sl = (_box(x * v, r) - _box(x, r) * mv) / var; out[..., c] += a * np.clip(sl, -2.5, 2.5) * d
 
 def sharpen(g, m, r=4):

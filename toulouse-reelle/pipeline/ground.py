@@ -9,7 +9,7 @@ from multiprocessing import Pool
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
 import panolib as PL, facades as F, facades_run as FR, sun, tone as T, fetch_ortho as FO, festival as FS
-import pack as PK, quiet as QT, lanes as LN, stale as ST
+import pack as PK, quiet as QT, lanes as LN, stale as ST, mend as MD, even as EVN
 cv2.setNumThreads(1)
 GD = os.environ.get('GOUT') or OUT + '/gnd'; NEAR = bool(int(os.environ.get('GNEAR', '1'))); RL = .25; NH = 4096; RH = 250 / NH; MG = 16; N = int((250 + 2 * MG) / RL); GH = int(round(MG / RH)); NF = NH + 2 * GH
 BG = np.ones(20, np.float32); BG[[0, 1]] = 0; BG[9] = .1; BG[3] = .7                        # 地面でない度合い
@@ -128,7 +128,8 @@ def hd_piece(a):
     for l in range(l0, l1 + 1):
         w = np.clip(1 - np.abs(lev - l), 0, 1).astype(np.float32)
         if w.max() > 0: acc += ipm(C, R, L[l], x0, y1, n, m, RH, z, 16, p=pv).astype(np.float32) * w[..., None]; wa += w
-    return np.clip((acc / np.maximum(wa, 1e-3)[..., None] + 6) * np.exp(gain) - 6, 0, 255).astype(np.uint8)
+    x = np.log(acc / np.maximum(wa, 1e-3)[..., None] + 6).astype(np.float32); t = img.meta(P['ids'][i])['t']; x, _ = MD.mend(x, sun.at(utc(t, P['kind'][i]))[0], (C[0] - x0) / RH - .5, (y1 - C[1]) / RH - .5, RH)
+    return np.clip(np.exp(x + gain) - 6, 0, 255).astype(np.uint8)
 
 # ---------------------------------------------------------------- 航空写真
 def intensity(X, Y):
@@ -606,7 +607,7 @@ def cell(X, Y, n, dbg=None):
     im = clean(im, ft[q:-q, q:-q], cl, ap, None, (lab == -3)[q:-q, q:-q]); im = recolor(im, cl, (S['ft'] > 0)[q:-q, q:-q], ch(RF)[q:-q, q:-q], gb(pk_, 1.)[q:-q, q:-q]); ec = lambda a: a[q:-q, q:-q]; EV = [tuple(ec(a) for a in e) for e in EV]; SU = [ec(a) for a in SU]; fq = (S['ft'] > 0)[q:-q, q:-q]
     if dbg is not None or os.environ.get('GRAW'): np.savez(OUT + f'/log/quiet_{X}_{Y}.npz', im=im, cl=cl, ft=fq, sun=np.stack(SU), src=ec(SRC), eu=ec(EU), ref=ec(REF), shade=cv2.resize(ap, (N - 2 * q, N - 2 * q), interpolation=cv2.INTER_AREA), n=len(EV), **{'dwb'[j] + str(i): a for i, e in enumerate(EV) for j, a in enumerate(e)})
     im = QT.quiet(im, cl, fq, EV, SU, ec(SRC), ec(EU), ec(REF), shade=cv2.resize(ap, (N - 2 * q, N - 2 * q), interpolation=cv2.INTER_AREA)); im, LA = LN.apply(im, X, Y, cl, fq, EV, SU); im = QT.repaint(im, PK.ortho_tile(X, Y, X + 250, Y + 250, 0, 'hr'), EV, SU, cl, lane=LA)
-    if NEAR and V: import near as NR; im, ns = NR.paint(im, cl, X, Y, V, kd, ft, lab, tp, RF); cv2.imwrite(p_ + '_n.png', ns.astype(np.uint8) * 255)
+    if NEAR and V: import near as NR; im, ns = NR.paint(im, cl, X, Y, V, kd, ft, lab, tp, RF); cv2.imwrite(p_ + '_n.png', ns.astype(np.uint8) * 255); qm = int(MG / RL); im = EVN.apply(im, kd[qm:-qm, qm:-qm], ft[qm:-qm, qm:-qm] > 0)
     im = tuck(im, fq); cv2.imwrite(p_ + '.tmp.webp', im, [cv2.IMWRITE_WEBP_QUALITY, 92]); os.replace(p_ + '.tmp.webp', p_ + '.webp'); cv2.imwrite(p_ + '_c.png', cl); cv2.imwrite(p_ + '_s.png', np.where(lab >= 0, 4, lab + 4).astype(np.uint8)[q:-q, q:-q]); fr = ~ft; st = [round(float((lab[fr] == j).mean()), 2) for j in (-2, -3, -1)]
     # 5 cm 写真にあって、仕上げた路面にない物（車・人・日よけ）の図。B = 差、G = 木や影で分からない所
     lo = np.log(cv2.resize(im, (N - 2 * q, N - 2 * q), interpolation=cv2.INTER_AREA).astype(np.float32) + 6); df = np.abs((p['Lc'] + gp)[q:-q, q:-q] - lo).max(-1); un = (p['can'] | (p['have'] <= 0) | ft)[q:-q, q:-q]; cv2.imwrite(p_ + '_f.png', np.dstack([np.where(un, 0, np.clip(df * 200, 0, 255)), un * 255., (p['m'] * 255)[q:-q, q:-q]]).astype(np.uint8))
