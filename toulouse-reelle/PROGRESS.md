@@ -1,5 +1,7 @@
 # 進捗メモ（再開するときは、まずここを読む）
 
+細かい約束・番号の表・分かっている違いの一覧は [`NOTES.md`](NOTES.md)。
+
 「Toulouse réelle」= トゥールーズの街を自転車で走る 3D ブラウザゲームの**新しい版**。`toulouse-a-velo`（今の版）とは別物で、一から作る。
 
 ## 依頼の要点（守ること）
@@ -10,8 +12,66 @@
 - `toulouse-a-velo/` フォルダと `claude/sharp-fermat-li6d52` ブランチは**変更しない**。`main` へ**マージしない**。
 - 作業ブランチは `claude/jolly-babbage-3vhrcc`（ほかのブランチへ push しない）。
 - リポジトリに入れる写真（写真から作った画像も同じ扱い）は**キャピトル広場から半径 3 km 以内**だけ。
-- 1 時間ごとの自動再開スケジュール `trig_01KRsMx86G4HoR8gJMvfE7BW`（毎時 13 分）。**ゲームが仕上がったら止める**。
+- 1 時間ごとの自動再開スケジュール `trig_01KRsMx86G4HoR8gJMvfE7BW`（毎時 13 分）は、**いまはオフ**。利用者が再開を望むまで、オンにしない。
 - やり取りは日本語。
+
+## いまの状態（2026-12-25 21:30 UTC に一時停止）
+
+**利用者の希望で、ここまでを保存して止めた。** 自動再開はオフ、裏の計算も動いていない。続きは、利用者から再開の指示があってから始める。
+
+### できている所
+
+- 元データ（半径 5 km 分）の取得、建物の形（5 km 分、1287 升）、写真の向きの補正（2.5 km 分、使える写真 約 1.9 万枚）
+- ゲーム本体: 題字・走行・人と車・地図・手帳・写真・設定・本物との見比べ・昼夜。通しで動く
+- 地面・壁・小物・木・橋・塀・標識・信号機・街灯などを、写真と点群から作る段はひと通りできている
+- 街の計算: ポン・ヌフから **半径 700 m（38 升）が完成**。本物の写真と並べた 7 か所（`k1`）は、とてもよく合っている
+- 共有用ページ（claude.ai、自分だけに見える）: まだ**中心 9 升だけの古い試作**。https://claude.ai/artifact/Fcn7AFujMT9MEtH2pUGukb
+
+### 途中の所
+
+- **半径 1180 m の輪（91 升、ふちを入れて 137 升）**: 塀・柱・信号機・壁の灯・標識さがし（`signdet`）まで済み。標識 `signs` がエラーで止まり（11 / 137 升）、そのあとの縁石・車止め・小物さがし・花壇は 700 m の輪の分（70 升）だけ。地面・壁・書き出しはこれから
+- 半径 1180〜2560 m（共有用は全部で 357 升）と、自分用 5 km 版の外がわ（2.5〜5 km、約 940 升）は、まだ計算していない
+- **まだ試していないコード**（最後のコミット）
+  - `stains.py` の `dim()`: 木もれ日などが白くぬけた、地面の明るいしみを消す。書いただけ。`tools/darktest.py` で前後を見る。標示・横断歩道・縁石まで消していないかを確かめる
+  - `veg.js` の葉の明るさ（日なた `vec3(2.20, 1.95, .66)`、日かげ `vec3(1.52, 1.20, .43)`）: 写真から測った値に合わせた。撮影 `shots/kl_0〜5.jpg` は済み、`tools/leafview.py kl` で「比 G」が 1 に近いかを見る（合っていなければ直す）
+
+### 次にすること（この順で）
+
+1. **`signs.py` のエラーを直す**: `cut()` が絵を半分に縮める時、幅が奇数だと、印の面 `L` と 1 画素ずれる（`IndexError … 126 … 127`、記録 `out/log/signs_0_0.log`）。縮める大きさを `L.shape` に合わせればよい。直したら、`out/sign` にない升だけがやり直される
+2. 上の「まだ試していないコード」を確かめる
+3. 本番の計算を動かす（下の「再開のしかた」）。輪は 1180 → 1640 → 2560 m。残りは、4 並列で 15〜22 時間ほどの見込み（計算は会話が動いている間だけ進む）
+4. できた升から、本物の写真と撮り比べて直す。見る場所と、分かっている違いは `NOTES.md`
+5. **半径 700 m の升を、新しいコードで書き出し直す**（`out/prop/*.json` と `out/game/s25` の該当ファイルを消して `run_cells.py`）。縁石を写真に合わせる直し・物体検出で見つけた標識・しみ消しが、まだ入っていない。全体が終わってから 1 回でよい
+6. 共有用ページを新しいデータに更新する（`site.py build` → `site.py plan` → 分けて送る）。先に 700 m 分を送って、全体の大きさの上限がないかを確かめる
+7. 自分用 5 km 版（別のページ）を作る。外がわは `NOPOSE=1` で写真を使わない段だけを回す
+8. 遊んで確かめる（5 つの道のり、夜、路面電車、スマホの操作と重さ）→ 仕上がったら、このメモを直して終わる
+
+### 保存した物・していない物
+
+| 場所 | 中身 |
+| --- | --- |
+| このブランチ `pipeline/`・`web/` | コード全部 |
+| `saved/pose.tar.xz`（12 MB） | 写真の位置と向きの補正結果。作り直すと何時間もかかる |
+| `saved/steps.tar.xz`（16 MB） | 塀・柱・信号機・縁石・車止め・花壇・橋などの、升目ごとの計算結果（数値だけ） |
+| `saved/buildings_west.tar.xz`・`buildings_east.tar.xz`（24 + 33 MB） | 建物の形（半径 5 km、1287 升）。作り直すには専用の環境と長い計算が要る |
+| `saved/tools.tar.xz`（0.3 MB） | 点検・撮り比べ用の道具 566 本（`run25.sh`・`cam.js`・`classcmp.py` など）と、撮る場所の一覧 |
+| 一時コンテナだけ（**消えることがある**） | 元データ 約 40 GB、点群の格子、木、地面と壁の絵、小物さがし `things` と標識 `signs` の結果（写真の切りぬきが入っている）、完成した 38 升（159 MB）。どれも無料のデータから作り直せる |
+
+`saved/` には写真を入れていない。
+
+### 再開のしかた
+
+**A. 作業用フォルダ（`/tmp/claude-0/s/116566822573/scratchpad`）が残っているとき**
+
+1. `signs.py` を直してから、`(setsid nohup bash $WORK/tools/run25.sh >> $WORK/raw/main25.log 2>&1 &)`。済んだ所は飛ばして、続きから動く
+2. 止めるときは `$WORK/tools/stopmain.sh`。全部終わったら `raw/main25.done` を手で作る
+
+**B. 消えているとき（新しいコンテナ）**
+
+1. `export WORK=<新しい scratchpad>; export TLS_WORK=$WORK; for f in toulouse-reelle/saved/*.tar.xz; do tar xJf $f -C $WORK; done`
+2. 道具に書かれた古い道を直す: `sed -i "s#/tmp/claude-0/s/116566822573/scratchpad#$WORK#g" $WORK/tools/*`
+3. 下の「専用の環境の作り方」のあと、「手順」の 2・3・5・7・9 を上から順に行う（建物 4・写真の向き 6・車の見分け 8 は保存した結果を使うので、やり直さなくてよい。屋根の復元の環境も要らない）。`out/panos.pkl` などの写真の一覧は `fetch_pano_meta*.py` で取り直す
+4. A の 1 へ
 
 ## 作り方の考え方（2026-12-23 に決めた）
 
@@ -49,15 +109,19 @@
 10. `far.py 並列 <タイルの場所>`（500 m 四方の遠景）、`horizon.py <出力>`（20 km 四方の地平線）、`gamedata.py R <出力>`（道・名所・地図の絵）、`compare.py set R <出力>`（本物と見比べる写真）、`tools: mkindex`（index.json）
 11. `web/` … ゲーム本体。`web/index.html?data=<タイルの場所>`。`&v=x,y,高さ,方位,上下` で決まった場所からの眺め（点検用）
 
-### 再開のしかた（このセッションのコンテナが残っているとき）
+### 計算を動かすときの注意
 
-- 使われない時間が 5〜6 分続くとコンテナが止まり、**裏の計算は全部消える**（ファイルは残る）。再開したら `$WORK/tools/run25.sh` を裏で実行すると、続きから動き出す（`tools/up.sh` は古いので使わない）。
-- 計算は会話が動いている間しか進まない。長い計算の間は `sleep` で待つ。
-- 本番の順番: `ghosts.py` → `exist.py`（箱や建物がいまもあるか）→ `run_cells.py main`（全体の `civrail.py` → 輪ごとに、塀 `fences.py`・`fenveto.py`・柵 `rails.py`・もう無い塀 `fengone.py`・柱 `poles.py`・信号機 `signals.py`・壁の灯 `lanterns.py`・標識 `signs.py`・縁石 `kerbs.py`・車止め `posts.py`・小物さがし `things.py`・花壇と若い木 `beds.py` → 升目ごとに `ground` → `props` → `facades_run` → `pack`）。
+- 使われない時間が 5〜6 分続くとコンテナが止まり、**裏の計算は全部消える**（ファイルは残る）。計算は会話が動いている間しか進まないので、長い計算の間は `sleep` で待つ。
+- 本番の順番: `ghosts.py` → `exist.py`（箱や建物がいまもあるか）→ `run_cells.py main`（全体の `civrail.py` → 輪ごとに、塀 `fences.py`・`fenveto.py`・柵 `rails.py`・もう無い塀 `fengone.py`・柱 `poles.py`・信号機 `signals.py`・壁の灯 `lanterns.py`・標識さがし `signdet.py`・標識 `signs.py`・縁石 `kerbs.py`・車止め `posts.py`・小物さがし `things.py`・花壇と若い木 `beds.py` → 升目ごとに `ground` → `props` → `facades_run` → `pack`）。
+- 使えるメモリは全部で 14.3 GB。自分の試しは `tools/memwait.py <GB>` で空きを待ってから、1 つずつ動かす。
+- コードを直したら、古い結果を手で消す: 縁石 → `out/kerb/*_v.json`・`out/gnd/*_k.png`・`*_m.png`、小物 → `out/prop/X_Y.json` と書き出したファイル、標識 → `out/sign/X_Y.pkl`。
+- 撮り比べ: `tools/mkview.sh`（見るフォルダを作る）→ `tools/serve.py`（127.0.0.1:8765）→ `node tools/cam.js 'data=/v&fov=46.7&far=500&life=0' 960x540 $(cat shots/k1.args)` → `tools/classcmp.py cmp k1`。
 
 ### 専用の環境の作り方（新しいコンテナで必要なとき）
 
-- pip: `pyproj pillow numpy laspy lazrs scipy shapely opencv-python-headless numba embreex mapbox_earcut onnx onnxruntime zstandard`
+- pip: `pyproj pillow numpy laspy lazrs scipy shapely opencv-python-headless numba embreex mapbox_earcut onnx onnxruntime zstandard PyMaxflow`
+- 速い認識（なくても動く）: `pip install --target $WORK/models/ovlib openvino`。`fastnet.py` が、CPU に AMX があれば使う
+- 物を見つけるモデルは `yoloe_model.py`・`obb_model.py`・`thingnet.py` が作り方を持つ（どれも計算の時だけ使い、配らない）
 - 屋根の復元 = [3DBAG/roofer](https://github.com/3DBAG/roofer)（GPLv3、道具として使うだけ。`add_repo` で読み取り）。CGAL 6 が要るので micromamba（conda-forge）で `python=3.13 cgal-cpp>=6 eigen=3.4 pybind11 fmt cxx-compiler cmake ninja` の環境を作り、`cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DRF_BUILD_APPS=OFF -DRF_BUILD_BINDINGS=ON -DCMAKE_PREFIX_PATH=$CONDA_PREFIX` でビルド。できた `roofer.*.so` を `$WORK/tools/roofer_build/rooferpy/` に置く。`buildings.py` はこの環境の python（`$WORK/tools/cenv/bin/python`）で動かす。
 - 領域分け = DeepLabv3 MobileNetV2 Cityscapes（`storage.googleapis.com/download.tensorflow.org/models/deeplabv3_mnv2_cityscapes_train_2018_02_05.tar.gz`）を TensorFlow + tf2onnx で `--inputs ImageTensor:0[1,768,2048,3] --outputs SemanticPredictions:0 --opset 13` で変換 → `make_seg_model.py`。
 
@@ -72,17 +136,3 @@
 - 航空写真は 2 種類の年代がある: PCRS 5 cm は古い道の形、HR 20 cm は新しい道の形。`ground.py` は両方を比べて、変わった所は新しい方と 360° 写真を信じる。
 - Mosaic X の時刻は正確な UTC。日なたと日かげの明るさの比（対数）は B .45 / G .55 / R .64。
 - ポン・ヌフ: 軸の向き (.97459, .22400)、軒は 2 段（床から −.03 / −.30 / −.55 m）、東の端は川岸の通りへ向かって外へ広がる。側面の写真は 2026-05-07 の GoPro（`pontneuf_side.json` に姿勢と輪かく）。
-
-## 状態（2026-12-24 17:00 UTC）
-
-- [x] 1 時間ごとの自動再開 / ネットワークの許可 / 元データの取得（5 km 分）/ 建物の形（5 km 分）
-- [x] 写真の向き（2.5 km 分）: 逆向きの日・時刻のずれを `poses_flip.py`・`poses_lag.py` で直し、つながり `poses_link.py` で決め直した。使える写真は約 1.9 万枚
-- [x] ゲーム本体が通しで動く（題字・走行・人と車・地図・手帳・写真・設定・見比べ）。露出は `eye.js` が自動で合わせる
-- [x] 地面: 縁石・車止め・舗装の種類（`mater.py` と、写真から見分ける `pavenet.py`）・自転車の帯 `lanes.py`・作り直された通りの見分け・日かげの色。仕上げは `quiet.py`
-- [x] 壁: 足元まで本物の写真（`facades.py`・`facades_run.py`）。写り込んだ人と車は別の写真で差し替える（`people.py`）。欠けは窓の並び（`regular.py`）か、同じ高さの本物の壁を借りる（`pack.py`・`faclib.py`）
-- [x] 本物との差を写真から見つける段: 信号機 `signals.py`、街の小物 `things.py`、花壇と若い木 `beds.py`、箱にされた生け垣 `leafbox.py`、もう無い建物 `newer.py`（LOST）・箱 `ghosts.py`（GONE）・塀 `fengone.py`、下が通れる屋根 `canopy.json`、建物の下の道 `porches.py`（FIX）
-- [ ] **2.5 km の本番の計算**（`tools/run25.sh`、記録は `raw/main25.log`、出力は `out/game/s25`）← 計算中。輪は 700 → 1180 → 1640 → 2560 m。全部終わったら `raw/main25.done` を手で作る
-- [ ] できた升目から、本物の写真と撮り比べ（`$WORK/tools/qa.sh`、`classcmp.py`、`look1.sh`）て直す
-- [ ] 公開: 共有用（2.5 km）は claude.ai のアーティファクト `765ec557-f404-4e67-9406-212ddd2839d8`（https://claude.ai/artifact/Fcn7AFujMT9MEtH2pUGukb 、いまは自分だけに見える試作）。`site.py build out/game/s25 s 2500` → `site.py plan s` → `publish_files`（1 回 256 個・64 MB まで）
-- [ ] 5 km 版（自分用、別のアーティファクト）: 外がわ 2.5〜5 km は `NOPOSE=1` で写真を使わない段だけを回し、壁は本物の壁の写真集 `faclib.py` を貸す。時間があれば写真を足す
-- [ ] 仕上がったら、1 時間ごとのスケジュールを止める
