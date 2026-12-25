@@ -33,6 +33,26 @@ def setup(X, Y):
             if q.geom_type == 'Polygon': cv2.fillPoly(bl, [np.round((np.array(q.exterior.coords)[:, :2] - [X, Y]) * [1, -1] / RES + [0, 250 / RES] - .5).astype(np.int32)], 1)
     zg = nn_fill(g).astype(np.float32); low = [ras_window(k, X, Y, X + 250, Y + 250) for k in ('vlo', 'veg')]; low = [v if v.shape[0] == n else np.fmax(np.fmax(v[::2, ::2], v[1::2, ::2]), np.fmax(v[::2, 1::2], v[1::2, 1::2])) for v in low]; low = [np.isfinite(v) & (v - H0 - zg > t) for v, t in zip(low, (.3, 1.))]; return V, zg, bl > 0, low
 
+def unvint(t):
+    import base64; o = []; v = k = a = 0
+    for c in base64.b64decode(t):
+        v |= (c & 127) << k; k += 7
+        if not c & 128: a += v; o.append(a); v = k = 0
+    return np.array(o, np.int64)
+
+def drawn(X, Y, zg, top=1.7):
+    """点群からの緑（trees.py）のうち、地面から top m より下にもう描かれている所。高い木の枝の下は、空いているとみなす"""
+    n = zg.shape[0]; m = np.zeros((n, n), bool)
+    for u in (-250, 0, 250):
+        for v in (-250, 0, 250):
+            f = f'{OUT}/tree/{X + u}_{Y + v}.json'
+            if not os.path.exists(f): continue
+            for q in json.load(open(f)):
+                vs, lo, D = q[6] / 100, q[7], q[8]
+                if (lo[0] + D[0]) * vs < X or lo[0] * vs > X + 250 or (lo[1] + D[1]) * vs < Y or lo[1] * vs > Y + 250: continue
+                i = unvint(q[9]); z = (i // (D[0] * D[1]) + lo[2]) * vs - H0; w = i % (D[0] * D[1]); x, y = (w % D[0] + lo[0] + .5) * vs, (w // D[0] + lo[1] + .5) * vs; a, b = ((Y + 250 - y) / RES).astype(int), ((x - X) / RES).astype(int); k = (a >= 0) & (b >= 0) & (a < n) & (b < n); a, b, z = a[k], b[k], z[k]; k = z < zg[a, b] + top; m[a[k], b[k]] = True
+    return m
+
 def blob(m, lo): k, lab, st, cen = cv2.connectedComponentsWithStats(m.astype(np.uint8), connectivity=4); return [(lab == i, st[i, 4] * RES * RES) for i in range(1, k) if st[i, 4] * RES * RES >= lo]
 
 def ndvi(X, Y, n=500):
@@ -41,12 +61,13 @@ def ndvi(X, Y, n=500):
 
 def find(X, Y, V, zg, bl, low, dbg=None):
     """花壇 [[升目の (i, j) と高さ], …] と、若い木 [[x, y, 下枝, 高さ, 半径, 写真の向きの数], …]"""
-    S, W, A, G, Q = votes3(X, Y, V, zg, bl); ND = ndvi(X, Y); S = np.stack([cv2.blur(np.nan_to_num(q * (w > .15)), (3, 3)) / np.maximum(cv2.blur((w > .15).astype(np.float32), (3, 3)), .3) for q, w in zip(S, W)]); old = cv2.dilate((low[0] | low[1]).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0; see = (W[2] > .3) & (A >= 2) & ~bl
+    S, W, A, G, Q = votes3(X, Y, V, zg, bl); ND = ndvi(X, Y); S = np.stack([cv2.blur(np.nan_to_num(q * (w > .15)), (3, 3)) / np.maximum(cv2.blur((w > .15).astype(np.float32), (3, 3)), .3) for q, w in zip(S, W)]); old = cv2.dilate(drawn(X, Y, zg).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0; see = (W[2] > .3) & (A >= 2) & ~bl
     B = []; m = (S[2] > .55) & (S[1] > .55) & see & ~old; m = cv2.morphologyEx(m.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)) > 0
     for q, a in blob(m, 2.):
         flat = float((S[0][q] < .35).mean()); nv = float(np.median(A[q])); hs = [float((S[l][q] > .5).mean()) for l in range(6)]
         top = np.full(q.shape, 0., np.float32); go = q.copy()
         for l in range(1, 7): go &= S[l] > .5; top[go] = H_[l]
+        top = np.where(low[1], np.minimum(top, .5), top)                                       # 高い木の下: 上の方の緑は奥の枝かもしれないので、低いつた・下草とみなす
         B.append((q, a, flat, nv, hs, cv2.GaussianBlur(top, (0, 0), .8) * q, round(float(G[q].mean()), 2), round(float(np.median(ND[q])), 2), round(float(Q[q].min()), 1), round(float(np.median(S[2][q])), 2)))
     T = []; U = S[6:9].mean(0) * (W[7] > .25) * (A >= 3) * ~cv2.dilate(low[1].astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool); vis = (W[7] > .25) & ~bl; wall = cv2.distanceTransform((~bl).astype(np.uint8), cv2.DIST_L2, 5) * RES; U_ = S[6:9].mean(0); far = cv2.distanceTransform((~low[1]).astype(np.uint8), cv2.DIST_L2, 5) * RES
     for q, a in blob(U > .72, .7):

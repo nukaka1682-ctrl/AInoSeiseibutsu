@@ -126,7 +126,12 @@ def place(X, Y, V, P, h, free, road):
             b = np.arange(lo, hi - L + .01, .25) if hi - lo > L else np.array([(lo + hi - L) / 2]); cnt = lambda z, c: len(np.unique(np.floor(z[(z > c) & (z < c + L)] / .5))); w = [cnt(t, c) - 1.5 * cnt(M7, c) - .10 * abs(st - c - L / 2) for c in b]; c = b[int(np.argmax(w))]; A = a + e * c; ea_, eb_ = (r['a'] - a) @ e, (r['b'] - a) @ e
             rest = [(a + e * ea_, a + e * (c - .4))] if c - ea_ > 1.4 else []; rest += [(a + e * (c + L + .4), a + e * eb_)] if eb_ - c - L > 1.4 else []; R.pop(best[1]); on = lambda z: ((z - A) @ e > -.5) & ((z - A) @ e < L + .5) & (abs((z - A) @ v) < 1.6); R = [z for z in R if z['moto'] > .5 or not on((z['a'] + z['b']) / 2)] + [dict(a=p_, b=q_, n=r['n'], moto=r['moto'], fill=r['fill'], q=np.c_[B8[np.abs(o_) < .9], np.full((np.abs(o_) < .9).sum(), 18)]) for p_, q_ in rest]
         else:
-            g = lrow(P, h, x, y, L, 11., road(x, y))
+            B8 = T[T[:, 5] == 18][:, :2] if len(T) else np.zeros((0, 2)); B8 = B8[np.hypot(*(B8 - s0).T) < 15] if len(B8) else B8; g = None
+            if len(B8) > 24:                                                                      # 写真の自転車が、列とは言えないまでもかたまっている: 道にそって、その線に置く
+                rx, ry, ra = road(x, y, True); e = np.array([np.cos(ra), np.sin(ra)]); c0 = np.median(B8, 0); w_, U_ = np.linalg.eigh(np.cov((B8 - c0).T)); e = U_[:, 1] * np.sign(U_[:, 1] @ e or 1.) if w_[1] > 9 * w_[0] and w_[1] > 2.5 and abs(U_[:, 1] @ e) > .9 else e; v = np.array([-e[1], e[0]]); e, v = (e, v) if v @ (c0 - (rx - E0, ry - N0)) > 0 else (-e, -v)
+                u_ = (B8 - c0) @ e; o_ = (B8 - c0) @ v; k = np.abs(o_ - np.median(o_)) < 1.6; lo, hi = np.percentile(u_[k], [4, 96]); st = float((s0 - c0) @ e)
+                if k.sum() > 20 and hi - lo > 3.: c = float(np.clip(st - L / 2, min(hi - L, lo), max(hi - L, lo))); a = c0 + e * c + v * (float(np.percentile(o_[k], 40))); g = (a, a + e * L, 1.)
+            g = g or lrow(P, h, x, y, L, 11., road(x, y))
             if g is None:                                                                         # 何も見えなければ、道にそって置く
                 rx, ry, ra = road(x, y, True); e = np.array([np.cos(ra), np.sin(ra)]); v = np.array([-e[1], e[0]]); e, v = (e, v) if v @ (s0 - (rx - E0, ry - N0)) > 0 else (-e, -v); A = s0 - e * L / 2 - v * .5
                 if sum(free(*(A + e * k * .75 + v * .6 + (E0, N0))) for k in range(n)) < .8 * n: continue

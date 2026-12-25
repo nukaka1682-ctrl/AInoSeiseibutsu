@@ -333,7 +333,7 @@ def cell(X, Y, V=None):
     K = osm(); K = K[(K[:, 0] >= X) & (K[:, 0] < X + 250) & (K[:, 1] >= Y) & (K[:, 1] < Y + 250)]
     for x, y, k, d in K:
         k = KIND[int(k)]
-        if k in ('cafe', 'crossing', 'toilets'): continue
+        if k in ('cafe', 'crossing', 'toilets', 'bus_stop'): continue                       # バス停は busstops.py で置く
         if k == 'traffic_signals' and (any(q[0] in ('feu', 'feup', 'traffic_signals') and np.hypot(q[1] - x, q[2] - y) < 14 for q in out['item2']) or V is not None and V.nview(x - E0, y - N0, gz1(x, y) - H0) >= 2): continue      # 写真で見つけた信号を使う
         w = wall(x, y); a = d
         if a < 0 and RT is not None: q, i = RT.query((x, y)); t = np.arctan2(RD[i, 1] - y, RD[i, 0] - x); a = (90 - np.degrees(RD[i, 2] + (np.pi / 2 if np.sin(t - RD[i, 2]) > 0 else -np.pi / 2))) % 360
@@ -389,6 +389,7 @@ def cell(X, Y, V=None):
             a = math.radians(q[4]); I_ += [['arceau', round(q[1] + math.cos(a) * t, 2), round(q[2] - math.sin(a) * t, 2), q[3], q[4]] for t in (-1.35, -.45, .45, 1.35) if wall(q[1] + math.cos(a) * t, q[2] - math.sin(a) * t) > .3]; continue
         I_.append(q)
     out['item'] = I_ + [[k, round(x, 2), round(y, 2), round(gz1(x, y), 2), round(d)] for k, x, y, d in TW if inn(x, y)]
+    import busstops as BS; BS.place(X, Y, V, out, gz1, rdp, wall)
     if X + 250 > 452 + E0 and X < 498 + E0:                                                     # 同じ通りの、丸いベンチと、植え込みの輪
         import alsace as AL
         J = json.load(open(f'{OUT}/tree/{X}_{Y}.json')) if os.path.exists(f'{OUT}/tree/{X}_{Y}.json') else []; ev = TR.evergreen([q[1] for q in J], [q[2] for q in J]) if J else []; L = [('seat', x, y) for x, y in AL.SEATS] + [('ring', x, y) for x, y in AL.rings([(q[1] - E0, q[2] - N0) for q, e in zip(J, ev) if e and q[0] != 7])]

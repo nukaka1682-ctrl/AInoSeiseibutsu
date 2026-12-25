@@ -165,6 +165,11 @@ def to_local(wl):
     """壁の (u, z) → チャートの s へのずれ"""
     return wl['so'] - float(wl['a'] @ wl['d'])
 
+HOLY = {'Eglise', 'Chapelle', 'Tour, donjon', 'Château', 'Monument', 'Fort, blockhaus, casemate', 'Arc de triomphe'}
+def holy(b):
+    """教会・塔など。正面の絵を、ほかの壁や自分の裏の壁に使い回すと変なので、写真のない壁は無地のれんがにする"""
+    a = b['rec'].get('attr') or {}; return a.get('nat') in HOLY or a.get('use') == 'Religieux'
+
 def lendable(r):
     """この壁の写真は、写真のない壁に貸せるか → 減点（植え込み・つたの緑や、暗すぎる絵ほど大きい）"""
     g = l = n = 0
@@ -216,11 +221,11 @@ def cell_walls(X, Y, dens=(48., 28.)):
         if w['own'] and w['b'] not in HB and not w['vis'].is_empty and w['vis'].area > .02 and w.get('ring', -1) == -1: q = w['q'][0][:, :2].mean(0); nr.setdefault(own_t(q), []).append(w)
     # 写真のない壁に貸す、本物の壁の候補（升目全体）。同じ建物・似た高さ・近い所を優先する
     hgt = lambda c, zg: c['z1'] - zg; mid = {i: F.chart_points(c, np.array([c['len'] / 2]), np.array([0.]))[0][0, :2] for L in tiles.values() for i, c, r in L}
-    don = [(t, i, hgt(c, float(np.median(r['zg']))), c, *mid[i]) for t, L in tiles.items() for i, c, r in L if r is not None and c['base'] and not ('cut' in B[c['b']] and all(W[k]['vis'].is_empty for k in c['walls'])) and r['miss'] < .35 and c['len'] > 5 and r['q'] > .2 and not r.get('fin')]; bor = {}; ext = {}; bad = {d[1]: lendable(tiles_r[d[1]]) for tiles_r in [{i: r for L in tiles.values() for i, c, r in L}] for d in don}
+    don = [(t, i, hgt(c, float(np.median(r['zg']))), c, *mid[i]) for t, L in tiles.items() for i, c, r in L if r is not None and c['base'] and not ('cut' in B[c['b']] and all(W[k]['vis'].is_empty for k in c['walls'])) and r['miss'] < .35 and c['len'] > 5 and r['q'] > .2 and not r.get('fin') and not holy(B[c['b']])]; bor = {}; ext = {}; bad = {d[1]: lendable(tiles_r[d[1]]) for tiles_r in [{i: r for L in tiles.values() for i, c, r in L}] for d in don}
     for t, L in tiles.items():
         for i, c, r in L:
             ht = c['z1'] - c['z0']
-            if r is not None or not c['base'] or ht <= 3.2 or c['len'] <= 1.2 or i in LQ or i in RL: continue
+            if r is not None or not c['base'] or ht <= 3.2 or c['len'] <= 1.2 or i in LQ or i in RL or holy(B[c['b']]): continue
             best = None
             for d in don:
                 e = abs(math.log(max(d[2], 1) / ht)); same = d[3]['b'] == c['b']; far = d[0] != t
@@ -267,7 +272,7 @@ def cell_walls(X, Y, dens=(48., 28.)):
         for i, c, r in tiles.get(t, []):
             if r is not None: continue
             zg = c['z0']; ht = c['z1'] - zg; m = mid[i]; best = bor.get(i)
-            lb = FB.choose(B[c['b']], ht, bkey(B, c['b'])) if (best is None or best[1] not in own) and i not in RL and i not in LQ and c['base'] and ht > 2.3 and c['len'] > 1. else None
+            lb = FB.choose(B[c['b']], ht, bkey(B, c['b'])) if (best is None or best[1] not in own) and i not in RL and i not in LQ and c['base'] and ht > 2.3 and c['len'] > 1. and not holy(B[c['b']]) else None
             if lb is None and (best is None or best[1] not in own):
                 later += [(gen, W[wi], O, c['base']) for wi in c['walls']]
                 if i not in RL: later.append((len(fr_), c['b'], mid[i])); fr_.append((t, c, None))
@@ -287,8 +292,8 @@ def cell_walls(X, Y, dens=(48., 28.)):
     def hue(b, m):
         k = np.flatnonzero(tb == b)
         if len(k): return (TN[k, 3:] * TN[k, 2:3]).sum(0) / TN[k, 2].sum()
-        if not len(tb): return None
-        d = np.hypot(TN[:, 0] - m[0], TN[:, 1] - m[1]); j = int(np.argmin(d)); return TN[j, 3:] if d[j] < 30 else None
+        if not len(tb): return np.float64([92, 118, 168]) if holy(B[b]) else None
+        d = np.hypot(TN[:, 0] - m[0], TN[:, 1] - m[1]); j = int(np.argmin(d)); return TN[j, 3:] if d[j] < 30 and not holy(B[b]) else np.float64([92, 118, 168]) if holy(B[b]) else None
     for q in later:
         if isinstance(q[0], int): h = hue(q[1], q[2]); fr_[q[0]] = (*fr_[q[0]][:2], FL.STYLE(bkey(B, q[1])) if h is None else tuple(float(v) / 255 for v in h[::-1]))
         else: generic(q[0], q[1], q[2], B, q[3], hue(q[1]['b'], q[1]['q'][0][:, :2].mean(0)))
@@ -622,7 +627,7 @@ def shrub(q, x0, y0):
     I = I or [(0 * n + n // 2) * n + n // 2]; c = [int(v) for v in np.array([92, 112, 58]) + g.integers(-14, 15, 3)]; return [7, round((x - x0) * 100), round((y - y0) * 100), round((z - H0) * 100), round(h * 10), 2, vs, [round((x - x0 - R) * 100), round((y - y0 - R) * 100), round((z - H0) * 100)], [n, n, m], TR.vint(np.diff(np.array(I), prepend=0)), c]
 
 # 歩道に置く物: 種類 → 車道からの最小の距離（m）。地図の点は車道の上にずれていることがある
-CURB = dict(bus_stop=1.25, bench=.5, waste_basket=.4, bicycle_parking=.9, bicycle_rental=1.0, poster_box=.4, street_cabinet=.5, recycling=1.0, post_box=.4, drinking_water=.5, telephone=.5, vending_machine=.5)
+CURB = dict(bus_stop=1.25, abri=1.25, arret=.45, bench=.5, waste_basket=.4, bicycle_parking=.9, bicycle_rental=1.0, poster_box=.4, street_cabinet=.5, recycling=1.0, post_box=.4, drinking_water=.5, telephone=.5, vending_machine=.5)
 _curb = {}
 def curb(X, Y, L):
     """車道の上にある物を、いちばん近い歩道へ動かす。バス停は車道の方を向ける"""
@@ -639,7 +644,7 @@ def curb(X, Y, L):
             if D[i, j] < m:
                 ok = (S >= m) & (K == 2) if ((S >= m) & (K == 2)).any() else S >= m; v, u = np.nonzero(ok)
                 if len(v): e = np.hypot(v + y0 - i, u + x0 - j); b = e.argmin(); i, j = v[b] + y0, u[b] + x0; x, y = X + (j + .5) * r, Y + 250 - (i + .5) * r
-            if k in ('bus_stop', 'poster_box') and D[i, j] < 9:
+            if k in ('bus_stop', 'abri', 'poster_box') and D[i, j] < 9:
                 v, u = np.nonzero(K == 1)
                 if len(v): e = np.hypot(v + y0 - i, u + x0 - j); b = e < e.min() + 1.2 / r; a = round(float(np.degrees(np.arctan2(np.mean(u[b] + x0 - j), np.mean(i - v[b] - y0))))) % 360
         o.append([k, x, y, z, a, *s])
