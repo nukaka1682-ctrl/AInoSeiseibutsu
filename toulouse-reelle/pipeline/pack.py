@@ -234,7 +234,7 @@ def cell_walls(X, Y, dens=(48., 28.)):
                 if best is None or v < best[0]: best = (v, d)
             if best: bor[i] = best[1]; (ext.setdefault(t, set()).add(best[1][1]) if best[1][0] != t else None)
     byi = {i: (c, r) for L in tiles.values() for i, c, r in L}
-    import far as FL, signs as SI, faclib as FB; out = {}; fr_ = []; later = []; tn = []; LO = []; SGN = SI.load(X, Y)
+    import far as FL, signs as SI, faclib as FB; out = {}; fr_ = []; later = []; tn = []; LO = []; SGN = SI.free(X, Y)
     for t in set(tiles) | set(nr) | {own_t((q['x'], q['y'])) for q in SGN}:
         O = np.array([t[0] * TS, t[1] * TS]); P = []; gen = Geo(); own = {}
         for i, c, r, mine in [(*q, True) for q in tiles.get(t, [])] + [(i, *byi[i], False) for i in sorted(ext.get(t, ()))]:
@@ -509,6 +509,14 @@ def gnd_tile(t):
     if not os.path.exists(f): return None
     a = cv2.imread(f); j = int(round((t[0] * TS + E0 - X) / TS)); i = 1 - int(round((t[1] * TS + N0 - Y) / TS)); return a[i * TOP:(i + 1) * TOP, j * TOP:(j + 1) * TOP]
 
+def undark(g, t, pc=None):
+    """写真に写りこんだ小さな影のしみを消す（stains.py）"""
+    import stains as ST, kerbs as K
+    X, Y = int((t[0] * TS + E0) // 250) * 250, int((t[1] * TS + N0) // 250) * 250; a = K.classes(X, Y)
+    if a is None: return g
+    j = int(round((t[0] * TS + E0 - X) / TS)); i = 1 - int(round((t[1] * TS + N0 - Y) / TS)); a = a[i * 500:(i + 1) * 500, j * 500:(j + 1) * 500]; x, y = t[0] * TS + E0, t[1] * TS + N0
+    return ST.lift(g, [ortho_tile(x, y, x + TS, y + TS, TOP, 'pcrs') if pc is None else pc, ortho_tile(x, y, x + TS, y + TS, TOP, 'hr')], cv2.resize(((a == 1) | (a == 2)).astype(np.float32), (TOP, TOP), interpolation=cv2.INTER_LINEAR), TS / TOP)
+
 def mat_tile(t):
     """舗装の種類と向き（mater.py、0.25 m）"""
     import mater
@@ -526,8 +534,9 @@ def top_tex(t, B):
     import zebra as ZB
     x0, y0 = t[0] * TS + E0, t[1] * TS + N0; m = 16; k = int(TOP * (TS + 2 * m) / TS); a = ortho_tile(x0 - m, y0 - m, x0 + TS + m, y0 + TS + m, k); f = foot_mask(x0 - m, y0 - m, x0 + TS + m, y0 + TS + m, (TS + 2 * m) / k, B)
     if a.max() == 0: return np.full((TOP, TOP, 3), 120, np.uint8)
-    a = flat_top(a, f); c = int(round(m * TOP / TS)); r = a[c:c + TOP, c:c + TOP]; g = gnd_tile(t)
+    c = int(round(m * TOP / TS)); pc = a[c:c + TOP, c:c + TOP].copy(); a = flat_top(a, f); r = a[c:c + TOP, c:c + TOP]; g = gnd_tile(t)
     if g is None: return r
+    g = undark(g, t, pc)
     # 屋根は建物の外形の中だけ。その外は、影と車を消した地面
     k2 = cv2.dilate(f, np.ones((3, 3), np.uint8))[c:c + TOP, c:c + TOP].astype(np.float32); k2 = cv2.GaussianBlur(k2, (0, 0), .7)[..., None]; g = grade(g, road_tile(t)); g = edges(g, t); g = ZB.paint(g, t[0] * TS, (t[1] + 1) * TS); g = kerb_clean(np.clip(g, 0, 255).astype(np.uint8), t); g = CAP.paint(AL.paint(np.clip(g, 0, 255).astype(np.uint8), t[0] * TS, (t[1] + 1) * TS, TS / TOP), t[0] * TS, (t[1] + 1) * TS, TS / TOP); return (r * k2 + g * (1 - k2)).astype(np.uint8)
 
@@ -562,7 +571,7 @@ def road_tile(t):
     j = int(round((t[0] * TS + E0 - X) / TS)); i = 1 - int(round((t[1] * TS + N0 - Y) / TS)); return cv2.resize(cv2.GaussianBlur((a[i * 500:(i + 1) * 500, j * 500:(j + 1) * 500] == 1).astype(np.float32), (0, 0), 1.), (TOP, TOP), interpolation=cv2.INTER_LINEAR)
 
 # 航空写真は、街で撮った写真（くもりの日・日なたの両方）とくらべて、灰色の舗装が黄緑によっている。その分を戻す（B, G, R の対数）
-WB = np.float32([.045, 0., .02]) - .0217
+WB = np.float32([.018, 0., .012]) - .01
 def grade(g, road=None):
     """地面の絵の調子を整える（航空写真のうすいもやを取り、日なたの明るさにする）。車道のアスファルトは、撮影車の写真と比べて明るすぎる分（約 1 割）だけ暗くする。白い標示はそのまま"""
     x = np.log(g.astype(np.float32) + 6) + WB; m = x.mean(-1, keepdims=True); x = m + (x - m) * 1.12; x = 4.60 + (x - 4.66) * 1.25

@@ -97,7 +97,7 @@ def step(tag, X, Y, out):
     if not ok: open(f'{LG}/fail.txt', 'a').write(f'{tag} {X} {Y} {c}\n')
     return ok, round(t)
 
-FIRST = (('fences', 'fen', 'pkl'), ('fenveto', 'fveto', 'json'), ('rails', 'rail', 'pkl'), ('fengone', 'fgone', 'json'), ('poles', 'pole', 'json'), ('signals', 'signal', 'json'), ('lanterns', 'lant', 'json'), ('signs', 'sign', 'pkl'), ('kerbs', 'kerb', 'json'), ('posts', 'post', 'json'), ('things sweep', 'thing/raw', 'json'), ('things zoom', 'thing/raw2', 'json'), ('beds', 'bed', 'json'))
+FIRST = (('fences', 'fen', 'pkl'), ('fenveto', 'fveto', 'json'), ('rails', 'rail', 'pkl'), ('fengone', 'fgone', 'json'), ('poles', 'pole', 'json'), ('signals', 'signal', 'json'), ('lanterns', 'lant', 'json'), ('signdet', 'sdet', 'json'), ('signs', 'sign', 'pkl'), ('kerbs', 'kerb', 'json'), ('posts', 'post', 'json'), ('things sweep', 'thing/raw', 'json'), ('things zoom', 'thing/raw2', 'json'), ('beds', 'bed', 'json'))
 def first(n, L, r=9999, steps=FIRST):
     """となりの升目からも読まれるので、先に全部作っておく段: 塀と柵（と、まちがいの塀を外す段、透ける柵を見分ける段、もう無い塀を外す段）、写真で見つける柱、信号機、壁の街灯、標識、縁石、車止め、街の小物、新しい花壇と若い木"""
     for tag, d, ext in steps:

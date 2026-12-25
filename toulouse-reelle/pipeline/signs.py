@@ -9,7 +9,7 @@ import facades as F, panolib as PL, votes, props as PR
 from poles import look
 from scipy.spatial import cKDTree
 cv2.setNumThreads(1); DR = np.pi / 180; OFF = .05
-S_, H_ = np.arange(-.96, .97, .04), np.arange(1.3, 5.3, .04)
+H_ = np.arange(1.3, 5.3, .04)
 
 def plane(q, az, s, h):
     n = np.array([np.sin(az), np.cos(az)]); r = np.array([-n[1], n[0]]); s, h = np.meshgrid(s, h); return np.stack([q['x'] + n[0] * OFF + r[0] * s, q['y'] + n[1] * OFF + r[1] * s, q['z'] + h], -1)
@@ -21,30 +21,41 @@ def fit(im, L, ppm=60):
     """正面向きの絵 im と「標識」の領域 L（どちらも 60 px/m）→ 板の形の並び [(点数, 種類, 輪かく(px))]。
     丸・三角・ひし形・四角を総当たりし、ふちに沿ってそろった段差があり、領域をちょうど覆う形を、良い順に取る"""
     H, W = L.shape; g = cv2.GaussianBlur(im, (0, 0), .8).astype(np.float32); gx, gy = cv2.Sobel(g, cv2.CV_32F, 1, 0, ksize=3) / 8, cv2.Sobel(g, cv2.CV_32F, 0, 1, ksize=3) / 8; M = cv2.GaussianBlur(L.astype(np.float32), (0, 0), 1.2); roi = cv2.dilate(L, np.ones((9, 9), np.uint8)) > 0; tau = max(4., float(np.percentile(np.sqrt((gx ** 2 + gy ** 2).max(-1))[roi], 88))); out = []; take = np.zeros((H, W), np.uint8)
-    at = lambda A, x, y: A[np.clip(np.round(y).astype(int), 0, H - 1), np.clip(np.round(x).astype(int), 0, W - 1)]
-    def sides(x, y, nx, ny):
-        """辺ごとの点 (…, 辺, 点) と法線 → 辺ごとの「そろった段差」の平均"""
-        d = at(gx, x, y) * nx[..., None] + at(gy, x, y) * ny[..., None]; return np.minimum(np.abs(d.mean(-2)).max(-1) / tau, 1.).mean(-1)
+    pd = 50; W2 = W + 2 * pd; flat = lambda A: np.pad(A, ((pd, pd), (pd, pd)) + ((0, 0),) * (A.ndim - 2), mode='edge').reshape(-1, *A.shape[2:]); GX, GY = flat(gx / tau), flat(gy / tau); cx, cy = np.cumsum(gx / tau, 0), np.cumsum(gy / tau, 1); off = lambda x, y: (np.round(y).astype(np.int64) * W2 + np.round(x).astype(np.int64)).ravel()
+    def rects(X, Y, I, F_):
+        """横の辺の候補 X と縦の辺の候補 Y の組のうち、いちばん良い四角"""
+        a, b = np.triu_indices(len(X)); k = (X[b] - X[a] >= 14) & (X[b] - X[a] <= 162); a, b = a[k], b[k]; c, d = np.triu_indices(len(Y)); k = (Y[d] - Y[c] >= 8) & (Y[d] - Y[c] <= 110); c, d = c[k], d[k]
+        if not len(a) or not len(c): return None
+        v = np.minimum(np.abs(cx[Y[d]][:, X] - cx[Y[c]][:, X]).max(-1) / (Y[d] - Y[c]).clip(1)[:, None], 1).astype(np.float32); h = np.minimum(np.abs(cy[Y][:, X[b]] - cy[Y][:, X[a]]).max(-1) / (X[b] - X[a]).clip(1)[None], 1).astype(np.float32)      # v: (縦の組, x)、h: (y, 横の組)
+        e = v[:, a]; e += v[:, b]; e += h[c]; e += h[d]
+        def box(J, k=0): u, w = J[np.clip(Y[d] + 1 + k, 0, H)] - J[np.clip(Y[c] - k, 0, H)], None; return u[:, np.clip(X[b] + 1 + k, 0, W)] - u[:, np.clip(X[a] - k, 0, W)]
+        ar = np.outer(Y[d] - Y[c] + 1, X[b] - X[a] + 1).astype(np.float32); rg = np.outer(Y[d] - Y[c] + 13, X[b] - X[a] + 13).astype(np.float32) - ar; i0 = box(I); sc = .1375 * e + .45 * (i0 / ar - .62 * (box(I, 6) - i0) / rg) + .05 * np.log(ar / 900)
+        if F_ is not None: sc -= 1.5 * box(F_) / ar
+        k = np.unravel_index(sc.argmax(), sc.shape); return float(sc[k]), X[a[k[1]]], X[b[k[1]]], Y[c[k[0]]], Y[d[k[0]]]
     for _ in range(4):
         m = np.where(take > 0, 0, M); y, x = np.nonzero(m > .5)
         if len(y) < .03 * ppm * ppm: break
-        x0, x1, y0, y1 = x.min(), x.max(), y.min(), y.max(); C = []; free = np.where(take > 0, 1., 0.).astype(np.float32); I = np.pad(m, ((1, 0), (1, 0))).cumsum(0).cumsum(1); F_ = np.pad(free, ((1, 0), (1, 0))).cumsum(0).cumsum(1)
-        # 四角
-        X = np.arange(max(1, x0 - 9), min(W - 2, x1 + 10), 2); Y = np.arange(max(1, y0 - 9), min(H - 2, y1 + 10), 2); a, b = np.array([(a, b) for a in range(len(X)) for b in range(a, len(X)) if 14 <= X[b] - X[a] <= 96] or [(0, 0)]).T; c, d = np.array([(a, b) for a in range(len(Y)) for b in range(a, len(Y)) if 8 <= Y[b] - Y[a] <= 110] or [(0, 0)]).T
-        cx, cy = np.cumsum(gx, 0), np.cumsum(gy, 1); v = np.minimum(np.abs(cx[Y[d]][:, X] - cx[Y[c]][:, X]).max(-1) / (Y[d] - Y[c]).clip(1)[:, None] / tau, 1); h = np.minimum(np.abs(cy[Y][:, X[b]] - cy[Y][:, X[a]]).max(-1) / (X[b] - X[a]).clip(1)[None] / tau, 1)      # v: (縦の組, x)、h: (y, 横の組)
-        e = (v[:, a] + v[:, b] + h[c] + h[d]) / 4; box = lambda J, k=0: J[np.clip(Y[d] + 1 + k, 0, H)][:, np.clip(X[b] + 1 + k, 0, W)] - J[np.clip(Y[c] - k, 0, H)][:, np.clip(X[b] + 1 + k, 0, W)] - J[np.clip(Y[d] + 1 + k, 0, H)][:, np.clip(X[a] - k, 0, W)] + J[np.clip(Y[c] - k, 0, H)][:, np.clip(X[a] - k, 0, W)]
-        ar = ((Y[d] - Y[c] + 1)[:, None] * (X[b] - X[a] + 1)[None]).astype(np.float32); i0 = box(I); rg = ((Y[d] - Y[c] + 13)[:, None] * (X[b] - X[a] + 13)[None]) - ar; sc = .55 * e + .45 * (i0 / ar - .62 * (box(I, 6) - i0) / rg) - 1.5 * box(F_) / ar + .05 * np.log(ar / 900); k = np.unravel_index(sc.argmax(), sc.shape); C.append((float(sc[k]), 'r', np.float64([[X[a[k[1]]], Y[c[k[0]]]], [X[b[k[1]]], Y[c[k[0]]]], [X[b[k[1]]], Y[d[k[0]]]], [X[a[k[1]]], Y[d[k[0]]]]])))
+        x0, x1, y0, y1 = x.min(), x.max(), y.min(), y.max(); C = []; free = np.where(take > 0, 1., 0.).astype(np.float32); I = np.pad(m, ((1, 0), (1, 0))).cumsum(0).cumsum(1); F_ = np.pad(free, ((1, 0), (1, 0))).cumsum(0).cumsum(1) if take.any() else None
+        # 四角: あらく総当たりしてから、1 画素ずつ合わせる
+        sx, sy = (3 if x1 - x0 > 44 else 2), (3 if y1 - y0 > 44 else 2); r = rects(np.arange(max(1, x0 - 9), min(W - 2, x1 + 10), sx), np.arange(max(1, y0 - 9), min(H - 2, y1 + 10), sy), I, F_)
+        if r:
+            n = lambda a, b, N, z: np.unique(np.clip(np.r_[np.arange(a - z + 1, a + z), np.arange(b - z + 1, b + z)], 1, N - 2)); r = max(r, rects(n(r[1], r[2], W, sx), n(r[3], r[4], H, sy), I, F_) or r, key=lambda e: e[0]); C.append((r[0] - .012, 'r', np.float64([[r[1], r[3]], [r[2], r[3]], [r[2], r[4]], [r[1], r[4]]])))
         # 丸・三角・ひし形: 中心と大きさの総当たり
         qx, qy = np.meshgrid(np.arange(x0 + 4, x1 - 3, 2), np.arange(y0 + 4, y1 - 3, 2)); qx, qy = qx.ravel(), qy.ravel()
         if len(qx):
-            t = (np.arange(48) + .5) / 48 * 2 * np.pi; ux, uy = np.cos(t).reshape(8, 6), np.sin(t).reshape(8, 6); s = np.linspace(.06, .94, 9); K = {'o': None}
+            base = ((qy + pd) * W2 + qx + pd)[:, None]; Mf, Ff = flat(m), flat(free) if take.any() else None; t = (np.arange(48) + .5) / 48 * 2 * np.pi; ux, uy = np.cos(t), np.sin(t); s = np.linspace(.06, .94, 9); K = {'o': None}
             for nm, V in (('u', [(0, -1), (.866, .5), (-.866, .5)]), ('d', [(0, 1), (-.866, -.5), (.866, -.5)]), ('q', [(0, -1), (1, 0), (0, 1), (-1, 0)])): K[nm] = np.float64(V)
             for nm, V in K.items():
                 for r in np.arange(11, 28, 1.) if nm == 'o' else np.arange(15, 39, 1.5):
-                    if nm == 'o': px, py, nx, ny = ux * r, uy * r, None, None; e = np.minimum(np.abs((at(gx, qx[:, None, None] + px, qy[:, None, None] + py) * ux[None, ..., None] + at(gy, qx[:, None, None] + px, qy[:, None, None] + py) * uy[None, ..., None]).mean(2)).max(-1) / tau, 1.).mean(1); area = np.pi * r * r; ip = np.array([(a * math.cos(b), a * math.sin(b)) for a in (.3, .6, .88) for b in t[::6]]) * r; op = np.c_[np.cos(t[::3]), np.sin(t[::3])] * (r + 6)
+                    if nm == 'o': ns, px, py, nx, ny = 8, ux * r, uy * r, ux, uy; area = np.pi * r * r; ip = np.array([(a * math.cos(b), a * math.sin(b)) for a in (.3, .6, .88) for b in t[::6]]) * r; op = np.c_[np.cos(t[::3]), np.sin(t[::3])] * (r + 6)
                     else:
-                        A, B = V * r, np.roll(V, -1, 0) * r; N = np.c_[(B - A)[:, 1], -(B - A)[:, 0]]; N /= np.hypot(*N.T)[:, None]; px, py = [A[:, i:i + 1] + (B - A)[:, i:i + 1] * s for i in (0, 1)]; e = np.minimum(np.abs((at(gx, qx[:, None, None] + px, qy[:, None, None] + py) * N[None, :, :1, None] + at(gy, qx[:, None, None] + px, qy[:, None, None] + py) * N[None, :, 1:, None]).mean(2)).max(-1) / tau, 1.).mean(1); area = (1.299 if len(V) == 3 else 2) * r * r; md = np.concatenate([A * k + (B - A) * k * f for k in (.35, .7, .88) for f in (0, .5)]); ip = md; op = np.concatenate([A + (B - A) * f for f in (0, .25, .5, .75)]) ; op = op + op / np.hypot(*op.T)[:, None] * 6
-                    fi = at(m, qx[:, None] + ip[None, :, 0], qy[:, None] + ip[None, :, 1]).mean(1); fo = at(m, qx[:, None] + op[None, :, 0], qy[:, None] + op[None, :, 1]).mean(1); ff = at(free, qx[:, None] + ip[None, :, 0], qy[:, None] + ip[None, :, 1]).mean(1); sc = .55 * e + .45 * (fi - .62 * fo) - 1.5 * ff + .05 * math.log(area / 900) + (.05 if nm == 'o' else .02 if nm != 'q' else -.02); k = int(sc.argmax()); C.append((float(sc[k]), nm, (np.c_[np.cos(t[::2]), np.sin(t[::2])] * r if nm == 'o' else V * r) + [qx[k], qy[k]]))
+                        A, B = V * r, np.roll(V, -1, 0) * r; N = np.c_[(B - A)[:, 1], -(B - A)[:, 0]]; N /= np.hypot(*N.T)[:, None]; ns = len(V); px, py = [(A[:, i:i + 1] + (B - A)[:, i:i + 1] * s).ravel() for i in (0, 1)]; nx, ny = np.repeat(N[:, 0], 9), np.repeat(N[:, 1], 9); area = (1.299 if len(V) == 3 else 2) * r * r; ip = np.concatenate([A * k + (B - A) * k * f for k in (.35, .7, .88) for f in (0, .5)]); op = np.concatenate([A + (B - A) * f for f in (0, .25, .5, .75)]); op = op + op / np.hypot(*op.T)[:, None] * 6
+                    fi = Mf[base + off(*ip.T)].mean(1)
+                    if fi.max() < .3: continue
+                    k_ = np.flatnonzero(fi > max(.3, fi.max() - .5)); b_ = base[k_]; ix = b_ + off(px, py); e = np.minimum(np.abs((GX[ix] * nx[None, :, None].astype(np.float32) + GY[ix] * ny[None, :, None].astype(np.float32)).reshape(len(k_), ns, -1, 3).mean(2)).max(-1), 1.).mean(1); fi = fi[k_]; fo = Mf[b_ + off(*op.T)].mean(1); sc = .55 * e + .45 * (fi - .62 * fo) + .05 * math.log(area / 900) + (.05 if nm == 'o' else .02 if nm != 'q' else -.02)
+                    if Ff is not None: sc = sc - 1.5 * Ff[b_ + off(*ip.T)].mean(1)
+                    k = int(sc.argmax()); C.append((float(sc[k]), nm, (np.c_[np.cos(t[::2]), np.sin(t[::2])] * r if nm == 'o' else V * r) + [qx[k_[k]], qy[k_[k]]]))
+        if not C: break
         sc, nm, p = max(C, key=lambda c: c[0])
         if sc < .50: break
         out.append((sc, nm, p)); z = np.zeros((H, W), np.uint8); cv2.fillPoly(z, [np.round(p * 8).astype(np.int32)], 1, shift=3); take |= cv2.dilate(z, np.ones((3, 3), np.uint8))
@@ -55,9 +66,9 @@ def one(V, img, q, RT, RD):
     if not len(i): return []
     v = ~V.scene.blocked(V.C[i], np.repeat(np.float64([[q['x'], q['y'], q['z'] + 2.8]]), len(i), 0), eps=.8); i, d = i[v][:14], d[v][:14]
     if not len(i): return []
-    ph = np.arctan2(V.C[i, 0] - q['x'], V.C[i, 1] - q['y']); X = np.abs((V.kind[i] == 'X') * 1); col = []
+    S0 = np.arange(-q.get('hw', .96), q.get('hw', .96) + .01, .04); ph = np.arctan2(V.C[i, 0] - q['x'], V.C[i, 1] - q['y']); X = np.abs((V.kind[i] == 'X') * 1); col = []
     for j, a in zip(i, ph):                                                                    # それぞれの写真から見た、色のあざやかさ（表か裏か）
-        P = plane(q, a, S_, H_); L = look(V, j, P) == 7; I = img.get(V.id[j], 'sd')
+        P = plane(q, a, S0, H_); L = look(V, j, P) == 7; I = img.get(V.id[j], 'sd')
         if L.sum() < 25 or I is None: col.append((0, 0)); continue
         c = grab(I[0], 0, V.C[j], V.R[j], P).astype(np.float32)[L]; mx, mn = c.max(1), c.min(1); col.append((float(np.percentile(mx - mn, 75) / (np.percentile(mx, 75) + 20)), float(L.sum() * .0016)))
     col = np.float64(col); ok = col[:, 1] > .05
@@ -69,7 +80,7 @@ def one(V, img, q, RT, RD):
         for az in T:
             c = np.cos(ph - az); f = ok & (c > .42)
             if not f.any(): continue
-            P = plane(q, az, S_, H_); A = []; w = []
+            P = plane(q, az, S0, H_); A = []; w = []
             for n in np.nonzero(f)[0][:7]:
                 L = look(V, i[n], P); A.append(L == 7); w.append(c[n] * min(1, 7 / d[n]) * (1 if V.kind[i[n]] == 'X' else .7))
             A, w = np.stack(A).astype(np.float32), np.array(w); m = (A * w[:, None, None]).sum(0) / w.sum(); ar = (m > .5).sum() * .0016
@@ -86,12 +97,17 @@ def one(V, img, q, RT, RD):
             for da in (-20, 20, -40, 40):
                 r2 = cut(V, img, q, az + da * DR, m, i, d, ph, f & (np.cos(ph - az - da * DR) > .3))
                 if r2 and r2['nc'] >= .5 and r2['nc'] > r['nc']: r = r2
+        if r and 'bx' in q:                                                                    # 丸や三角がゆがまず、四角のふちがまっすぐになる向きに合わせる
+            r0 = r; rd_ = any(k in r['kd'] for k in 'oudq')
+            for da in (-30, -15, 15, 30):
+                r2 = cut(V, img, q, r0['az'] * DR + da * DR, m, i, d, ph, f & (np.cos(ph - r0['az'] * DR - da * DR) > .3))
+                if r2 and .65 < r2['ar'] / r0['ar'] < 1.5 and (not rd_ or any(k in r2['kd'] for k in 'oudq')) and r2['sm'] + .3 * r2['nc'] > r['sm'] + .3 * r['nc'] + (.03 if rd_ else .05): r = r2
         if r: out.append(r)
     return out
 
 def cut(V, img, q, az, m, i, d, ph, f):
     """向き az の面に、いちばん良い写真を写して、板の形に切る"""
-    c = np.cos(ph - az); w = np.where(f, c ** 1.5 * np.minimum(1, 6.5 / np.maximum(d, 4)) * np.where(V.kind[i] == 'X', 1, .62), 0); ppm = 120; s = (np.arange(230) + .5) / ppm - 230 / 240; h = 5.26 - np.arange(474) / ppm; best = None
+    c = np.cos(ph - az); w = np.where(f, c ** 1.5 * np.minimum(1, 6.5 / np.maximum(d, 4)) * np.where(V.kind[i] == 'X', 1, .62), 0); ppm = 120; ns = int(round(2 * q.get('hw', 230 / 240) * ppm)); s = (np.arange(ns) + .5) / ppm - ns / 240; h = 5.26 - np.arange(474) / ppm; best = None
     for n in np.argsort(-w)[:2]:
         if w[n] <= .1: break
         j = i[n]; I = img.get(V.id[j], 'hd') or img.get(V.id[j], 'sd')
@@ -101,7 +117,7 @@ def cut(V, img, q, az, m, i, d, ph, f):
             P = plane(q, z, s, h); im = grab(I[0], 0, V.C[j], V.R[j], P); L = (look(V, j, P[::2, ::2]) == 7).astype(np.uint8); L = cv2.morphologyEx(L, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
             if L.sum() < .03 * 3600: S = []; break
             S = fit(cv2.resize(im, (im.shape[1] // 2, im.shape[0] // 2), interpolation=cv2.INTER_AREA), L); break
-        S = [(a, k, p * 2 + .5) for a, k, p in S if abs(p[:, 0].mean() / 60 - 115 / 120) < (.34 if k != 'r' else .40 + .3 * (np.ptp(p[:, 0]) / 60 > .8))]
+        S = [(a, k, p * 2 + .5) for a, k, p in S if abs(p[:, 0].mean() / 60 - ns / 240) < (.34 if k != 'r' else .40 + .3 * (np.ptp(p[:, 0]) / 60 > .8)) + max(0, ns / 240 - .96)]
         if not S: continue
         v = sum(a * np.ptp(p[:, 0]) * np.ptp(p[:, 1]) for a, k, p in S) * w[n]
         if best is None or v > best[0]: best = (v, S, im, j, n, z)
@@ -126,16 +142,96 @@ def cut(V, img, q, az, m, i, d, ph, f):
         R = np.sort(np.stack(R), 0)[::-1]; v = R[0] * .7 + (R[1] if len(R) > 1 else R[0]) * .3; e = int(np.argmax(v - .04 * np.abs(K - 1))); nc = float(R[0][e])
         if nc >= .5: fz = float(K[e])
     up = lambda e: (C[2] + (q['z'] + e - C[2]) * fz) - q['z']; xy = C[:2] + (np.array([q['x'], q['y']]) - C[:2]) * fz
-    return dict(x=round(float(xy[0]), 2), y=round(float(xy[1]), 2), px=q['x'], py=q['y'], z=q['z'], az=round(float(z / DR), 1), ppm=ppm / fz, s0=float(s_ * fz), z1=float(up(h_)), im=cv2.imencode('.png', t)[1].tobytes(), poly=[[(float((s[0] + a / ppm) * fz), float(up(h[0] - b / ppm))) for a, b in p] for *_, p in S], kd=''.join(k for _, k, _ in S), nc=round(nc, 3), nv=len(R), fz=round(fz, 2), src=V.id[j], sc=round(float(np.mean([a for a, *_ in S])), 2))
+    return dict(x=round(float(xy[0]), 2), y=round(float(xy[1]), 2), px=q['x'], py=q['y'], z=q['z'], az=round(float(z / DR), 1), ppm=ppm / fz, s0=float(s_ * fz), z1=float(up(h_)), im=cv2.imencode('.png', t)[1].tobytes(), poly=[[(float((s[0] + a / ppm) * fz), float(up(h[0] - b / ppm))) for a, b in p] for *_, p in S], kd=''.join(k for _, k, _ in S), nc=round(nc, 3), nv=len(R), fz=round(fz, 2), src=V.id[j], sc=round(float(np.mean([a for a, *_ in S])), 2), sm=round(float(max([a for a, k, _ in S if k != 'r'] or [a for a, *_ in S])), 3), ar=float(sum(np.ptp(p[:, 0]) * np.ptp(p[:, 1]) for *_, p in S)), dv=round(float(np.hypot(*(np.array([q['x'], q['y']]) - V.C[j][:2]))), 1), wv=int(img.get(V.id[j], 'hd') is not None))
+
+def boards(X, Y, vmin=.88):
+    """signdet.py の箱（となりの升の分も）を、2 枚以上の写真の視線で交わらせる → [dict(c 板の中心, w, h, n, v 確かさ, box [(写真の番号, 向き, 横, 縦)])]（この升目の中の物だけ）"""
+    P = F.poses(); IX = {k: i for i, k in enumerate(P['ids'])}; O = []
+    for a in (-250, 0, 250):
+        for b in (-250, 0, 250):
+            f = f'{OUT}/sdet/{X + a}_{Y + b}.json'
+            if os.path.exists(f): O += [o for o in json.load(open(f)) if o[0] in IX]
+    if len(O) < 2: return []
+    C = np.float64([P['C'][IX[o[0]]] for o in O]); x0, y0 = X - E0, Y - N0; k = (C[:, 0] > x0 - 22) & (C[:, 0] < x0 + 272) & (C[:, 1] > y0 - 22) & (C[:, 1] < y0 + 272); O = [o for o, e in zip(O, k) if e]; C = C[k]
+    if len(O) < 2: return []
+    D = np.float64([o[4:7] for o in O]); s = np.float64([o[2] for o in O]); aw, ah = np.float64([o[7] for o in O]), np.float64([o[8] for o in O]); H = np.hypot(D[:, 0], D[:, 1]); U = D[:, :2] / H[:, None]; tn = D[:, 2] / H; Q = []
+    for i in range(len(O) - 1):
+        e = C[i + 1:, :2] - C[i, :2]; L = np.hypot(*e.T); de = U[i, 0] * U[i + 1:, 1] - U[i, 1] * U[i + 1:, 0]
+        with np.errstate(all='ignore'): ra = (e[:, 0] * U[i + 1:, 1] - e[:, 1] * U[i + 1:, 0]) / de; rb = (e[:, 0] * U[i, 1] - e[:, 1] * U[i, 0]) / de
+        za = C[i, 2] + ra * tn[i]; zb = C[i + 1:, 2] + rb * tn[i + 1:]; ha, hb = ra * ah[i], rb * ah[i + 1:]
+        with np.errstate(all='ignore'): k = (L > 1.2) & (L < 28) & (abs(de) > .12) & (ra > 1.5) & (rb > 1.5) & (ra < 20) & (rb < 20) & (abs(za - zb) < .3) & (ha < 1.6 * hb) & (hb < 1.6 * ha)
+        for j in np.flatnonzero(k): p = C[i, :2] + U[i] * ra[j]; Q.append((p[0], p[1], (za[j] + zb[j]) / 2, i, i + 1 + j, (ha[j] + hb[j]) / 2, max(ra[j] * aw[i], rb[j] * aw[i + 1 + j]), s[i] * s[i + 1 + j]))
+    Q = np.array(Q).reshape(-1, 8); left = np.ones(len(Q), bool); R = []
+    while left.any():
+        I = np.flatnonzero(left); best = None
+        for k in I:
+            g = I[(np.hypot(Q[I, 0] - Q[k, 0], Q[I, 1] - Q[k, 1]) < .6) & (abs(Q[I, 2] - Q[k, 2]) < .3)]; ids = {}
+            for n in np.unique(Q[g, 3:5].astype(int)): ids[O[n][0]] = max(ids.get(O[n][0], 0), s[n])
+            v = sum(min(x, .5) + .2 for x in ids.values())
+            if best is None or v > best[0]: best = (v, g, ids)
+        v, g, ids = best
+        if len(ids) < 2 or v < vmin: break
+        c = np.average(Q[g][:, :7], axis=0, weights=Q[g, 7]); us = np.unique(Q[g, 3:5].astype(int)); left &= ~(np.isin(Q[:, 3], us) | np.isin(Q[:, 4], us))
+        if x0 <= c[0] < x0 + 250 and y0 <= c[1] < y0 + 250: R.append(dict(c=[float(e) for e in c[:3]], w=float(c[6]), h=float(c[5]), n=len(ids), v=round(float(v), 2), box=[(O[n][0], D[n], aw[n], ah[n]) for n in us]))
+    return R
+
+def extra(X, Y, V, J):
+    """poles.py の柱では説明できない板 → one() にわたす形。壁の看板・街区の名札（壁の写真に写っている）と、低すぎる・高すぎる物は除く"""
+    import poles as PO
+    R = boards(X, Y); o = []
+    if not R: return o
+    xy = np.float64([r['c'][:2] for r in R]) + (E0, N0); z = ground_at(xy[:, 0], xy[:, 1]) - H0; U = shapely.union_all([shapely.make_valid(shapely.Polygon(p)) for p in PO.foot(X, Y)]); wd = shapely.distance(U, shapely.points(xy)); IX = {k: j for j, k in enumerate(V.id)}
+    for r, z_, d in sorted(zip(R, z, wd), key=lambda e: -e[0]['v']):
+        h = r['c'][2] - z_
+        if not np.isfinite(z_) or d < .5 or not 1.5 < h < 5.4 or not .16 < r['w'] < 2.7 or not .12 < r['h'] < 1.9: continue
+        near = [q for q in J if np.hypot(q['x'] - r['c'][0], q['y'] - r['c'][1]) < (.35 + r['w'] * .55)]
+        if any(q['sign'] >= .25 for q in near): continue
+        bx = {}
+        for i, D, aw, ah in r['box']:
+            if i in IX: bx.setdefault(IX[i], []).append((D, aw, ah))
+        if len(bx) < 2: continue
+        k = next((q for q in o if np.hypot(q['x'] - r['c'][0], q['y'] - r['c'][1]) < .55), None)
+        if k is not None:                                                                      # 同じ柱に上下に並ぶ板
+            for a, b in bx.items(): k['bx'].setdefault(a, []).extend(b)
+            k['H'] = max(k['H'], round(float(h + r['h'] / 2), 2)); k['w'] = max(k['w'], r['w']); k['hw'] = max(.96, min(1.7, k['w'] * .62 + .3)); continue
+        o.append(dict(x=round(r['c'][0], 3), y=round(r['c'][1], 3), z=round(float(z_), 2), H=round(float(h + r['h'] / 2), 2), sign=1., light=0., bx=bx, w=r['w'], h=r['h'], hw=max(.96, min(1.7, r['w'] * .62 + .3)), v=r['v'], n=r['n'], wd=round(float(d), 2), at=[(q['x'], q['y'], q['H']) for q in near][:1]))
+    return o
+
+def painted(V, bx):
+    """箱の中を「標識」とみなした領域の絵に、さしかえる（空と、もう標識になっている所はそのまま）"""
+    W = PL.SEG_W
+    for j, L in bx.items():
+        V.sg.pop(j, None); a = V.seg(j).copy()
+        for D, aw, ah in L:
+            u = D @ V.R[j]; cx, cy = (math.atan2(u[0], u[1]) / (2 * np.pi) + .5) * W, (.5 - math.asin(max(-1, min(1, u[2]))) / np.pi) * W / 2; hw, hh = aw / (4 * np.pi) * W, ah / (4 * np.pi) * W; ys = np.clip(np.arange(int(round(cy - hh)), max(int(round(cy - hh)) + 1, int(round(cy + hh)))), 0, W // 2 - 1); xs = np.arange(int(round(cx - hw)), max(int(round(cx - hw)) + 1, int(round(cx + hw)))) % W; b = a[np.ix_(ys, xs)]
+            if (b == 7).mean() < .35: b[(b != 10) & (b != 255)] = 7; a[np.ix_(ys, xs)] = b
+        V.sg[j] = a
+
+def stand(V, img, q, r):
+    """板を支える柱の位置: 板の面にそって、下の細い縦すじが、どの写真でも同じ所に立って見える所 → (x, y), 確かさ"""
+    c = np.array([r['x'], r['y']]); n = np.array([np.sin(r['az'] * DR), np.cos(r['az'] * DR)]); e = np.array([-n[1], n[0]]); A = np.float64([p for q_ in r['poly'] for p in q_]); s0, s1, zb = A[:, 0].min(), A[:, 0].max(), A[:, 1].min(); s = np.arange(s0 - .30, s1 + .31, .02); h = np.arange(.45, zb - .06, .05); mid = (s0 + s1) / 2
+    if len(h) < 8: return c + e * mid, 0.
+    i = np.array(V.t.query_ball_point(c, 12.), int); d = np.hypot(*(V.C[i, :2] - c).T); o = np.argsort(d); i = i[o][d[o] > 2.2]; T = np.zeros(len(s)); k = 0; m = 5
+    if len(i): i = i[~V.scene.blocked(V.C[i], np.repeat(np.float64([[*(c + n * .1), r['z'] + 2.]]), len(i), 0), eps=.8)]
+    for j in i[:9]:
+        v = c - V.C[j, :2]; co = abs(v @ n) / np.hypot(*v); I = img.get(V.id[j], 'sd')
+        if co < .35 or I is None: continue
+        P = np.stack([c[0] + e[0] * s[None] + 0 * h[:, None], c[1] + e[1] * s[None] + 0 * h[:, None], r['z'] + h[:, None] + 0 * s[None]], -1); g = cv2.GaussianBlur(grab(I[0], 0, V.C[j], V.R[j], P).astype(np.float32).mean(-1), (0, 0), 1.); a, b = g[:, m:-m] - g[:, :-2 * m], g[:, m:-m] - g[:, 2 * m:]; w = np.where(a * b > 0, np.sign(a) * np.minimum(abs(a), abs(b)), 0); f = np.abs(w.mean(0)) / (w.std(0) + 7); T[m:-m] += np.minimum(f, 1.2); k += 1
+    if k < 2: return c + e * mid, 0.
+    T = cv2.GaussianBlur(T[None], (0, 0), 1.)[0] / k; T[(s < s0 - .12) | (s > s1 + .12)] = 0; T -= .10 * np.minimum(abs(s - mid), np.minimum(abs(s - s0 - .06), abs(s - s1 + .06))) / max(s1 - s0, .3); b = int(T.argmax()); return c + e * (s[b] if T[b] > .30 else mid), float(T[b])
 
 def cell(X, Y):
     import facades_run as FR
     import poles as PO
     J = [q for q in PO.load(X, Y) if q['sign'] >= .25]
-    if not J: return []
+    if not J and not os.path.exists(f'{OUT}/sdet/{X}_{Y}.json'): return []
     V = votes.Votes(X, Y, FR.charts_of(X, Y)[0], n=300); img = F.Images(nsd=120, nhd=6); RD = PR.roads(); RD = RD[(abs(RD[:, 0] - X - 125) < 160) & (abs(RD[:, 1] - Y - 125) < 160)]; RT = cKDTree(RD[:, :2]) if len(RD) else None; o = []
     if not V.on: return []
     for q in sorted(J, key=lambda q: (int(q['x'] // 25), q['y'])): o += one(V, img, q, RT, RD)
+    for q in sorted(extra(X, Y, V, PO.load(X, Y)), key=lambda q: (int(q['x'] // 25), q['y'])):      # 物体検出で見つけた板
+        painted(V, q['bx'])
+        for r in one(V, img, q, RT, RD): xy, e = stand(V, img, q, r); top = max(p[1] for p_ in r['poly'] for p in p_); o.append(dict(r, new=1, v0=q['v'], mast=[round(float(xy[0]), 2), round(float(xy[1]), 2), round(float(top + .06), 2)] if e > .30 or q['wd'] > 1.6 else None, at=q['at'], me=round(e, 2)))      # 柱が見えず壁に近い板は、壁の腕につく物
+        for j in q['bx']: V.sg.pop(j, None)
     return o
 
 def moved(X, Y):
@@ -207,6 +303,12 @@ def load(X, Y):
         i = [n for n, c in enumerate(q['C']) if not dup(c)]
         if i: q['poly'] = [q['poly'][n] for n in i]; q['C'] = [q['C'][n] for n in i]; K.append(q)
     return K
+
+NEAR = dict(poster_box=1.1, morris=1.6, bus_stop=2.4, bus_stm=2.4, abri=2.4, arret=.9, vtot=.9, horo=.7, vending_machine=.8, toilets=2., table=.0)
+def free(X, Y):
+    """load() から、広告板・バス停・貸し自転車の案内柱など、置いた物そのものの板を見つけただけの物を除く"""
+    f = f'{OUT}/prop/{X}_{Y}.json'; I = [(q[1] - E0, q[2] - N0, NEAR[q[0]]) for q in json.load(open(f))['item'] if q[0] in NEAR] if os.path.exists(f) else []
+    return [q for q in load(X, Y) if not q.get('new') or not any(np.hypot(q['px'] - x, q['py'] - y) < r for x, y, r in I)]
 
 def run(a):
     X, Y = a; p = f'{OUT}/sign/{X}_{Y}.pkl'; t = time.time()

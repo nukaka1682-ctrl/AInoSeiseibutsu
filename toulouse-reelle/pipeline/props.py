@@ -290,6 +290,10 @@ def cell(X, Y, V=None):
         if nr: x, y, z = nr[0][:3]                                                           # すぐそばに柱があれば、その柱に付ける
         else: out['mast'].append([round(x, 2), round(y, 2), round(z, 2), SG.top(sg, sg['H']), 0])
         out['item2'] += SG.heads(sg, x, y, z, az, float(np.degrees(np.arctan2(-v[0], -v[1])) % 360))
+    for q in SI.load(X, Y):                                                                  # 物体検出で見つけた標識（signdet.py）の柱
+        if not q.get('new') or not q.get('mast') or q.get('at'): continue
+        x, y = q['mast'][0] + E0, q['mast'][1] + N0
+        if inn(x, y) and not any(np.hypot(m[0] - x, m[1] - y) < .6 for m in out['mast'] + [l for l in out['lamp'] if l[6] not in (1, 5)]): out['mast'].append([round(x, 2), round(y, 2), round(gz1(x, y), 2), round(min(q['mast'][2], 5.2), 2), 1])
     LW = [q for q in out['lamp'] if (q[0], q[1]) in GW and q[6] in (4, 10)]; ls = np.array([GW[(q[0], q[1])] for q in LW])      # 低い灯は、通りごとに同じ形: まわりの測った太さと合わせて決める
     for i_, q in enumerate(LW): dl = np.array([np.hypot(p[0] - q[0], p[1] - q[1]) + 99 * (abs(p[3] - q[3]) > .9) for p in LW]); wl = np.where(dl < 25, 1., np.where(dl < 50, .5, 0.)); wl[i_] = 0; q[6] = 4 if ls[i_] + (np.clip(ls, -1, 1) * wl).sum() > 0 else 10
     if V is not None: out['lamp'] = [q for q in out['lamp'] if len(q) > 8 or not any(np.hypot(q[0] - p[0], q[1] - p[1]) < 3. for p in out['lamp'] if len(p) > 8) or q[6] in (1, 5)]
