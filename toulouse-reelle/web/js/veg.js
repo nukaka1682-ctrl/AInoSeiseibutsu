@@ -62,6 +62,7 @@ void main() { vec4 t = texture(uMap, vU); float a = (t.a - .5) / max(fwidth(t.a)
       fragmentShader: FS + LIGHT + /* glsl */`in vec3 vW, vN; in vec2 vU; flat in int vK;
 void main() { vec3 n = normalize(vN), c; vec2 u = vU; float g = vn(u * .9) * .6 + vn(u * 2.7) * .4;
   if (vK == 0) { float a = vn(u * vec2(.16, .075) + 7.) * .65 + vn(u * vec2(.42, .2)) * .35, b = vn(u * vec2(.13, .06) + 31.) * .6 + vn(u * vec2(.36, .17) + 5.) * .4; c = mix(vec3(.33, .315, .25), vec3(.47, .45, .365), smoothstep(.46, .56, a)); c = mix(c, vec3(.245, .222, .178), .75 * smoothstep(.56, .64, b)); }
+  else if (vK == 9) { float a = vn(u * vec2(.24, .06) + 9.); c = mix(vec3(.165, .155, .118), vec3(.265, .25, .195), smoothstep(.3, .72, a)); }
   else if (vK == 4) c = mix(vec3(.16, .10, .07), vec3(.34, .22, .15), smoothstep(.35, .7, vn(u * vec2(.22, .11)))); else { float f = abs(vn(u * vec2(.62, .13) + 3.) - .5) * 2., h = vn(u * vec2(.05, .035) + 11.); c = mix(vec3(.105, .092, .074), vec3(.205, .184, .152), smoothstep(.02, .42, f)) * mix(.82, 1.18, h); }
   c *= .75 + .5 * g; float nl = max(dot(n, uSunDir), 0.), s = nl > 0. ? shadowAt(vW, n) : 0.; oC = done(c * (uSunCol * nl * s + ambient(n, vK == 0 ? .46 : .36) * vec3(1., .985, .88)), vW); }` });
     city.onTile.push((t, on) => on ? this.add(t) : this.del(t));

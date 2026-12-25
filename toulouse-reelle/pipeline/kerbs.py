@@ -145,6 +145,8 @@ def photo_lines(X, Y, G, L):
     """いまの写真から縁石を見つける: 車道と歩道の境目（写真からの判定）をたどり、±0.9 m の中で、明るい細い帯やはっきりした境目に吸いつける。L: 生きている LiDAR の線"""
     C = cv2.imread(f'{OUT}/gnd/{X}_{Y}_c.png', -1); r = .1; n = 2500; one = lambda k: cv2.resize((C == k).astype(np.float32), (n, n), interpolation=cv2.INTER_LINEAR); p = cv2.GaussianBlur(one(1) - one(2) - one(3), (0, 0), .35 / r); ho = cv2.resize(((C == 0) | foot(X, Y, C.shape[0])).astype(np.float32), (n, n), interpolation=cv2.INTER_LINEAR) > .5; no = cv2.dilate(ho.astype(np.uint8), np.ones((9, 9), np.uint8)); dw = np.minimum(cv2.distanceTransform((~ho).astype(np.uint8), cv2.DIST_L2, 5) * r, 2.).astype(np.float32); px = lambda q: np.round(np.c_[(q[:, 0] + E0 - X) / r - .5, (Y + 250 - q[:, 1] - N0) / r - .5] * 16).astype(np.int32)
     for q in L: cv2.polylines(no, [px(q)], False, 1, 24, cv2.LINE_8, 4)
+    import props as PRP
+    RD = PRP.roads(); RD = RD[(abs(RD[:, 0] - X - 125) < 145) & (abs(RD[:, 1] - Y - 125) < 145)] - [E0, N0, 0, 0, 0] if RD is not None else None; RT = cKDTree(RD[:, :2]) if RD is not None and len(RD) else None
     no[:3] = no[-3:] = 1; no[:, :3] = no[:, -3:] = 1; o = []; st = .06; U = np.arange(-1.5, 1.5 + 1e-6, st); K = np.flatnonzero(abs(U) < .91); Cu = lambda A, a, b: (lambda c, i, j: (c[:, np.clip(j, 0, len(U))] - c[:, np.clip(i, 0, len(U))]) / np.maximum(np.clip(j, 0, len(U)) - np.clip(i, 0, len(U)), 1)[None, :, None])(np.concatenate([np.zeros_like(A[:, :1]), np.cumsum(A, 1)], 1), np.arange(len(U)) + int(round(a / st)), np.arange(len(U)) + int(round(b / st)) + 1)
     for c in cv2.findContours((p > 0).astype(np.uint8), cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)[0]:
         c = c[:, 0]; ok = no[c[:, 1], c[:, 0]] == 0
@@ -163,7 +165,17 @@ def photo_lines(X, Y, G, L):
                 z = np.stack([np.r_[-1e9, v[:-1]] - .012, v, np.r_[v[1:], -1e9] - .012]); b_ = z.argmax(0); B[i] = b_ - 1; v = z.max(0) + sc[i]
             k = int(v.argmax()); path = np.zeros(M, int)
             for i in range(M - 1, -1, -1): path[i] = k; k = k + B[i][k] if i else k
-            g = K[path]; I = np.arange(M); u = gaussian_filter1d(U[g], 2., mode='nearest'); q = q + N * u[:, None]; far = np.abs(h[I, g] - l[I, g]).max(-1); wt = uniform(sp[I, g], 11), uniform(gr[I, g], 11), uniform(far, 11); good = ((wt[0] > .045) | (wt[1] > .075) & (wt[2] > .06)) & (sc[I, path] > -.5); good = uniform(good.astype(float), 9) > .5; e2 = np.flatnonzero(np.diff(np.r_[0, good.astype(np.int8), 0]))
+            g = K[path]; I = np.arange(M); u = gaussian_filter1d(U[g], 2., mode='nearest'); q = q + N * u[:, None]; far = np.abs(h[I, g] - l[I, g]).max(-1); wt = uniform(sp[I, g], 11), uniform(gr[I, g], 11), uniform(far, 11); good = ((wt[0] > .045) | (wt[1] > .075) & (wt[2] > .06)) & (sc[I, path] > -.5); dr = np.gradient(gaussian_filter1d(q, 3., axis=0, mode='nearest'), axis=0); dr /= np.maximum(np.hypot(dr[:, 0], dr[:, 1]), 1e-6)[:, None]
+            if RT is not None:                                                                 # 道を横切る向きの所（曲がり角・島の先）は、はっきり見える時だけ
+                rd, ri = RT.query(q); cr = np.abs(dr[:, 0] * np.sin(RD[ri, 2]) - dr[:, 1] * np.cos(RD[ri, 2])); good &= (cr < .62) | (rd > 16) | (wt[0] > .085) | (wt[1] > .12) & (wt[2] > .10)
+            an = np.unwrap(np.arctan2(dr[:, 1], dr[:, 0])); tn = np.abs(an[np.minimum(I + 4, M - 1)] - an[np.maximum(I - 4, 0)]); good &= tn < 1.95                 # 半径 80 cm より急な曲がりは、縁石ではない
+            good = uniform(good.astype(float), 9) > .5; e2 = np.flatnonzero(np.diff(np.r_[0, good.astype(np.int8), 0])); gp = [(b_, a_) for b_, a_ in zip(e2[1:-1:2], e2[2::2])]
+            for (b_, a_), l0, l1 in zip(gp, e2[1::2] - e2[::2], (e2[1::2] - e2[::2])[1:]):       # 同じ境目の上の切れ目: 5 m まで、まっすぐ続くなら 15 m までつなぐ
+                if b_ >= a_ or min(l0, l1) < 7: continue
+                c0, c1 = q[b_ - 1], q[a_]; ch = c1 - c0; ln = max(np.hypot(*ch), 1e-6); dev = np.abs((q[b_:a_, 0] - c0[0]) * ch[1] - (q[b_:a_, 1] - c0[1]) * ch[0]) / ln; st_ = min(dr[max(b_ - 4, 0)] @ ch, dr[min(a_ + 3, M - 1)] @ ch) / ln
+                if ln < 15 and st_ > .97 and dev.max() < .9: q[b_:a_] = c0 + ch * np.linspace(0, 1, a_ - b_ + 2)[1:-1, None]; good[b_:a_] = True
+                elif (a_ - b_) * .2 < 5. and (sc[I, path][b_:a_] > -.5).all() and st_ > .8: good[b_:a_] = True
+            e2 = np.flatnonzero(np.diff(np.r_[0, good.astype(np.int8), 0]))
             for a_, b_ in zip(e2[::2], e2[1::2]):
                 if (b_ - a_) * .2 >= 2.4: o.append(fair(q[a_:b_], 4.6, .26))
     return o
@@ -182,9 +194,10 @@ def current(X, Y):
     R = [np.float64(q) for q in json.load(open(f))] if os.path.exists(f) else []; G = Pic(X, Y)
     if not G.on or not os.path.exists(f'{OUT}/gnd/{X}_{Y}_c.png'): return [(1, q) for q in R]
     o = []; bad = []
-    for q in R:
-        d = np.r_[0, np.cumsum(np.hypot(*np.diff(q[:, :2], axis=0).T))]; u, S_ = G.sect(q); ok = []
-        for a, b, P in S_: e, x, s = evid(u, P); ok.append(e > .055 or s > .07 or x < .035)
+    EN = np.array([q[i, :2] for q in R for i in (0, -1)]).reshape(-1, 2)
+    for n_, q in enumerate(R):
+        d = np.r_[0, np.cumsum(np.hypot(*np.diff(q[:, :2], axis=0).T))]; u, S_ = G.sect(q); ok = []; alone = d[-1] < 4.6 and all(np.sort(np.hypot(*(EN - q[i, :2]).T))[1] > 1. for i in (0, -1))      # ほかの線につながらない短い線は、写真にはっきり見える時だけ残す
+        for a, b, P in S_: e, x, s = evid(u, P); ok.append(e > .085 and s > .06 and e > 1.15 * x if alone else e > .055 or s > .07 or x < .035)
         ok = np.array(ok); k = ok.copy()
         for i in range(len(ok)): w = ok[max(0, i - 1):i + 2]; k[i] = w.mean() >= .5
         i = 0
@@ -208,6 +221,13 @@ def current(X, Y):
     if N:
         import facades as F, pack as PK
         g_ = F.fill_nan(ras_window('gnd', X - 8, Y - 8, X + 258, Y + 258)).astype(np.float32); g_ = PK.smooth_ground(g_, np.zeros(g_.shape, bool)); A = np.concatenate([q[:, :2] for q in bad]) if bad else np.full((1, 2), 1e9); BT = cKDTree(A)
+        EL = np.array([np.r_[v[i, :2], (v[i, :2] - v[k, :2]) / max(np.hypot(*(v[i, :2] - v[k, :2])), 1e-6)] for v in o for i, k in ((0, min(3, len(v) - 1)), (-1, max(-4, -len(v))))]).reshape(-1, 4)
+        for n_, q in enumerate(N):                                                              # 点群の縁石の端が 2.6 m 以内の、同じ向きの所にあれば、そこまでのばす
+            for i, k in ((0, min(4, len(q) - 1)), (-1, max(-5, -len(q)))):
+                if not len(EL): break
+                v = q[i, :2] - q[k, :2]; v = v / max(np.hypot(*v), 1e-6); d_ = EL[:, :2] - q[i, :2]; l_ = np.hypot(d_[:, 0], d_[:, 1]); ok = (l_ > .05) & (l_ < 2.6) & (d_ @ v > .82 * l_) & (EL[:, 2:4] @ v < -.7)
+                if ok.any(): z_ = EL[np.where(ok, l_, 9e9).argmin(), :2][None]; q = np.r_[z_, q[:, :2]] if i == 0 else np.r_[q[:, :2], z_]
+            N[n_] = q
         for q in N:
             k = shapely.LineString(q[:, :2]).simplify(.05); c = np.array(k.coords); d = np.r_[0, np.cumsum(np.hypot(*np.diff(c, axis=0).T))]; w = np.unique(np.r_[d, np.arange(0, d[-1], 3.)]); c = np.c_[np.interp(w, d, c[:, 0]), np.interp(w, d, c[:, 1])]; z = cv2.remap(g_, ((c[:, 0] + E0 - X + 8) / .5 - .5).astype(np.float32), ((Y + 258 - N0 - c[:, 1]) / .5 - .5).astype(np.float32), cv2.INTER_LINEAR).ravel() - H0; J.append((2, np.c_[c, z - .035, z + .055]))
     json.dump([[k, np.round(q, 3).tolist()] for k, q in J], open(p + f'.{os.getpid()}', 'w'), separators=(',', ':')); os.replace(p + f'.{os.getpid()}', p); return J

@@ -6,9 +6,21 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
 HERE = os.path.dirname(os.path.abspath(__file__)); _C = {}
 
+HAND = [(452., -75., 1, [450.3, -80.7, 87.6, 4.2], None, 5, -1)]                                  # 写真で確かめた所: 木の下で点群に見えない屋根（カルム広場）。最後の数 = 広告板の端
+NOPOLE = [(-618.5, -363.9)]                                                                     # 黄色い頭とまちがえたもの
+
 def load():
-    if 'l' not in _C: p = HERE + '/busstop.json'; _C['l'] = json.load(open(p)) if os.path.exists(p) else []
-    return _C['l']
+    """[[x, y, 屋根, 屋根の形, 黄色い頭の柱, 見た写真の数, 広告板の端（+1、-1、None）], …]"""
+    if 'b' not in _C:
+        f = HERE + '/busstop.json'; L = [[*q, None] for q in (json.load(open(f)) if os.path.exists(f) else [])]
+        for q in L:
+            if q[4] and any(math.hypot(q[4][0] - a, q[4][1] - b) < 1.5 for a, b in NOPOLE): q[4] = None; q[5] = max(q[5], 2)
+        for h in HAND:
+            m = [q for q in L if math.hypot(q[0] - h[0], q[1] - h[1]) < 4]
+            if m: q = min(m, key=lambda q: math.hypot(q[0] - h[0], q[1] - h[1])); q[2:] = list(h[2:])
+            else: L.append(list(h))
+        _C['b'] = L
+    return _C['b']
 
 def near(x, y):
     """L93 の点 → その停留所の [x, y, 屋根, 形] か None"""
@@ -161,15 +173,17 @@ def place(X, Y, V, out, gz, road, wall):
     """停留所を out['item'] に置く: 屋根（bus_stop = 広告つき、abri = なし。長さが 6.6 m をこえれば 2 つ）と、黄色い頭の柱（arret。写真で見つけた柱が近くにあれば、その位置に置きかえる）"""
     def put(k, x, y, a, *s):
         if X <= x < X + 250 and Y <= y < Y + 250: out['item'].append([k, round(float(x), 2), round(float(y), 2), round(gz(x, y), 2), round(a) % 360, *s])
-    for x, y, on, s, h, nl in load():
+    for x, y, on, s, h, nl, hs in load():
         x, y = x + E0, y + N0; ex = None
         if not (X - 14 <= x < X + 264 and Y - 14 <= y < Y + 264): continue
         rx, ry, rt = road(x, y, True)
         if on:
             if s: cx, cy, ln, siz = s[0] + E0, s[1] + N0, s[3], [1., 1., 1.]; t = road(cx, cy); an = math.radians(s[2]) + math.pi / 2; an = an if math.cos(an - math.atan2(t[1] - cy, t[0] - cx)) > 0 else an + math.pi
             else: cx, cy, ln, an, siz = x, y, 4.1, rt + (math.pi / 2 if math.sin(math.atan2(ry - y, rx - x) - rt) > 0 else -math.pi / 2), []
-            u = (-math.sin(an), math.cos(an)); ad = advert(X, Y, cx - E0, cy - N0, u); ex = (cx, cy, ln); two = ln > 6.6      # an = 道の方、u = 模型の +x（広告板のある端）
-            for t in (-ln / 4, ln / 4) if two else (0.,): put('bus_stop' if ad == 1 and (t > 0 or not two) or ad == -1 and (t < 0 or not two) else 'abri', cx + u[0] * t, cy + u[1] * t, 90 - math.degrees(an), *siz)
+            u = (-math.sin(an), math.cos(an)); ad = hs or advert(X, Y, cx - E0, cy - N0, u); ex = (cx, cy, ln); two = ln > 6.6      # an = 道の方、u = 模型の +x（bus_stop の広告板のある端。bus_stm は反対の端）
+            pb = [(q, (q[1] - cx) * u[0] + (q[2] - cy) * u[1]) for q in out['item'] if q[0] in ('poster_box', 'morris') and abs((q[1] - cx) * u[0] + (q[2] - cy) * u[1]) < ln / 2 + 1.4 and abs((q[1] - cx) * u[1] - (q[2] - cy) * u[0]) < 1.9]
+            if pb: ad = ad or (1 if sum(v for _, v in pb) > 0 else -1); out['item'] = [q for q in out['item'] if all(q is not v for v, _ in pb)]      # 屋根の横の広告板は、屋根の一部
+            for t in (-ln / 4, ln / 4) if two else (0.,): put('bus_stop' if ad == 1 and (t > 0 or not two) else 'bus_stm' if ad == -1 and (t < 0 or not two) else 'abri', cx + u[0] * t, cy + u[1] * t, 90 - math.degrees(an), *siz)
         a = 90 - math.degrees(rt)
         if h:
             hx, hy = h[0] + E0, h[1] + N0; m = [q for q in out['mast'] if 2.2 < q[3] < 3.9 and math.hypot(q[0] - hx, q[1] - hy) < .95]

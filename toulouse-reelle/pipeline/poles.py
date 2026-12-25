@@ -88,6 +88,7 @@ def cell(X, Y):
         if a is None or a['n'] < 2 or a['h'] < 1.7: continue
         j = t.query_ball_point((x + E0, y + N0), .5) if t else []; lh = np.sort(h[j]) if len(j) else np.zeros(0); a.update(x=round(x, 2), y=round(y, 2), z=round(z, 2), s=round(s, 2), lid=round(float(lh[-2]), 2) if len(lh) > 2 else 0); R.append(a)
         for w_, j in a.pop('vw'): by.setdefault(j, []).append((w_, a))
+    ghosts(V, R, [[j for j, L in by.items() if any(a is q for _, q in L)] for a in R])
     hh = np.arange(.9, 2.6, .1); th = []                                                        # 柱の色、高さ、頭の形
     for j, L in by.items():
         I = cv2.imread(PL.get_pano(V.M['M'][V.M['idx'][V.id[j]]], 'sd'))
@@ -110,6 +111,18 @@ def cell(X, Y):
     if o: o += [np.zeros_like(o[0])] * ((-len(o)) % 10); cv2.imwrite(f'{OUT}/pole/{X}_{Y}.jpg', np.vstack([np.hstack(o[i:i + 10]) for i in range(0, len(o), 10)]), [1, 90])
     return R
 
+def ghosts(V, R, vw=None):
+    """2〜3 枚の写真の「別々の柱を見る線」がたまたま交わっただけの所に印 gh をつける: 写っている写真のすべてで、同じ向きにもっと確かな柱があるもの。vw: 柱ごとの写真の番号（なければ調べ直す）"""
+    if vw is None: vw = [[j for _, j in (attr(V, a['x'], a['y'], a['z']) or dict(vw=[]))['vw']] for a in R]
+    P = np.float64([(a['x'], a['y']) for a in R]).reshape(-1, 2); o = sorted(range(len(R)), key=lambda i: (-min(R[i]['n'], 6), -R[i]['s'])); ok = np.zeros(len(R), bool)
+    for i in o:
+        a = R[i]; a.pop('gh', None); ex = []
+        for j in vw[i] if a['n'] <= 3 else []:
+            c = V.C[j, :2]; t = P[i] - c; e = max(float(np.hypot(*t)), 1e-6); t /= e; q = P - c; l = np.hypot(*q.T); u, v = q @ t, q @ np.array([-t[1], t[0]]); w = np.where(ok & (u > .8) & (np.hypot(*(P - P[i]).T) > .45), np.abs(v) * e / np.maximum(u, 1e-6), 9.); ex.append(bool((w < .17 + .012 * e).any()))
+        if ex and all(ex): a['gh'] = 1
+        else: ok[i] = True
+    return R
+
 def foot(X, Y):
     import buildings as BL
     f = BL._fp(); return [np.asarray(f['p'][i].exterior.coords) for i in f['tree'].query(shapely.box(X - 6, Y - 6, X + 256, Y + 256)) if f['p'][i].geom_type == 'Polygon']
@@ -119,6 +132,7 @@ def load(X, Y):
     """確かな柱だけ: 多くの写真で重なるものを残し、そのすぐ横にできた弱い影は捨てる"""
     f = f'{OUT}/pole/{X}_{Y}.json'; K = []
     for q in sorted(json.load(open(f)) if os.path.exists(f) else [], key=lambda q: -q['s'] - .04 * min(q['n'], 5)):
+        if q.get('gh'): continue
         if q['s'] < (.46 if q['sign'] >= .4 or q['light'] >= .5 or q['n'] >= 4 else .52): continue
         if any(np.hypot(q['x'] - k['x'], q['y'] - k['y']) < (2.2 if q['s'] < .6 else 1.1) for k in K): continue
         K.append(q)
@@ -184,8 +198,21 @@ def run(a):
     if os.path.exists(p): return a, 0
     r = cell(X, Y); json.dump(r, open(p + '.tmp', 'w'), separators=(',', ':')); os.replace(p + '.tmp', p); return a, len(r), round(time.time() - t, 1)
 
+def again(a):
+    """できている結果に、見まちがいの印だけを付け直す"""
+    import facades_run as FR
+    X, Y = a; f = f'{OUT}/pole/{X}_{Y}.json'; R = json.load(open(f)) if os.path.exists(f) else []
+    if not R: return a, 0, 0
+    V = votes.Votes(X, Y, FR.charts_of(X, Y)[0], n=200)
+    if V.on: ghosts(V, R); json.dump(R, open(f + '.tmp', 'w'), separators=(',', ':')); os.replace(f + '.tmp', f)
+    return a, len(R), sum('gh' in q for q in R)
+
 if __name__ == '__main__':
     from multiprocessing import Pool
+    if sys.argv[1] == 'ghosts':                                                                  # python3 poles.py ghosts <並列> <X,Y> …
+        with Pool(int(sys.argv[2])) as p:
+            for r in p.imap_unordered(again, [tuple(map(int, a.split(','))) for a in sys.argv[3:]]): print(*r, flush=True)
+        sys.exit(0)
     os.makedirs(OUT + '/pole', exist_ok=True); L = [tuple(map(int, a.split(','))) for a in sys.argv[2:]]
     with Pool(int(sys.argv[1])) as p:
         for r in p.imap_unordered(run, L): print(*r, flush=True)

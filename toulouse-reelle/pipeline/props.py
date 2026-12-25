@@ -310,6 +310,11 @@ def cell(X, Y, V=None):
     if PH:
         import kerbs as KB; near = [(q['x'] + E0, q['y'] + N0, .55) for q in Q_] + [(q[0], q[1], .6) for q in out['lamp']] + BR
         for x, y, hh, tn in PS.pick(X, Y, KB.classes(X, Y), near, [(c[0], c[1], c[3], c[4], c[5]) for c in out['car']], C): out['post'].append([round(x, 2), round(y, 2), round(gz1(x, y), 2), hh, tn])
+        fq = f'{OUT}/post/{X}_{Y}.json'; QL = PS.quilles(V, json.load(open(fq))) if V.on and os.path.exists(fq) else []      # 自転車道を仕切る、太くて白い杭
+        if QL:
+            tq = cKDTree(np.float64([q[:2] for q in QL]) + (E0, N0)); out['post'] = [q for q in out['post'] if tq.query(q[:2])[0] > .7]
+            for q in QL:
+                if inn(q[0] + E0, q[1] + N0): out['post'].append([round(q[0] + E0, 2), round(q[1] + N0, 2), round(gz1(q[0] + E0, q[1] + N0), 2), .75, 3.])
     if len(C) > 4:
         A = np.float64(C); t = cKDTree(A[:, :2]); good = {}
         for i in range(len(A)):
@@ -390,6 +395,7 @@ def cell(X, Y, V=None):
         I_.append(q)
     out['item'] = I_ + [[k, round(x, 2), round(y, 2), round(gz1(x, y), 2), round(d)] for k, x, y, d in TW if inn(x, y)]
     import busstops as BS; BS.place(X, Y, V, out, gz1, rdp, wall)
+    import totems as TOT; TOT.place(X, Y, out, gz1, wall, TW)                                    # 貸し自転車の案内柱
     if X + 250 > 452 + E0 and X < 498 + E0:                                                     # 同じ通りの、丸いベンチと、植え込みの輪
         import alsace as AL
         J = json.load(open(f'{OUT}/tree/{X}_{Y}.json')) if os.path.exists(f'{OUT}/tree/{X}_{Y}.json') else []; ev = TR.evergreen([q[1] for q in J], [q[2] for q in J]) if J else []; L = [('seat', x, y) for x, y in AL.SEATS] + [('ring', x, y) for x, y in AL.rings([(q[1] - E0, q[2] - N0) for q, e in zip(J, ev) if e and q[0] != 7])]
@@ -404,7 +410,7 @@ def ground(X, Y, m=12):
 def run(a):
     X, Y = a; p = f'{OUT}/prop/{X}_{Y}.json'
     if os.path.exists(p): return a, 0
-    import votes, facades_run as FR, kerbs as KB, barriers as BA, capitole as CAP; t = time.time(); BA.safe((X, Y)); V = votes.Votes(X, Y, FR.charts_of(X, Y)[0]); V = V if V.on else None; o = cell(X, Y, V); o = votes.check(X, Y, o, KB.classes(X, Y)); import parked as PK; tf = f'{OUT}/tree/{X}_{Y}.json'; PK.add(X, Y, o, ground(X, Y), json.load(open(tf)) if os.path.exists(tf) else (), True); import things as TG; o = CAP.props(TG.apply(X, Y, o, V, ground(X, Y)), X, Y); import rivers as RV; o = RV.props(X, Y, o); import tramway as TW; o = TW.apply(X, Y, o); json.dump(o, open(p + '.tmp', 'w'), separators=(',', ':')); os.replace(p + '.tmp', p); return a, {k: len(v) for k, v in o.items()}, round(time.time() - t, 1)
+    import votes, facades_run as FR, kerbs as KB, barriers as BA, capitole as CAP, zebra as ZB; t = time.time(); ZB.job((X, Y)); BA.safe((X, Y)); V = votes.Votes(X, Y, FR.charts_of(X, Y)[0]); V = V if V.on else None; o = cell(X, Y, V); o = votes.check(X, Y, o, KB.classes(X, Y)); o['bole'] = votes.boles(X, Y, V); import parked as PK; tf = f'{OUT}/tree/{X}_{Y}.json'; PK.add(X, Y, o, ground(X, Y), json.load(open(tf)) if os.path.exists(tf) else (), True); import things as TG; o = CAP.props(TG.apply(X, Y, o, V, ground(X, Y)), X, Y); import rivers as RV; o = RV.props(X, Y, o); import tramway as TW; o = TW.apply(X, Y, o); json.dump(o, open(p + '.tmp', 'w'), separators=(',', ':')); os.replace(p + '.tmp', p); return a, {k: len(v) for k, v in o.items()}, round(time.time() - t, 1)
 
 if __name__ == '__main__':
     from multiprocessing import Pool

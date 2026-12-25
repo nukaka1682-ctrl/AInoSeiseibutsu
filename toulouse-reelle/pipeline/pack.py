@@ -523,12 +523,13 @@ def surf(t):
     j = int(round((t[0] * TS + E0 - X) / TS)); i = 1 - int(round((t[1] * TS + N0 - Y) / TS)); a = a[i * 500:(i + 1) * 500, j * 500:(j + 1) * 500]; v = np.stack([cv2.resize((a == k).astype(np.float32), (125, 125), interpolation=cv2.INTER_AREA) for k in (1, 2, 3)]); return np.where(v.max(0) > .05, v.argmax(0) + 1, 0).astype(np.float32)
 
 def top_tex(t, B):
+    import zebra as ZB
     x0, y0 = t[0] * TS + E0, t[1] * TS + N0; m = 16; k = int(TOP * (TS + 2 * m) / TS); a = ortho_tile(x0 - m, y0 - m, x0 + TS + m, y0 + TS + m, k); f = foot_mask(x0 - m, y0 - m, x0 + TS + m, y0 + TS + m, (TS + 2 * m) / k, B)
     if a.max() == 0: return np.full((TOP, TOP, 3), 120, np.uint8)
     a = flat_top(a, f); c = int(round(m * TOP / TS)); r = a[c:c + TOP, c:c + TOP]; g = gnd_tile(t)
     if g is None: return r
     # 屋根は建物の外形の中だけ。その外は、影と車を消した地面
-    k2 = cv2.dilate(f, np.ones((3, 3), np.uint8))[c:c + TOP, c:c + TOP].astype(np.float32); k2 = cv2.GaussianBlur(k2, (0, 0), .7)[..., None]; g = grade(g, road_tile(t)); g = edges(g, t); g = kerb_clean(np.clip(g, 0, 255).astype(np.uint8), t); g = CAP.paint(AL.paint(np.clip(g, 0, 255).astype(np.uint8), t[0] * TS, (t[1] + 1) * TS, TS / TOP), t[0] * TS, (t[1] + 1) * TS, TS / TOP); return (r * k2 + g * (1 - k2)).astype(np.uint8)
+    k2 = cv2.dilate(f, np.ones((3, 3), np.uint8))[c:c + TOP, c:c + TOP].astype(np.float32); k2 = cv2.GaussianBlur(k2, (0, 0), .7)[..., None]; g = grade(g, road_tile(t)); g = edges(g, t); g = ZB.paint(g, t[0] * TS, (t[1] + 1) * TS); g = kerb_clean(np.clip(g, 0, 255).astype(np.uint8), t); g = CAP.paint(AL.paint(np.clip(g, 0, 255).astype(np.uint8), t[0] * TS, (t[1] + 1) * TS, TS / TOP), t[0] * TS, (t[1] + 1) * TS, TS / TOP); return (r * k2 + g * (1 - k2)).astype(np.uint8)
 
 def kerb_clean(g, t):
     """写真の縁石の白い帯が、立体の縁石のわきに二重に見えるのを消す。線にそって 2 m 以上続く明るい帯だけを、すぐ外側の路面で置きかえる（横断歩道のしまは残す）"""
@@ -591,6 +592,12 @@ def trees(t):
     import trees as TR; EG = TR.evergreen([q[1] for q in J], [q[2] for q in J]) if J else []
     for q, e in zip(J, EG):
         if e and q[0] in (1, 2): q[0] = 8                                                    # つやのある濃い緑の常緑樹
+    BO = {b[0]: b[1:] for b in PJ.get('bole', [])}                                            # 写真で測った幹（なければ、測った木の平均の太さ: 高さからの見積もりの 1.7 倍）
+    for i, q in enumerate(J):
+        if q[0] == 7: continue
+        d = q[5] * (1.05 if q[0] == 0 else 1.7 if q[0] in (1, 2, 3, 8) else 1.4); b = BO.get(i)
+        if b: q[1] += b[0]; q[2] += b[1]; d = min(max(b[2], .55 * d), 2.4 * d)
+        q[5] = round(min(d, 150))
     for (k, x, y, z, h, d, vs, lo, D, ids, c), v in zip(J, V):
         if v == 0 or not (x0 <= x < x0 + TS and y0 <= y < y0 + TS) or CAP.inside(x - E0, y - N0): continue
         if v != 1:                                                                            # 下の方の葉（実は人や車だった点）を落とす
@@ -627,7 +634,7 @@ def shrub(q, x0, y0):
     I = I or [(0 * n + n // 2) * n + n // 2]; c = [int(v) for v in np.array([92, 112, 58]) + g.integers(-14, 15, 3)]; return [7, round((x - x0) * 100), round((y - y0) * 100), round((z - H0) * 100), round(h * 10), 2, vs, [round((x - x0 - R) * 100), round((y - y0 - R) * 100), round((z - H0) * 100)], [n, n, m], TR.vint(np.diff(np.array(I), prepend=0)), c]
 
 # 歩道に置く物: 種類 → 車道からの最小の距離（m）。地図の点は車道の上にずれていることがある
-CURB = dict(bus_stop=1.25, abri=1.25, arret=.45, bench=.5, waste_basket=.4, bicycle_parking=.9, bicycle_rental=1.0, poster_box=.4, street_cabinet=.5, recycling=1.0, post_box=.4, drinking_water=.5, telephone=.5, vending_machine=.5)
+CURB = dict(bus_stop=1.25, bus_stm=1.25, abri=1.25, arret=.45, bench=.5, waste_basket=.4, bicycle_parking=.9, bicycle_rental=1.0, poster_box=.4, street_cabinet=.5, recycling=1.0, post_box=.4, drinking_water=.5, telephone=.5, vending_machine=.5)
 _curb = {}
 def curb(X, Y, L):
     """車道の上にある物を、いちばん近い歩道へ動かす。バス停は車道の方を向ける"""
@@ -644,7 +651,7 @@ def curb(X, Y, L):
             if D[i, j] < m:
                 ok = (S >= m) & (K == 2) if ((S >= m) & (K == 2)).any() else S >= m; v, u = np.nonzero(ok)
                 if len(v): e = np.hypot(v + y0 - i, u + x0 - j); b = e.argmin(); i, j = v[b] + y0, u[b] + x0; x, y = X + (j + .5) * r, Y + 250 - (i + .5) * r
-            if k in ('bus_stop', 'abri', 'poster_box') and D[i, j] < 9:
+            if k in ('bus_stop', 'bus_stm', 'abri', 'poster_box') and D[i, j] < 9:
                 v, u = np.nonzero(K == 1)
                 if len(v): e = np.hypot(v + y0 - i, u + x0 - j); b = e < e.min() + 1.2 / r; a = round(float(np.degrees(np.arctan2(np.mean(u[b] + x0 - j), np.mean(i - v[b] - y0))))) % 360
         o.append([k, x, y, z, a, *s])

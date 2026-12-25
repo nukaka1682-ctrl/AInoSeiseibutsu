@@ -148,6 +148,67 @@ def tops(K, V):
             S = np.cumsum(np.clip(best[1], -.5, 1) - .35); q['T'].append(float(hh[S.argmax()])); q['c'].append((np.median(a[best[2][2:10], best[3]].astype(float), 0) + 4) / (np.median(a[np.minimum(best[2][:3] + 4, NE - 1)][:, [(best[3] + e) % AZ for e in (-45, -33, 33, 45)]].reshape(-1, 3).astype(float), 0) + 4))
     for q in K: T, c = q.pop('T'), q.pop('c'); q['h'] = round(float(np.median(T)), 2) if T else .95; q['rgb'] = np.round(np.median(c, 0)[::-1], 2).tolist() if c else [.5, .5, .5]
 
+def quilles(V, R, dbg=None):
+    """太くて白い樹脂の杭（直径 20 cm、高さ 75 cm、灰色の帯が 2 本。自転車道の仕切り）: 明るい縦すじの候補を写真から切りぬいて、太さと高さを確かめ、位置を合わせ直す → [(x, y, z, 写真の数, 点)]"""
+    import poles as PO
+    C = [q for q in R if q['pol'] < 0 and q['n'] >= 3 and q['s'] > .3]
+    if len(C) < 4: return []
+    w = np.arange(-.46, .461, .02); h = np.arange(.04, 1.08, .04); by = {}; O = [[] for _ in C]; lo, hi = (h > .07) & (h < .64), h > .84
+    for i, q in enumerate(C):
+        d = np.hypot(V.C[:, 0] - q['x'], V.C[:, 1] - q['y']); k = np.flatnonzero((d > 2.2) & (d < 10.5)); k = k[np.argsort(d[k])]; k = k[~V.scene.blocked(V.C[k], np.repeat(np.float64([[q['x'], q['y'], q['z'] + .6]]), len(k), 0), eps=.5)] if len(k) else k; U = []
+        for j in k:                                                                             # 向きのちがう写真を 6 枚まで
+            t = math.atan2(q['x'] - V.C[j, 0], q['y'] - V.C[j, 1])
+            if sum(abs((t - e + math.pi) % (2 * math.pi) - math.pi) < .12 for e in U) < 2: U.append(t); by.setdefault(int(j), []).append(i)
+            if len(U) >= 6: break
+    for j, L in by.items():
+        I = load(V, j, True)
+        if I is None: continue
+        for i in L:
+            q = C[i]; a = PO.samp(I, V, j, PO.strip(V, j, q['x'], q['y'], q['z'], w, h)).astype(np.float32); G = np.log(a.mean(-1) + 12); best = (-9, 0., 0.)
+            for s in np.arange(-.18, .181, .02):
+                b = lambda e, f: G[:, (w - s > e) & (w - s < f)].mean(1); c, l, r = b(-.075, .075), b(-.27, -.155), b(.155, .27); D = np.clip((c - np.maximum(l, r)) / .28, -.6, 1); v = float(D[lo].mean() - .6 * np.clip(D[hi], 0, 1).mean()); m = a[lo][:, abs(w - s) < .07].reshape(-1, 3).mean(0)
+                if m.max() - m.min() > .26 * m.mean() + 6: v -= .3
+                if v > best[0]: best = (v, float(s), float((D[lo] > .3).mean()))
+            t = np.array([q['x'], q['y']]) - V.C[j, :2]; t /= np.hypot(*t); O[i].append((best[0], best[1], t[1], -t[0], best[2]))
+    K = []
+    for q, o in zip(C, O):
+        g = [e for e in o if e[0] > .33 and e[4] > .6]
+        if dbg is not None: dbg.append((q['x'], q['y'], [(round(e[0], 2), round(e[1], 2)) for e in o]))
+        if len(g) < 2 or len(g) < .4 * len(o): continue
+        A = np.array([[e[2], e[3]] for e in g] + [[.35, 0], [0, .35]]); d = np.linalg.lstsq(A, np.array([e[1] for e in g] + [0, 0]), rcond=None)[0]
+        if np.hypot(*d) < .4: K.append((float(q['x'] + d[0]), float(q['y'] + d[1]), q['z'], len(g), float(np.mean(sorted(e[0] for e in g)[-3:]) + .04 * len(g))))
+    K.sort(key=lambda k: -k[4]); R_ = []
+    for k in K:
+        if all(math.hypot(k[0] - e[0], k[1] - e[1]) > .75 for e in R_): R_.append(k)
+    return in_rows([k for k in R_ if k[4] > .85 or any(.75 < math.hypot(k[0] - e[0], k[1] - e[1]) < 4.5 for e in R_)])
+
+def in_rows(K):
+    """同じ間かくで並ぶ杭の列をさがし、列の線と間かくに合わせて、ぬけた所をおぎなう"""
+    P = np.float64([k[:3] for k in K]).reshape(-1, 3); S_ = np.float64([k[4] for k in K]); left = np.ones(len(P), bool); out = []; pm = None
+    while left.sum() >= 4:
+        I = np.flatnonzero(left); best = None
+        for i in I:
+            for j in I[(np.hypot(P[I, 0] - P[i, 0], P[I, 1] - P[i, 1]) > 2.5) & (np.hypot(P[I, 0] - P[i, 0], P[I, 1] - P[i, 1]) < 9)]:
+                e = P[j, :2] - P[i, :2]; e /= np.hypot(*e); q = P[I, :2] - P[i, :2]; u, v = q @ e, q @ np.array([-e[1], e[0]]); k = np.abs(v) < .10 + .012 * np.abs(u); o = np.argsort(u[k]); w = u[k][o]; c = int(np.searchsorted(w, 0.)); a = b = min(c, len(w) - 1)
+                while b + 1 < len(w) and w[b + 1] - w[b] < 6.2: b += 1
+                while a > 0 and w[a] - w[a - 1] < 6.2: a -= 1
+                m = I[k][o][a:b + 1]; sc = S_[m].sum() - .6 * np.abs(v[k][o][a:b + 1]).mean() / .1
+                if len(m) >= 4 and (best is None or sc > best[0]): best = (sc, m, i, e)
+        if best is None: break
+        _, m, i, e = best; q = P[m, :2] - P[i, :2]; n = np.array([-e[1], e[0]]); u, v = q @ e, q @ n; c = np.polyfit(u, v, 2 if np.ptp(u) > 14 and len(m) > 7 else 1); left[m] = False; near = np.abs((P[:, :2] - P[i, :2]) @ n - np.polyval(c, (P[:, :2] - P[i, :2]) @ e)) < .5; t = (P[:, :2] - P[i, :2]) @ e; left[near & (t > u.min() - .6) & (t < u.max() + .6)] = False
+        g = np.diff(np.sort(u)); g = g[(g > .7) & (g < 6)]; pr = np.arange(1., 3.01, .01); sc = np.array([np.cos(2 * np.pi * g / p).mean() - .02 * abs(p - 1.5) for p in pr]) if len(g) >= 3 else np.array([-1.]); p = float(pr[sc.argmax()]) if len(g) >= 3 else 0.
+        if pm and len(g) >= 2 and np.cos(2 * np.pi * g / pm).mean() > .30: p, sc = pm, np.array([1.])      # となりの列と同じ間かく
+        elif sc.max() >= .45 and len(m) >= 6: pm = pm or p
+        if sc.max() < .45: w = np.sort(u)
+        else:                                                                                  # 近くの杭どうしで位置の合わせ方を決め、列に並べる
+            w = []; x = float(u.min()); hi = float(u.max())
+            ph = lambda x: float(np.angle((np.exp(2j * np.pi * u / p) * np.exp(-((u - x) / 7.) ** 2)).sum()) / (2 * np.pi) * p)
+            x += (ph(x) - x + p / 2) % p - p / 2
+            while x < hi + .3 * p: w.append(x); x += p; x += .5 * ((ph(x) - x + p / 2) % p - p / 2)
+        su = np.sort(u); w = [x for x in w if su[max(0, np.searchsorted(su, x) - 1):np.searchsorted(su, x) + 1].size and np.ptp(su[max(0, np.searchsorted(su, x + 1e-6) - 1):np.searchsorted(su, x + 1e-6) + 1]) < 6.2]
+        for x in w: a = P[i, :2] + e * x + n * np.polyval(c, x); out.append((float(a[0]), float(a[1]), float(np.interp(x, su, P[m, 2][np.argsort(u)])), len(m), 1.))
+    return out + [tuple(K[i]) for i in np.flatnonzero(left) if S_[i] > .85 and all(math.hypot(P[i, 0] - k[0], P[i, 1] - k[1]) > .8 for k in out)]
+
 def load_all(X, Y):
     """まわりの升もふくめた、見つけた杭の一覧"""
     R = []

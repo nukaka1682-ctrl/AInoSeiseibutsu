@@ -45,6 +45,35 @@ class Votes:
             u = (pts - s.C[j]) @ s.R[j]; l = np.linalg.norm(u, axis=1); lon = np.arctan2(u[:, 0], u[:, 1]); lat = np.arcsin(np.clip(u[:, 2] / l, -1, 1)); a = s.seg(j); r.append((s.day[j], float(e), a[np.clip(((.5 - lat / np.pi) * PL.SEG_W / 2).astype(int), 0, PL.SEG_W // 2 - 1), ((lon / (2 * np.pi) + .5) * PL.SEG_W).astype(int) % PL.SEG_W]))
         return r
 
+    def bole(s, x, y, z, top, kmax=7):
+        """街路樹の幹: 写真の領域分け（緑 = 幹もふくむ）を高さ .7〜2.1 m で切り、幹の太さと、点群の位置からのずれを測る → (dx, dy, 太さ m, 写真の数, ずれのそろい m) か None"""
+        i = np.array(s.t.query_ball_point((x, y), 13.), int)
+        if not len(i): return None
+        d = np.hypot(*(s.C[i, :2] - (x, y)).T); o = np.argsort(np.abs(d - 5.)); i, d = i[o], d[o]; k = d > 2.2; i, d = i[k][:kmax * 3], d[k][:kmax * 3]
+        if not len(i): return None
+        v = ~s.scene.blocked(s.C[i], np.repeat(np.float64([[x, y, z + 1.5]]), len(i), 0), eps=.8); i, d = i[v][:kmax], d[v][:kmax]; w = np.arange(-1.9, 1.901, .02); hs = np.arange(.7, 2.11, .1); L = []
+        for j, e in zip(i, d):
+            t = np.array([x, y]) - s.C[j, :2]; t /= max(np.hypot(*t), 1e-6); P = np.stack(np.broadcast_arrays(x + t[1] * w[None], y - t[0] * w[None], z + hs[:, None]), -1); u = (P - s.C[j]) @ s.R[j]; l = np.linalg.norm(u, axis=-1); U = np.arctan2(u[..., 0], u[..., 1]) / (2 * np.pi) + .5; V_ = .5 - np.arcsin(u[..., 2] / l) / np.pi
+            sg = s.seg(j)[np.clip((V_ * PL.SEG_W / 2).astype(int), 0, PL.SEG_W // 2 - 1), (U * PL.SEG_W).astype(int) % PL.SEG_W]; g = np.isin(sg, (5, 8)); g8 = sg == 8; A = []
+            for r, r8, h in zip(g, g8, hs):
+                q = np.flatnonzero(np.diff(np.r_[0, r.astype(np.int8), 0])); a, b = q[::2], q[1::2]; k = (b - a >= 4) & (b - a <= 75) & (a > 0) & (b < len(w)); a, b = a[k], b[k]      # 8 cm〜1.5 m の、両側が切れた緑
+                if top > 5.5 and len(a): k = np.array([r8[u:v_].mean() > .5 for u, v_ in zip(a, b)]); a, b = a[k], b[k]      # 標識や信号の柱ではない
+                if len(a): c = np.abs((a + b) / 2 - len(w) / 2) - .3 * (b - a); m = c.argmin(); A.append((h, w[a[m]] - .01, w[b[m] - 1] + .01))
+            if len(A) < 8: continue
+            A = np.array(A); c = (A[:, 1] + A[:, 2]) / 2; m = np.median(c); ok = np.abs(c - m) < .16
+            if ok.sum() < 8: continue
+            dw = 2 * np.pi * e / PL.SEG_W; L.append((float(m), max(.06, float(np.median((A[:, 2] - A[:, 1])[ok])) - 1.2 * dw), t[1], -t[0], e))
+        if not L: return None
+        L = np.array(L); best = None
+        for q in L:                                                                            # いちばん多くの写真と合うずれ（幹は 1 本だけ）
+            M = np.eye(2) / .7 ** 2; b = np.zeros(2); use = np.abs(L[:, 0] - q[0]) < 9
+            for _ in range(3):
+                n = L[use, 2:4]; W = 1 / (.10 + .012 * L[use, 4]) ** 2; p = np.linalg.solve(M + (n * W[:, None]).T @ n, (n * W[:, None]).T @ L[use, 0]); r = np.abs(L[:, 2:4] @ p - L[:, 0]); use = r < .22
+                if not use.any(): break
+            if use.any() and (best is None or use.sum() > best[0]): best = (int(use.sum()), p, use, float(np.median(r[use])))
+        if best is None: return None
+        n, p, use, r = best; return float(p[0]), float(p[1]), float(np.median(L[use, 1])), n, r
+
     def girth(s, x, y, z, kmax=5):
         """柱の本当の太さ (m) と、5.3 m より上まで柱が続いているか（0..1）、使えた写真の数。写真を柱に沿って切り出し、左右のふち（明るさの段差が縦にそろう所）を測る"""
         i = np.array(s.t.query_ball_point((x, y), 12.), int)
@@ -126,6 +155,17 @@ class Votes:
         return o
 
 VEG, CAR = [8], [13, 14, 15]
+def boles(X, Y, V):
+    """街路樹の幹の、写真で測った位置と太さ: [[木の番号, dx, dy（m）, 太さ cm], …]"""
+    p = f'{OUT}/tree/{X}_{Y}.json'; o = []
+    if V is None or not V.on or not os.path.exists(p): return o
+    import json
+    for i, q in enumerate(json.load(open(p))):
+        if q[0] == 7 or q[4] < 3.5 or not (X <= q[1] < X + 250 and Y <= q[2] < Y + 250): continue
+        r = V.bole(q[1] - E0, q[2] - N0, q[3] - H0, q[4])
+        if r and (r[3] >= 2 and r[4] < .15 and np.hypot(*r[:2]) < 1.7 or r[3] == 1 and np.hypot(*r[:2]) < .9): o.append([i, round(r[0], 2), round(r[1], 2), round(r[2] * 100)])
+    return o
+
 def unvox(q, n=1 << 30):
     """trees.py の升目 → 点 (n, 3)（L93 と標高）"""
     import base64
