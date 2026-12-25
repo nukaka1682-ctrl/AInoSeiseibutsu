@@ -60,12 +60,17 @@ export const matTop = (map, map2, aux, o, mt) => mk(/* glsl */`uniform vec3 uCam
   LAMP + FLATN + /* glsl */`in vec3 vW, vN; in vec2 vU; flat in int vK; uniform sampler2D uMap, uMap2, uMat; uniform float uMix; uniform highp sampler2DArray uDet;
 vec3 pic(vec2 u) { return uMix <= 0. ? texture(uMap2, u).rgb : uMix >= 1. ? texture(uMap, u).rgb : mix(texture(uMap2, u).rgb, texture(uMap, u).rgb, uMix); }
 // 近くの地面: 画素より細かい所を見る時、なめらかに引きのばしたうえで、線や標示のふちだけをくっきりさせる。圧縮でできた小さな色むらは消す
-vec3 crisp(vec2 u, vec3 t, float mg) {
-  vec2 S = vec2(textureSize(uMap, 0)), p = u * S - .5, f = fract(p); p -= f; vec4 xc = vec4(p.x - 1., p.x, p.x + 1., p.x + 2.), yc = vec4(p.y - 1., p.y, p.y + 1., p.y + 2.);
+vec3 crisp(vec2 u, vec3 t, float mg, vec3 dc) {
+  vec2 S = vec2(textureSize(uMap, 0)), p = u * S - .5, f = fract(p); p -= f;
   vec2 a = f * f, b = a * f, w0 = (1. - 3. * f + 3. * a - b) / 6., w1 = (4. - 6. * a + 3. * b) / 6., w2 = (1. + 3. * f + 3. * a - 3. * b) / 6., w3 = b / 6., s0 = w0 + w1, s1 = w2 + w3, o0 = (p - 1. + w1 / s0 + .5) / S, o1 = (p + 1. + w3 / s1 + .5) / S;
-  vec3 c = (textureLod(uMap, o0, 0.).rgb * s0.x + textureLod(uMap, vec2(o1.x, o0.y), 0.).rgb * s1.x) * s0.y + (textureLod(uMap, vec2(o0.x, o1.y), 0.).rgb * s0.x + textureLod(uMap, o1, 0.).rgb * s1.x) * s1.y, lo = vec3(9.), hi = vec3(-9.); float l0 = 9., l1 = -9.; const vec3 Y = vec3(.35, .45, .2);
-  for (int i = 0; i < 8; i++) { float q = float(i) * .7853982; vec3 v = textureLod(uMap, u + vec2(cos(q), sin(q)) * 1.9 / S, 0.).rgb; float l = dot(v, Y); if (l < l0) { l0 = l; lo = v; } if (l > l1) { l1 = l; hi = v; } }
-  vec3 dv = hi - lo; float k = clamp(dot(c - lo, dv) / max(dot(dv, dv), 1e-5), 0., 1.), sh = smoothstep(.07, .16, l1 - l0), w = clamp(.45 * mg, .06, .5); vec3 e = mix(lo, hi, smoothstep(.5 - w, .5 + w, k)); return mix(t, mix(c, e, sh * .92), smoothstep(1.1, .55, mg)); }
+  vec3 c = (textureLod(uMap, o0, 0.).rgb * s0.x + textureLod(uMap, vec2(o1.x, o0.y), 0.).rgb * s1.x) * s0.y + (textureLod(uMap, vec2(o0.x, o1.y), 0.).rgb * s0.x + textureLod(uMap, o1, 0.).rgb * s1.x) * s1.y, lo = vec3(9.), hi = vec3(-9.); float l0 = 9., l1 = -9.;
+  for (int i = 0; i < 8; i++) { float q = float(i) * .7853982; vec3 v = textureLod(uMap, u + vec2(cos(q), sin(q)) * 1.9 / S, 0.).rgb; float l = dot(v, dc); if (l < l0) { l0 = l; lo = v; } if (l > l1) { l1 = l; hi = v; } }
+  vec3 dv = hi - lo; float k = clamp(dot(c - lo, dv) / max(dot(dv, dv), 1e-5), 0., 1.), sh = smoothstep(.045, .11, l1 - l0), w = clamp(.45 * mg, .06, .5); vec3 e = mix(lo, hi, smoothstep(.5 - w, .5 + w, k)); return mix(t, mix(c, e, sh * .92), smoothstep(1.1, .55, mg)); }
+// 地面の絵の、本物のふち（まわりより広い範囲で色が変わる所）は残し、圧縮でできた小さな色むらだけを消す
+vec3 gpic(vec2 u, vec3 t, float d) {
+  vec2 S = vec2(textureSize(uMap, 0)); float mg = max(length(dFdx(u)), length(dFdy(u))) * S.x, L = max(log2(mg + 1e-6), 0.); vec2 o = 1.6 * max(mg, 1.) / S; vec3 b = textureLod(uMap, u, L + 2.4).rgb,
+  gx = textureLod(uMap, u + vec2(o.x, 0.), L + 1.).rgb - textureLod(uMap, u - vec2(o.x, 0.), L + 1.).rgb, gy = textureLod(uMap, u + vec2(0., o.y), L + 1.).rgb - textureLod(uMap, u - vec2(0., o.y), L + 1.).rgb, G = dot(gx, gx) > dot(gy, gy) ? gx : gy, e = t - b, D = dot(e, e) * 9. > dot(G, G) ? e : G;
+  D /= max(length(D), 1e-4); vec3 q = mg < 1.1 ? crisp(u, t, mg, D) : t; e = q - b; float a = max(abs(e.r), max(abs(e.g), abs(e.b))), g = sqrt(max(dot(gx, gx) + dot(gy, gy), 0.)); return mix(t, clamp(b + e * max(smoothstep(.02, .085, a), smoothstep(.03, .075, g)) * 1.25, 0., 1.), uMix * smoothstep(45., 20., d)); }
 float matAt(vec2 g) { ivec2 sz = textureSize(uMat, 0); return texelFetch(uMat, clamp(ivec2(vec2(g.x, 125. - g.y) / 125. * float(sz.x)), ivec2(0), sz - 1), 0).r * 255. + .5; }
 // カピトール広場の敷石（capitole.py の pattern と同じ式）。w = 原点からの（東, 北）。戻り値 = 色、nr = 傾き
 float bx(float x, float h, float f) { return clamp((min(x + f, h) - max(x - f, -h)) / (2. * f), 0., 1.); }
@@ -102,8 +107,7 @@ void main() {
     vec2 u = vU * 125., w = vec2(vW.x - uO.x, vW.z + uO.y + 125.) / 125.; vec3 b = uMix > 0. ? textureLod(uMap, w, 4.6).rgb : texture(uMap2, w).rgb; float g = vn(vW.xz * 150.) * .45 + vn(vW.xz * 37.) * .35 + vn(vW.xz * 3.) * .2, r = length(u), f = fwidth(r); b = mix(vec3(dot(b, vec3(.33))), b, .4);
     if (vK == 7) c = b * mix(vec3(1.22, 1.08, 1.02), vec3(1.52, 1.18, 1.04), h21(floor(vW.xz * .7)) * .5 + g * .5); else if (vK == 8) c = min(b * vec3(2.25, 1.13, .70), vec3(.93, .47, .28)) * (.88 + .2 * g); else if (vK == 9) c = b * vec3(1.60, 1.56, 1.50) * (.9 + .16 * g) * (1. - .30 * smoothstep(1.045 - f, 1.06, r)) * (1. - .22 * smoothstep(.02 + f, .0, abs(r - .42)));
     else { float e = abs(fract(u.x) - .5), q = fwidth(u.x); c = b * vec3(1.63, 1.60, 1.52) * (.88 + .2 * g) * (1. - .4 * smoothstep(.5 - .006 - q, .5, e) * clamp(.03 / max(q, .001), 0., 1.)); } }
-  else { vec2 u = vec2(vU.x, 1. - vU.y); vec3 t = pic(u); if (cp > 0.) { vec3 q = capi(vec2(vW.x, -vW.z), vec2(wx.x, -wx.y), vec2(wy.x, -wy.y), cn); t = mix(t, q, smoothstep(110., 60., d)); cn *= smoothstep(60., 30., d); } else if (vK == 0 && d < 45. && uMix > 0.) {
-      float mg = max(length(dFdx(u)), length(dFdy(u))) * float(textureSize(uMap, 0).x); vec3 q = mg < 1.1 ? crisp(u, t, mg) : t, b = textureLod(uMap, u, max(log2(mg + 1e-6), 0.) + 2.4).rgb, e = q - b; float a = max(abs(e.r), max(abs(e.g), abs(e.b))); t = mix(t, clamp(b + e * smoothstep(.02, .085, a) * 1.25, 0., 1.), uMix * smoothstep(45., 20., d)); } c = t; }
+  else { vec2 u = vec2(vU.x, 1. - vU.y); vec3 t = pic(u); if (cp > 0.) { vec3 q = capi(vec2(vW.x, -vW.z), vec2(wx.x, -wx.y), vec2(wy.x, -wy.y), cn); t = mix(t, q, smoothstep(110., 60., d)); cn *= smoothstep(60., 30., d); } else if (vK == 0 && d < 45. && uMix > 0.) t = gpic(u, t, d); c = t; }
   c = toLin(c); float ao = 1.;
   c = mix(c, vec3(.135, .125, .11) * (.75 + .5 * vn(vW.xz * 1.7)), un);
   if (vK == 0 || vK == 5) {                               // 地面・橋の床: 近くでは舗装の粒を足す

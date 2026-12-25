@@ -15,6 +15,22 @@ try:                                                          # 大きな JSON �
     json.load = _fast
 except ImportError: pass
 
+def _pool_guard():
+    """並列処理の働き手が、メモリ不足で外から止められたとき、残りも親もすぐ止める（ふつうの Pool は、消えた仕事を待ち続ける）。
+    親が -9 で終わるので、run_cells.py が、メモリが空いてからやり直す"""
+    import multiprocessing.pool as MP, signal, sys
+    old = MP.Pool._join_exited_workers
+    def join(pool):
+        dead = [w for w in pool if w.exitcode is not None and w.exitcode < 0]
+        if dead:
+            print('働き手が止められた', [w.exitcode for w in dead], flush=True); sys.stdout.flush()
+            for w in pool:
+                if w.exitcode is None: w.kill()
+            os.kill(os.getpid(), signal.SIGKILL)
+        return old(pool)
+    MP.Pool._join_exited_workers = staticmethod(join)
+_pool_guard()
+
 def kept(name, fn):
     """作るのに時間のかかる表を $OUT/<name> に取っておく（.npy か .pkl）"""
     import pickle; f = f'{OUT}/{name}'; np_ = f.endswith('.npy')

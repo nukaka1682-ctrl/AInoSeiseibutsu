@@ -126,8 +126,15 @@ def cell(a, dbg=None):
             if hit >= 3 or hit == 2 and (max(sc) > .45 or n <= 3) or hit == 1 and (n <= 2 and max(sc) > .3 or n <= 4 and max(sc) > .55 or lt > .5): O.append(dict(**(dict(new=1) if q.get('new') else {}), x=round(x, 2), y=round(y, 2), z=round(z, 2), H=round(max(q.get('H') or 0, q['h']), 2), az=az(mv), ped=az(pv), hit=hit, n=n, s=round(max(sc), 2), veh=[round(max(v[0] for v in vh), 2), len(vh), round(float(np.median([v[1] for v in vh])), 2)] if vh else None, pie=[round(max(v[0] for v in pd), 2), len(pd), round(float(np.median([v[1] for v in pd])), 2)] if pd else None))
     json.dump(O, open(f + '~', 'w')); os.replace(f + '~', f); return a, len(O)
 
+MOVE = [((111.36, 97.92), (109.95, 99.7))]                                                    # 写真と影で確かめた、柱の位置の直し（local）
 def load(X, Y):
-    f = f'{SD}/{X}_{Y}.json'; return json.load(open(f)) if os.path.exists(f) else None
+    f = f'{SD}/{X}_{Y}.json'
+    if not os.path.exists(f): return None
+    J = json.load(open(f))
+    for q in J:
+        for a, b in MOVE:
+            if math.hypot(q['x'] - a[0], q['y'] - a[1]) < .4: q['x'], q['y'] = b
+    return J
 
 def heads(s, x, y, z, az, across):
     """信号 1 本分の灯 → 小物の一覧。az = 来る車の方、across = 道の向こうの方（どちらも、点いている灯が写っていない時に使う）"""
