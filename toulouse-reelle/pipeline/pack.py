@@ -515,7 +515,7 @@ def undark(g, t, pc=None):
     X, Y = int((t[0] * TS + E0) // 250) * 250, int((t[1] * TS + N0) // 250) * 250; a = K.classes(X, Y)
     if a is None: return g
     j = int(round((t[0] * TS + E0 - X) / TS)); i = 1 - int(round((t[1] * TS + N0 - Y) / TS)); a = a[i * 500:(i + 1) * 500, j * 500:(j + 1) * 500]; x, y = t[0] * TS + E0, t[1] * TS + N0
-    return ST.lift(g, [ortho_tile(x, y, x + TS, y + TS, TOP, 'pcrs') if pc is None else pc, ortho_tile(x, y, x + TS, y + TS, TOP, 'hr')], cv2.resize(((a == 1) | (a == 2)).astype(np.float32), (TOP, TOP), interpolation=cv2.INTER_LINEAR), TS / TOP)
+    O = [ortho_tile(x, y, x + TS, y + TS, TOP, 'pcrs') if pc is None else pc, ortho_tile(x, y, x + TS, y + TS, TOP, 'hr')]; g = ST.dim(g, O, a, TS / TOP); return ST.lift(g, O, cv2.resize(((a == 1) | (a == 2)).astype(np.float32), (TOP, TOP), interpolation=cv2.INTER_LINEAR), TS / TOP)
 
 def mat_tile(t):
     """舗装の種類と向き（mater.py、0.25 m）"""
