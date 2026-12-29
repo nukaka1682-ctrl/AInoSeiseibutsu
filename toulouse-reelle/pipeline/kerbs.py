@@ -250,6 +250,70 @@ def current(X, Y):
             q = snap(G, np.c_[q[:, :2], np.zeros((len(q), 2))], .3, None, -.10); k = shapely.LineString(q[:, :2]).simplify(.05); c = np.array(k.coords); d = np.r_[0, np.cumsum(np.hypot(*np.diff(c, axis=0).T))]; w = np.unique(np.r_[d, np.arange(0, d[-1], 3.)]); c = np.c_[np.interp(w, d, c[:, 0]), np.interp(w, d, c[:, 1])]; z = cv2.remap(g_, ((c[:, 0] + E0 - X + 8) / .5 - .5).astype(np.float32), ((Y + 258 - N0 - c[:, 1]) / .5 - .5).astype(np.float32), cv2.INTER_LINEAR).ravel() - H0; J.append((2, np.c_[c, z - .035, z + .055]))
     json.dump([[k, np.round(q, 3).tolist()] for k, q in J], open(p + f'.{os.getpid()}', 'w'), separators=(',', ':')); os.replace(p + f'.{os.getpid()}', p); return J
 
+def ends(q, w=4.):
+    """線の始まりと終わり: 長さ, (点, 外向きの向き) × 2"""
+    d = np.r_[0, np.cumsum(np.hypot(*np.diff(q[:, :2], axis=0).T))]; L = d[-1]; f = lambda s: np.array([np.interp(s, d, q[:, k]) for k in range(4)]); w = min(w, L); a, b, c, e = f(0), f(w), f(L), f(L - w); u = lambda v: v / max(np.hypot(*v), 1e-6); return L, a, u((a - b)[:2]), c, u((c - e)[:2])
+
+def bridge(X, Y, dbg=None):
+    """とぎれた縁石をつなぐ: 車・木・人にかくれて見えなかった所は、同じ向きに続く 2 本の線の間（40 m まで）を結ぶ。わき道の口（道の中心線が横切る・高い側も車道）はつながない。
+    すき間のまん中がこの升にある物だけ。高さは点群の段差から（横断歩道や車の出入口で低くなっている所は 2 cm）。$OUT/kerb/X_Y_b.json : [線, …]"""
+    p = f'{OUT}/kerb/{X}_{Y}_b.json'; f = f'{OUT}/gnd/{X}_{Y}_c.png'
+    if not os.path.exists(f): return []
+    W = [(X + i, Y + j) for i in (-250, 0, 250) for j in (-250, 0, 250)]; Q = [q for c in W for _, q in current(*c) if len(q) > 1]; dep = [g for g in [f'{OUT}/kerb/{a}_{b}_v.json' for a, b in W] + [os.path.abspath(__file__)] if os.path.exists(g)]
+    if dbg is None and os.path.exists(p) and all(os.path.getmtime(p) >= os.path.getmtime(g) for g in dep): return [np.float64(q) for q in json.load(open(p))]
+    A, B = [], []                                                                              # A = 線の終わり、B = 線の始まり（進む向きの左が高い）
+    for k, q in enumerate(Q):
+        L, a, ua, c, uc = ends(q)
+        if L > 2.: B.append((k, a, -ua)); A.append((k, c, uc))
+    O = []; T = cKDTree(np.array([b[1][:2] for b in B])) if B else None
+    for k, c, u in A:
+        for j in T.query_ball_point(c[:2], 40.):
+            k2, b, v = B[j]; d = b[:2] - c[:2]; g = float(np.hypot(*d)); m = (b[:2] + c[:2]) / 2 + (E0, N0)
+            if k2 == k or g < .4 or not (X <= m[0] < X + 250 and Y <= m[1] < Y + 250): continue
+            c1, c2 = u @ d / g, v @ d / g; lim = math.cos(math.radians(min(24, 9 + 20 / g)))
+            if c1 >= lim and c2 >= lim and u @ v >= math.cos(math.radians(16)): O.append((g * (1 + 6 * (2 - c1 - c2)), g, c, b, k, k2, u, v))
+    O.sort(key=lambda o: o[0]); ua, ub, R = set(), set(), []
+    if O:
+        import facades as F, props as PRP
+        C = cv2.imread(f, -1); n = C.shape[0]; r = 250 / n; g_ = F.fill_nan(ras_window('gnd', X - 20, Y - 20, X + 270, Y + 270)).astype(np.float32); RD = PRP.roads(); RD = RD[(abs(RD[:, 0] - X - 125) < 165) & (abs(RD[:, 1] - Y - 125) < 165)]; RT = cKDTree(RD[:, :2]) if len(RD) else None; G = Pic(X, Y)
+        gz = lambda p: cv2.remap(g_, ((p[:, 0] + E0 - X + 20) / .5 - .5).astype(np.float32), ((Y + 270 - N0 - p[:, 1]) / .5 - .5).astype(np.float32), cv2.INTER_LINEAR).ravel() - H0
+    if O: D_ = [np.c_[(lambda d, q: (lambda w: (np.interp(w, d, q[:, 0]), np.interp(w, d, q[:, 1])))(np.arange(0, d[-1] + .1, .2)))(np.r_[0, np.cumsum(np.hypot(*np.diff(q[:, :2], axis=0).T))], q)] for q in Q]; DT = cKDTree(np.concatenate(D_)); DI = np.concatenate([np.full(len(a), i) for i, a in enumerate(D_)]); NEW = []
+    for _, g, c, b, k, k2, u, v in O:
+        if k in ua or k2 in ub: continue
+        t = np.linspace(0, 1, max(3, int(g / .5) + 1)); ch = (b[:2] - c[:2]) / g; w = min(.75, g / 10); u, v = (a * (1 - w) + ch * w for a in (u, v)); h00, h10, h01, h11 = 2 * t ** 3 - 3 * t ** 2 + 1, t ** 3 - 2 * t ** 2 + t, -2 * t ** 3 + 3 * t ** 2, t ** 3 - t ** 2; q = h00[:, None] * c[:2] + h10[:, None] * u * g + h01[:, None] * b[:2] + h11[:, None] * v * g; e = np.gradient(q, axis=0); e /= np.maximum(np.hypot(*e.T), 1e-6)[:, None]; nn = np.c_[-e[:, 1], e[:, 0]]
+        cl = lambda w: C[np.clip(((Y + 250 - N0 - q[:, 1] - w * nn[:, 1]) / r).astype(int), 0, n - 1), np.clip(((q[:, 0] + w * nn[:, 0] + E0 - X) / r).astype(int), 0, n - 1)]; hi, lo = np.stack([cl(w) for w in (.6, 1., 1.4)]), np.stack([cl(-w) for w in (.6, 1., 1.4)]); st = uniform(gz(q + .8 * nn) - gz(q - .8 * nn), 5); ms = float(np.median(st)); mouth = 0.; side = 0.
+        if RT is not None:
+            dd, ii = RT.query(q + (E0, N0), k=min(8, len(RD))); a = RD[ii, 2]; cr = np.abs(e[:, :1] * np.sin(a) - e[:, 1:] * np.cos(a)); mid = (t * g > .8) & (t * g < g - .8); mouth = float(((dd < 1.9) & (cr > .6))[mid].any()) if mid.any() else 0.
+            w = (RD[ii, 0] - E0 - q[:, :1]) * nn[:, :1] + (RD[ii, 1] - N0 - q[:, 1:]) * nn[:, 1:]; side = float(((w < 0) & (w > -RD[ii, 3] / 2 - 3.6) & (cr < .35)).any(1).mean())      # 低い側のすぐ横に、同じ向きの車道がある
+        why = 'mouth' if mouth and g > 2.5 else 'hi' if (hi == 1).mean() > .45 else 'step' if ms < -.04 or ms > .35 else '' if (lo == 1).mean() > .45 or side > .6 and ms > .045 or g < 3 and (lo == 1).mean() > .2 else 'lo'
+        if why in ('hi', 'step') and (hi == 1).mean() < .9 and (lo == 1).mean() >= .5 and ms > -.4 and G.on:                        # 種類の判定では車道でも、地面の絵に縁石の線がはっきり見える所
+            S_ = G.sect(q)[1]; u_ = np.arange(-1.2, 1.2 + 1e-6, .08); u_ = (u_[2:] + u_[:-2]) / 2; ev = np.mean([[(lambda a: a[0] > .055 and a[0] > 1.15 * a[1])(evid(np.arange(-1.2, 1.2 + 1e-6, .08), P)), np.abs(P[2:] - P[:-2]).max(-1)[abs(u_) <= .4].max()] for _, _, P in S_], 0); why = '' if ev[0] >= .5 and ev[1] >= .12 else why
+        if not why:                                                                          # ほかの縁石と重なる・交わる線は引かない
+            i = (t * g > .7) & (t * g < g - .7); m = q[i]
+            if len(m): dd, ii = DT.query(m, k=6); why = 'over' if ((dd < .45) & (DI[ii] != k) & (DI[ii] != k2)).any() or NEW and min(np.hypot(*(np.concatenate(NEW)[:, None] - m[None]).transpose(2, 0, 1)).min(), 9) < .45 else ''
+        if dbg is not None: dbg.append(dict(g=round(g, 2), c=c.tolist(), b=b.tolist(), why=why, hi1=round(float((hi == 1).mean()), 2), hi2=round(float((hi == 2).mean()), 2), lo1=round(float((lo == 1).mean()), 2), side=round(side, 2), step=round(ms, 3), cross=mouth, X=X, Y=Y))
+        if why: continue
+        ua.add(k); ub.add(k2); NEW.append(q); ha, hb = c[3] - c[2], b[3] - b[2]; h = np.clip(ha + (hb - ha) * t, .04, .20); lw = np.clip((.62 * h - st) / np.maximum(.3 * h, .01), 0, 1) * np.clip(np.minimum(t, 1 - t) * g / .7, 0, 1); h = h * (1 - lw) + .02 * lw; z = gz(q - .5 * nn); z = z + (c[2] - z[0]) * (1 - t) + (b[2] - z[-1]) * t; Z = np.c_[q, z, z + h]
+        if g > 2.4: s_ = snap(G, Z, .35, None, 0.); w = np.clip(np.minimum(np.interp(np.hypot(*(s_[:, :2] - c[:2]).T), [0, 1.2], [0, 1]), np.interp(np.hypot(*(s_[:, :2] - b[:2]).T), [0, 1.2], [0, 1])), 0, 1)[:, None]; i = cKDTree(q).query(s_[:, :2])[1]; s_[:, :2] = q[i] * (1 - w) + s_[:, :2] * w; Z = np.r_[Z[:1], s_[1:-1], Z[-1:]] if len(s_) > 2 else Z
+        if dbg is not None: dbg[-1]['z'] = Z.round(3).tolist()
+        R.append(Z)
+    json.dump([np.round(q, 3).tolist() for q in R], open(p + f'.{os.getpid()}', 'w'), separators=(',', ':')); os.replace(p + f'.{os.getpid()}', p); return R
+
+def chain(R):
+    """端どうしがつながる線（縁石と、つないだ所）を 1 本にする"""
+    if len(R) < 2: return R
+    S = cKDTree(np.array([q[0, :2] for q in R])); nx, pv = {}, {}
+    for i, q in enumerate(R):
+        d, j = S.query(q[-1, :2])
+        if d < .03 and j != i and j not in pv: nx[i] = int(j); pv[int(j)] = i
+    O, done = [], set()
+    for i in [i for i in range(len(R)) if i not in pv] + list(range(len(R))):
+        if i in done: continue
+        q = [R[i]]; done.add(i)
+        while i in nx and nx[i] not in done: i = nx[i]; done.add(i); q.append(R[i][1:])
+        O.append(np.concatenate(q))
+    return O
+
 _K = {}
 def lines(X, Y):
     """升とまわりの縁石の線（同じ線は 1 度だけ）。両側が土や草の線は除く"""
@@ -260,7 +324,7 @@ def lines(X, Y):
             p = f'{OUT}/kerb/{X + i}_{Y + j}.json'; f = f'{OUT}/gnd/{X + i}_{Y + j}_c.png'
             if not os.path.exists(p) and not os.path.exists(f): continue
             C = cv2.imread(f, -1) if os.path.exists(f) else None
-            for kd, q in current(X + i, Y + j):
+            for q in [q for _, q in current(X + i, Y + j)] + bridge(X + i, Y + j):
                 if len(q) < 2: continue
                 c = q[len(q) // 2, :2] + (E0, N0)
                 if not (X + i <= c[0] < X + i + 250 and Y + j <= c[1] < Y + j + 250) or q[:, 0].max() + E0 < X - 12 or q[:, 0].min() + E0 > X + 262 or q[:, 1].max() + N0 < Y - 12 or q[:, 1].min() + N0 > Y + 262: continue
@@ -268,11 +332,11 @@ def lines(X, Y):
                     d = np.r_[0, np.cumsum(np.hypot(*np.diff(q[:, :2], axis=0).T))]; u = np.linspace(0, d[-1], 12); m = np.c_[np.interp(u, d, q[:, 0]), np.interp(u, d, q[:, 1])]; v = np.gradient(m, axis=0); v /= np.maximum(np.hypot(v[:, 0], v[:, 1]), 1e-6)[:, None]; n = np.c_[-v[:, 1], v[:, 0]]; r = 250 / C.shape[0]; g = lambda e: C[np.clip(((Y + j + 250 - N0 - m[:, 1] - e * n[:, 1]) / r).astype(int), 0, C.shape[0] - 1), np.clip(((m[:, 0] + e * n[:, 0] + E0 - X - i) / r).astype(int), 0, C.shape[1] - 1)]
                     if (g(.7) == 3).mean() > .5 and (g(-.7) == 3).mean() > .5: continue
                 R.append(q)
-    _K.clear(); _K[(X, Y)] = R; return R
+    R = chain(R); _K.clear(); _K[(X, Y)] = R; return R
 
 def classes(X, Y):
     """0.25 m の地面の種類（1 車道 2 歩道・広場 3 土・草、行 0 = 北）。写真からの判定を、縁石を境にしてととのえる"""
-    p, f = f'{OUT}/gnd/{X}_{Y}_k.png', f'{OUT}/gnd/{X}_{Y}_c.png'; dep = [q for q in (f, f'{OUT}/kerb/{X}_{Y}.json') if os.path.exists(q)]
+    p, f = f'{OUT}/gnd/{X}_{Y}_k.png', f'{OUT}/gnd/{X}_{Y}_c.png'; bridge(X, Y); dep = [q for q in (f, f'{OUT}/kerb/{X}_{Y}.json', f'{OUT}/kerb/{X}_{Y}_b.json') if os.path.exists(q)]
     if os.path.exists(p) and all(os.path.getmtime(p) >= os.path.getmtime(q) for q in dep): return cv2.imread(p, -1)
     if not os.path.exists(f): return None
     C = cv2.imread(f, -1); n = C.shape[0]; r = 250 / n; L = lines(X, Y); px = lambda q: np.round(np.c_[(q[:, 0] + E0 - X) / r - .5, (Y + 250 - q[:, 1] - N0) / r - .5] * 16).astype(np.int32); wall = np.zeros((n, n), np.uint8); hi, lo = np.zeros((n, n), np.uint8), np.zeros((n, n), np.uint8); U = np.zeros((n, n, 3), np.float32)
@@ -287,7 +351,7 @@ def classes(X, Y):
     U[..., 0] += 1.0 * (ax & near) + 5. * lo; U[..., 1] += 5. * hi * (C != 3); U[..., 2] += 3. * hi * (C == 3); w = (1 - wall).astype(np.float32); W = 1. + .5 * (ax & near) + 5. * (lo | hi); U *= w[..., None]; W = W * w
     for s in (3, 3, 3, 3, 3, 5, 5, 5, 5, 5, 3, 3, 3, 3):                                        # 縁石の線をまたがずに、まわりとならす
         for _ in range(4): b = np.maximum(cv2.blur(w, (3, 3)), 1e-3); U = cv2.blur(U, (3, 3)) / b[..., None] * w[..., None]
-    o = (U.argmax(-1) + 1).astype(np.uint8); o[C == 0] = np.where(near[C == 0] > 0, o[C == 0], 0); z = cv2.dilate(o, np.ones((3, 3), np.uint8)); o = np.where(wall > 0, z, o); cv2.imwrite(p + '.tmp.png', o); os.replace(p + '.tmp.png', p); return o
+    o = (U.argmax(-1) + 1).astype(np.uint8); o[C == 0] = np.where(near[C == 0] > 0, o[C == 0], 0); z = cv2.dilate(o, np.ones((3, 3), np.uint8)); o = np.where(wall > 0, z, o); cv2.imwrite(p + f'.{os.getpid()}.png', o); os.replace(p + f'.{os.getpid()}.png', p); return o
 
 def run(a):
     X, Y = a; p = f'{OUT}/kerb/{X}_{Y}.json'

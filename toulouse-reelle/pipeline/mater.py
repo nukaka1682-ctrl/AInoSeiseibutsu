@@ -60,16 +60,17 @@ def ways():
         pickle.dump((W, A), open(p + f'.{os.getpid()}', 'wb')); os.replace(p + f'.{os.getpid()}', p)
     W, A = pickle.load(open(p, 'rb')); _W = (W, shapely.STRtree([shapely.LineString(w[0]) for w in W]), A, shapely.STRtree([a[0] for a in A])); return _W
 
-def seen(X, Y, C, M):
-    """360° 写真の見分け（pavenet.py）の票で、車道・歩道それぞれの種類を直す。票の少ない所は、これまでの種類のまま"""
+def seen(X, Y, C, M, U):
+    """360° 写真の見分け（pavenet.py）の票で、車道・歩道それぞれの種類を直す。票の少ない所は、これまでの種類のまま。
+    U = 地図に種類の書いてない所: まわり 12〜30 m の票でも決める（試し: 20 m はなれた写真からでも 89 % 当たる。全部アスファルトなら 73 %）"""
     import pavenet as PN
-    V = PN.votes(X, Y, 20)
+    V = PN.votes(X, Y, 40)
     if V is None: return M
-    q = labels()[2]; q = q[(np.abs(q[:, 0] - X - 125) < 145) & (np.abs(q[:, 1] - Y - 125) < 145)]; H = np.zeros((290, 290), np.float32)
-    for x, y, _ in q: H[min(289, max(0, int(Y + 270 - y))), min(289, max(0, int(x - X + 20)))] = 1
-    H = np.minimum(cv2.GaussianBlur(H, (0, 0), 7.) * 2 * math.pi * 49, 1)[20:270, 20:270]; M = M.copy(); m = M[2::4, 2::4]                  # H: 目で見分けた所の近く
+    q = labels()[2]; q = q[(np.abs(q[:, 0] - X - 125) < 145) & (np.abs(q[:, 1] - Y - 125) < 145)]; H = np.zeros((3, 8, 290, 290), np.float32)
+    for x, y, k in q: H[2 if C[min(999, max(0, int((Y + 250 - y) * 4))), min(999, max(0, int((x - X) * 4)))] == 2 else 1, int(k), min(289, max(0, int(Y + 270 - y))), min(289, max(0, int(x - X + 20)))] = 1
+    H = np.stack([[np.minimum(cv2.GaussianBlur(b, (0, 0), 7.) * 2 * math.pi * 49, 1)[20:270, 20:270] if b.any() else b[20:270, 20:270] for b in a] for a in H]); M = M.copy(); m = M[2::4, 2::4]; u = U[2::4, 2::4]                  # H: 目で見分けた所の近く（区分ごと・種類ごと）
     for c in (1, 2):
-        v = V[c][:, 20:270, 20:270]; w = (.7 + 2.2 * H); S = np.stack([v[k] + w * (m == k) for k in range(8)]); t = v.sum(0); S[:, t < .3] *= 0; S = np.stack([cv2.resize(cv2.GaussianBlur(a, (0, 0), 1.), (1000, 1000), interpolation=cv2.INTER_LINEAR) for a in S]); b = S.argmax(0); g = S.max(0) > .25; keep = np.isin(M, (4, 5, 6, 7)) & (S.max(0) < 2.); s = (C == c) & g & ~keep; M[s] = b[s]
+        v = V[c][:, 40:290, 40:290]; wd = np.stack([cv2.GaussianBlur(a, (0, 0), 11.) for a in V[c]])[:, 40:290, 40:290] * (157 / 36); w = np.where(u, .08, .7); S = np.stack([v[k] + np.where(u, .5 * wd[k], 0) + w * (m == k) + 2.2 * H[c, k] for k in range(8)]); t = v.sum(0) + H[c].sum(0); S[:, np.where(u, wd.sum(0) + H[c].sum(0) < .06, t < .3)] *= 0; S = np.stack([cv2.resize(cv2.GaussianBlur(a, (0, 0), 1.), (1000, 1000), interpolation=cv2.INTER_LINEAR) for a in S]); b = S.argmax(0); g = S.max(0) > np.where(U, .02, .25); keep = np.isin(M, (4, 5, 6, 7)) & (S.max(0) < 2.); s = (C == c) & g & ~keep; M[s] = b[s]
     return M
 
 def cell(X, Y):
@@ -87,19 +88,20 @@ def cell(X, Y):
         if (l > 0).any(): d, (i, j) = edt(l == 0, return_indices=True); D.append(d * r); I.append(l[i, j])
         else: D.append(np.full((n, n), 99.)); I.append(np.zeros((n, n), int))
     c = np.s_[int(m / r):-int(m / r), int(m / r):-int(m / r)]; up = lambda a, it=cv2.INTER_NEAREST: cv2.resize(a, (1000, 1000), interpolation=it); Dv, Dp = [up(d[c].astype(np.float32), cv2.INTER_LINEAR) for d in D]; Iv, Ip = [up(i[c].astype(np.float32)).astype(int) for i in I]
-    ang, sv, ss, sp = S[:, 0], S[:, 1], S[:, 2], S[:, 1]; M = np.zeros((1000, 1000), int); useP = np.where(C == 1, (Dv > 9) & (Dp < Dv), (Dp < 4.) | (Dv > 14)); a = np.where(useP, ang[Ip], ang[Iv]); q = np.where(useP, sp[Ip], np.where(C == 1, sv[Iv], ss[Iv])); q = np.where((C != 1) & ~useP & (q < 0), 0, q); q[(np.where(useP, Dp, Dv) > 25)] = -1; q[q < 0] = 0; M = q
+    ang, sv, ss, sp = S[:, 0], S[:, 1], S[:, 2], S[:, 1]; M = np.zeros((1000, 1000), int); useP = np.where(C == 1, (Dv > 9) & (Dp < Dv), (Dp < 4.) | (Dv > 14)); a = np.where(useP, ang[Ip], ang[Iv]); q = np.where(useP, sp[Ip], np.where(C == 1, sv[Iv], ss[Iv])); q = np.where((C != 1) & ~useP & (q < 0), 0, q); q[(np.where(useP, Dp, Dv) > 25)] = -1; U = (q < 0) | (C != 1) & ~useP & (np.where(C == 1, sv[Iv], ss[Iv]) < 0); q[q < 0] = 0; M = q
     px2 = lambda q: np.round(np.c_[(q[:, 0] - X) / .25 - .5, (Y + 250 - q[:, 1]) / .25 - .5] * 16).astype(np.int32); Z = np.full((1000, 1000), -1, np.int16)
     for i in sorted(TA.query(bx), key=lambda i: -A[i][0].area):
         for g in getattr(A[i][0], 'geoms', [A[i][0]]):
             if g.geom_type == 'Polygon': o = np.zeros((1000, 1000), np.uint8); cv2.fillPoly(o, [px2(np.array(g.exterior.coords))] + [px2(np.array(h.coords)) for h in g.interiors], 1, cv2.LINE_8, 4); Z[o > 0] = area_kind(A[i][0], A[i][1])
-    M = np.where((Z >= 0) & ((C != 1) | (Dv > 3.5)), Z, M); M = seen(X, Y, C, M); f = f'{OUT}/gnd/{X}_{Y}.webp'; g = cv2.resize(cv2.imread(f), (1000, 1000), interpolation=cv2.INTER_AREA).astype(np.float32); g = cv2.GaussianBlur(g, (0, 0), 3); gr = (2 * g[..., 1] - g[..., 0] - g[..., 2]) / (g.sum(-1) + 20)
+    U &= Z < 0
+    M = np.where((Z >= 0) & ((C != 1) | (Dv > 3.5)), Z, M); M = seen(X, Y, C, M, U); f = f'{OUT}/gnd/{X}_{Y}.webp'; g = cv2.resize(cv2.imread(f), (1000, 1000), interpolation=cv2.INTER_AREA).astype(np.float32); g = cv2.GaussianBlur(g, (0, 0), 3); gr = (2 * g[..., 1] - g[..., 0] - g[..., 2]) / (g.sum(-1) + 20)
     M = np.where(C == 3, np.where(gr > .035, 6, 5), np.where((M == 6) & (gr < .02), 5, M)); s_ = cv2.medianBlur(M.astype(np.uint8), 5); k = np.round(a / math.pi * 32).astype(int) % 32; return (s_.astype(int) * 32 + np.where((s_ == 0) | (s_ == 5) | (s_ == 6), 0, k)).astype(np.uint8)
 
 def get(X, Y):
-    p, f = f'{OUT}/gnd/{X}_{Y}_m.png', f'{OUT}/gnd/{X}_{Y}_c.png'; dep = [q for q in (f, f'{OUT}/kerb/{X}_{Y}.json', f'{OUT}/pave/{X}_{Y}.json') if os.path.exists(q)]
+    p, f = f'{OUT}/gnd/{X}_{Y}_m.png', f'{OUT}/gnd/{X}_{Y}_c.png'; import kerbs as K; K.classes(X, Y); dep = [q for q in (f, f'{OUT}/kerb/{X}_{Y}.json', f'{OUT}/gnd/{X}_{Y}_k.png', f'{OUT}/pave/{X}_{Y}.json') if os.path.exists(q)]
     if os.path.exists(p) and all(os.path.getmtime(p) >= os.path.getmtime(q) for q in dep): return cv2.imread(p, -1)
     a = cell(X, Y)
-    if a is not None: cv2.imwrite(p + '.tmp.png', a); os.replace(p + '.tmp.png', p)
+    if a is not None: cv2.imwrite(p + f'.{os.getpid()}.png', a); os.replace(p + f'.{os.getpid()}.png', p)
     return a
 
 if __name__ == '__main__':

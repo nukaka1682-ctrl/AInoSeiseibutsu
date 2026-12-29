@@ -283,20 +283,26 @@ def get(X, Y, J):
         if R['s'] == s: return R
     R = {'s': s, **cell(X, Y, J)}; os.makedirs(BD_, exist_ok=True); json.dump(R, open(f + f'.{os.getpid()}', 'w'), separators=(',', ':')); os.replace(f + f'.{os.getpid()}', f); return R
 
+def rock(J):
+    """足す石の車止めの大きさと色（1 = 灰色の花崗岩のもとの色）: 40 m 以内にある石の真ん中の値"""
+    A = np.float64([[*q[1:3], *q[5:11]] for q in J.get('item', []) if q[0] == 'borne2' and len(q) > 10]).reshape(-1, 8)
+    def f(x, y): d = np.hypot(A[:, 0] - x, A[:, 1] - y); k = d < 40; return [round(float(v), 2) for v in np.median(A[k, 2:], 0)] if k.sum() > 1 else [.92, .88, .92, 1.15, 1.17, 1.12]
+    return f
+
 def apply(X, Y, J):
     """車止めから、車止めでない物をのぞき、種類（1 頭の白い杭、2 細い杭）を付け、足だけ見つかっていた柵を足す"""
-    R = get(X, Y, J); o = []; I = list(J.get('item', [])); ga = set(R.get('ga', []))
+    R = get(X, Y, J); o = []; rk = rock(J); I = list(J.get('item', [])); ga = set(R.get('ga', []))
     for i_, (q, k, p) in enumerate(zip(J['post'], R['k'], R['p'])):
         if i_ in ga and not 2 <= q[4] < 100: continue
         q = list(q) + [.4] * (5 - len(q)); own = 2 <= q[4] < 100                                 # own: 白い樹脂の杭（もう確かめてある）
         if not own and (k == 'x' and p > .5 or k == 'n' and p > .6 or k in 'rhv' and p > .5): continue
-        if k == 'c' and p > .6 and not own: I.append(['borne2', *q[:3], 0, .92, .84, .92, 1.32]); continue                   # 本当は石
+        if k == 'c' and p > .6 and not own: I.append(['borne2', *q[:3], 0, *rk(*q[:2])]); continue                   # 本当は石
         o.append(q[:5] + ([{'w': 1, 't': 2}[k]] if k in 'wt' and not own and q[4] < 100 else []))
     S = stones(J); gone = {S[i] for i in R.get('gc', [])}; med = lambda x, y: (lambda w: [float(np.median([e[3] for e in w])), float(np.median([e[4] for e in w]))] if w else [.95, .5])([e for e in o if math.hypot(e[0] - x, e[1] - y) < 14 and e[4] < 2])
     for i, k in R.get('bo', []):                                                               # 本当は金属の杭
         q = J['item'][S[i]]
         if S[i] not in gone: gone.add(S[i]); o.append([*q[1:4], *med(*q[1:3])] + ([{'w': 1, 't': 2}[k]] if k in 'wt' else []))
-    add = [[*q[:3], *med(*q[:2])] + ([{'w': 1, 't': 2}[q[3]]] if q[3] in 'wt' else []) for q in R.get('new', []) if q[3] in 'bwt'] + [[*q[:3], .85, 5.] for q in R.get('new', []) if q[3] == 'j']; o += add; I += [['borne2', *q[:3], 0, .92, .84, .92, 1.32] for q in R.get('new', []) if q[3] == 'c']
+    add = [[*q[:3], *med(*q[:2])] + ([{'w': 1, 't': 2}[q[3]]] if q[3] in 'wt' else []) for q in R.get('new', []) if q[3] in 'bwt'] + [[*q[:3], .85, 5.] for q in R.get('new', []) if q[3] == 'j']; o += add; I += [['borne2', *q[:3], 0, *rk(*q[:2])] for q in R.get('new', []) if q[3] == 'c']
     return {**J, 'item': [q for i, q in enumerate(I) if i not in gone], 'post': o, 'barr': [b for i, b in enumerate(J.get('barr', [])) if i not in R.get('gb', [])] + R['barr']}
 
 if __name__ == '__main__' and sys.argv[1] == 'run':

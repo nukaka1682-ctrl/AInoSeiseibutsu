@@ -5,7 +5,7 @@ for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '
 import json, pickle, time, math, base64, numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
-import facades as F, facades_run as FR, charts as CH, tone as T, mesh as M, civil as CV, fmt as FM, alsace as AL, capitole as CAP, capfront as CF, lit as LT, regular as RG, tramrail as TRL, poteaux as PT, objets as OB, balises as BL, motos as MT
+import facades as F, facades_run as FR, charts as CH, tone as T, mesh as M, civil as CV, fmt as FM, alsace as AL, capitole as CAP, capfront as CF, lit as LT, regular as RG, tramrail as TRL, poteaux as PT, objets as OB, balises as BL, motos as MT, garde as GR, pavecol as PVC
 import shapely, shapely.wkb, shapely.affinity, shapely.geometry as sg, mapbox_earcut as ec
 from scipy.ndimage import distance_transform_edt
 cv2.setNumThreads(1)
@@ -215,14 +215,14 @@ def foot_z(c):
 
 def dirt(c, r, zf):
     """低い塀の写真に、柱・人・影などが写り込んでいる割合（20 cm ごとの列の色が、全体の色から外れる割合）"""
-    n = max(4, int(c['len'] / .2)); A = []; w = []; zf = r['zg'] if zf is None else zf
+    n = max(4, int(c['len'] / .2)); A = []; w = []; zf = float(np.median(r['zg'])) if zf is None else zf
     for b in r['b']:
         im = cv2.imdecode(np.frombuffer(b['im'], np.uint8), 1); h = im.shape[0]; z = b['zt'] - (np.arange(h) + .5) / h * (b['zt'] - b['zb']); s = (z > zf + .15) & (z < c['z1'] - .32)
         if s.sum() > 2: w.append(s.sum() / b['D']); A.append(cv2.cvtColor(cv2.resize(im[s], (n, 4), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2LAB).astype(float).mean(0))
     if not A: return 1.
     L = np.average(A, 0, w); return float((np.linalg.norm((L - np.median(L, 0)) * [.8, 1.4, 1.4], axis=1) > 13).mean())
 
-SAKA = ((420, 172, 26, (.70, .57, .51)), (298, 579, 22, (.74, .68, .58)), (740, 106, 16, (.72, .50, .42)))     # 坂の壁の色 (x, y, 半径, 色): エスキロル = 桃色の花崗岩、キャピトル = 薄茶の石、サン・テティエンヌ = 桃色のれんが
+SAKA = ((420, 172, 26, (.53, .43, .395)), (339, 173, 7.5, (.62, .53, .45)), (298, 579, 22, (.70, .64, .55)), (740, 106, 16, (.70, .48, .39)))     # 坂の壁の色 (x, y, 半径, 色): エスキロル = 桃色の花崗岩、地下鉄の入口 = うすい桃色のコンクリート、キャピトル = 薄茶の石、サン・テティエンヌ = 桃色のれんが
 def ramps(B, C):
     """駐車場などへ下りる坂の壁（9 m 以内で別の擁壁と向かい合う、高さ 1.7 m 以上の擁壁）の番号 → 色（None = コンクリート）"""
     qy = lambda c: (B[c['b']]['rec'].get('attr') or {}); L = [k for k, b in enumerate(B) if (b['rec'].get('attr') or {}).get('quay')]; o = {}
@@ -231,15 +231,16 @@ def ramps(B, C):
     for i, c in enumerate(C):
         a = qy(c)
         if not a.get('quay') or a.get('water'): continue
-        z = foot_z(c)
+        z = foot_z(c); P, N = F.chart_points(c, np.array([c['len'] / 2]), np.array([(c['z0'] if z is None else z) + .5])); p = np.asarray(P).ravel()[:2]; k_ = next((k for x, y, r, k in SAKA if math.hypot(p[0] - x, p[1] - y) < r), None)
+        if k_ is not None: o[i] = k_; continue                                               # 色を手で決めた入口は、低い所も外がわも
         if z is None or c['z1'] - z < 1.7: continue
-        P, N = F.chart_points(c, np.array([c['len'] / 2]), np.array([z + .5])); p = np.asarray(P).ravel()[:2]; n = np.asarray(N).ravel()[:2]; n = n / (np.hypot(*n) + 1e-9); q = p + [E0, N0]; ray = sg.LineString([q + n * 1.2, q + n * 9])
-        if any(G[int(j)].intersects(ray) for j in T.query(ray)): o[i] = next((k for x, y, r, k in SAKA if math.hypot(p[0] - x, p[1] - y) < r), None)
+        n = np.asarray(N).ravel()[:2]; n = n / (np.hypot(*n) + 1e-9); q = p + [E0, N0]; ray = sg.LineString([q + n * 1.2, q + n * 9])
+        if any(G[int(j)].intersects(ray) for j in T.query(ray)): o[i] = None
     return o
 
 def cell_walls(X, Y, dens=(48., 28.)):
     """250 m の升目の壁 → タイルごとの (紙のリスト, 形)"""
-    B, W, C = FR.charts_of(X, Y); f = f'{FR.FD}/{X}_{Y}.pkl'; CF.cut(B, W); R = pickle.load(open(f, 'rb')) if os.path.exists(f) else {}; tiles = {}
+    B, W, C = FR.charts_of(X, Y); f = f'{FR.FD}/{X}_{Y}.pkl'; CF.cut(B, W); GR.trim(X, Y, B, W); R = pickle.load(open(f, 'rb')) if os.path.exists(f) else {}; tiles = {}
     q = [(i, r) for i, r in R.items() if r and 'b' in r][::7]; w = [i >= len(C) or abs(cv2.imdecode(np.frombuffer(r['b'][0]['im'], np.uint8), 1).shape[1] / r['b'][0]['D'] - C[i]['len']) > .15 for i, r in q]
     if sum(w) > 2: raise Stale(f'fac/{X}_{Y}.pkl: 壁の番号がずれている ({sum(w)}/{len(w)})。壁の写真を作り直す')          # 建物の一覧を変えた後に起きる
     sc = None
@@ -250,7 +251,7 @@ def cell_walls(X, Y, dens=(48., 28.)):
     fine = lambda r: bool(r) and 'b' in r and r['miss'] < .25 and r['q'] > .55                       # 写真がはっきり合っている低い壁は、写真のまま使う
     good = lambda i, c: fine(R.get(i)) and R[i]['miss'] < .12 and dirt(c, R[i], foot_z(c)) < .15       # 胸壁の写真は、柱・人・こげた影が写り込んでいない物だけ
     LQ = {i for i, c in enumerate(C) if (lowq(B[c['b']], [W[k] for k in c['walls']]) or (B[c['b']]['rec'].get('attr') or {}).get('quay') and (lambda z: z is not None and c['z1'] - z < 1.7)(foot_z(c))) and not good(i, c)}
-    RP = {i: k for i, k in ramps(B, C).items() if i not in LQ and not (R.get(i) and 'b' in R[i] and (fine(R[i]) or R[i]['miss'] < .12 and R[i]['q'] > .35))}; qy = lambda i: bool((B[C[i]['b']]['rec'].get('attr') or {}).get('quay'))      # 坂の壁で、よい写真のない物
+    RP = ramps(B, C); LQ -= {i for i, k in RP.items() if k is not None}; RP = {i: k for i, k in RP.items() if k is not None or i not in LQ and not (R.get(i) and 'b' in R[i] and (fine(R[i]) or R[i]['miss'] < .12 and R[i]['q'] > .35))}; qy = lambda i: bool((B[C[i]['b']]['rec'].get('attr') or {}).get('quay'))      # 坂の壁で、よい写真のない物
     for i in LQ:
         for k in C[i]['walls']: W[k]['lq'] = True
     for i, v in RP.items():
@@ -634,7 +635,7 @@ def top_tex(t, B):
     if g is None: return r
     g = undark(g, t, pc)
     # 屋根は建物の外形の中だけ。その外は、影と車を消した地面
-    k2 = cv2.dilate(f, np.ones((3, 3), np.uint8))[c:c + TOP, c:c + TOP].astype(np.float32); k2 = cv2.GaussianBlur(k2, (0, 0), .7)[..., None]; g = grade(g, road_tile(t), asphalt(t)); g = edges(g, t); g = ZB.paint(g, t[0] * TS, (t[1] + 1) * TS); g = kerb_clean(np.clip(g, 0, 255).astype(np.uint8), t); g = TRL.clean(g, np.array([t[0] * TS, t[1] * TS], float), TS); g = CAP.paint(AL.paint(np.clip(g, 0, 255).astype(np.uint8), t[0] * TS, (t[1] + 1) * TS, TS / TOP), t[0] * TS, (t[1] + 1) * TS, TS / TOP); return (r * k2 + g * (1 - k2)).astype(np.uint8)
+    k2 = cv2.dilate(f, np.ones((3, 3), np.uint8))[c:c + TOP, c:c + TOP].astype(np.float32); k2 = cv2.GaussianBlur(k2, (0, 0), .7)[..., None]; g = PVC.paint(grade(g, road_tile(t), asphalt(t)), t); g = edges(g, t); g = ZB.paint(g, t[0] * TS, (t[1] + 1) * TS); g = kerb_clean(np.clip(g, 0, 255).astype(np.uint8), t); g = TRL.clean(g, np.array([t[0] * TS, t[1] * TS], float), TS); g = CAP.paint(AL.paint(np.clip(g, 0, 255).astype(np.uint8), t[0] * TS, (t[1] + 1) * TS, TS / TOP), t[0] * TS, (t[1] + 1) * TS, TS / TOP); return (r * k2 + g * (1 - k2)).astype(np.uint8)
 
 def kerb_clean(g, t):
     """写真の縁石の白い帯が、立体の縁石のわきに二重に見えるのを消す。線にそって 2 m 以上続く明るい帯だけを、すぐ外側の路面で置きかえる（横断歩道のしまと、車道に書いた文字 = 線にそって明暗がくり返す物は残す）"""
@@ -821,10 +822,10 @@ def stack(S, p=16):
 
 def write_cell(a):
     """1 升（250 m）を書き出す。書式は fmt.py"""
-    X, Y, out, q = a; t0 = time.time(); os.makedirs(out, exist_ok=True); tl, B, W, C = cell_walls(X, Y); st = []; I0, J0 = int((X - E0) // TS), int((Y - N0) // TS); TT = {}; low = []; enc = lambda im, ext, *o: cv2.imencode(ext, im, list(o))[1].tobytes()
+    X, Y, out, q = a; t0 = time.time(); os.makedirs(out, exist_ok=True); PVC.ensure(X, Y); GR.ensure(X, Y); tl, B, W, C = cell_walls(X, Y); st = []; I0, J0 = int((X - E0) // TS), int((Y - N0) // TS); TT = {}; low = []; enc = lambda im, ext, *o: cv2.imencode(ext, im, list(o))[1].tobytes()
     for i in (I0, I0 + 1):
         for j in (J0, J0 + 1):
-            t = (i, j); d = tl.get(t) or dict(sheets=[], w=[], g=Geo()); x0, y0 = i * TS + E0, j * TS + N0; ft = foot_mask(x0 - 8, y0 - 8, x0 + TS + 8, y0 + TS + 8, .5, [b for b in B if b['rec']['key'][2] != 'f' and not b.get('hit')]); ter, z, un, we, kb, mk = terrain(t, ft); un = cv2.erode(un.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0; dk, wa, gd = civil(t, d['g']); J = dict(d=dk, wa=wa, gd=gd, v=2, o=[i * TS, j * TS], sh=len(d['sheets']), w=d['w'], g=d['g'].out(dict(p=3, u=2, k=1)), r=roofs(t, [b for b in B if not b.get('hit')], W), e=eaves(t, B, W), t=ter, tr=trees(t), pr=props(t), c=[FM.enc(c) for c in outlines(t, [b for b in B if not b.get('hit')])]); sv, rh = aux_map(x0, y0, x0 + TS, y0 + TS); J['h'] = dict(n=126, d=M.delta(C100(z).reshape(-1, 1)))
+            t = (i, j); d = tl.get(t) or dict(sheets=[], w=[], g=Geo()); x0, y0 = i * TS + E0, j * TS + N0; ft = foot_mask(x0 - 8, y0 - 8, x0 + TS + 8, y0 + TS + 8, .5, [b for b in B if b['rec']['key'][2] != 'f' and not b.get('hit')]); ter, z, un, we, kb, mk = terrain(t, ft); un = cv2.erode(un.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0; dk, wa, gd = civil(t, d['g']); GR.draw(d['g'], t, TS, railk, code555); J = dict(d=dk, wa=wa, gd=gd, v=2, o=[i * TS, j * TS], sh=len(d['sheets']), w=d['w'], g=d['g'].out(dict(p=3, u=2, k=1)), r=roofs(t, [b for b in B if not b.get('hit')], W), e=eaves(t, B, W), t=ter, tr=trees(t), pr=props(t), c=[FM.enc(c) for c in outlines(t, [b for b in B if not b.get('hit')])]); sv, rh = aux_map(x0, y0, x0 + TS, y0 + TS); J['h'] = dict(n=126, d=M.delta(C100(z).reshape(-1, 1)))
             J['kb'] = [FM.enc(M.delta(k)) for k in kb]; J.update(dict(mk=mk) if mk else {}); J.update(dict(L=d['wl']) if any(d.get('wl') or ()) else {}); J = FM.shorten(J); mt = mat_tile(t)
             if mt is not None: J['M'] = base64.b64encode(enc(mt, '.png', cv2.IMWRITE_PNG_COMPRESSION, 9)).decode()
             J['A'] = base64.b64encode(enc(np.dstack([np.clip(rh * 5, 0, 255), ((un * 128 + we * 64)[:125, :125][::-1]).astype(np.float32) + surf(t) * 8., np.clip(sv * 255, 0, 255)]).astype(np.uint8), '.png', cv2.IMWRITE_PNG_COMPRESSION, 9)).decode()
