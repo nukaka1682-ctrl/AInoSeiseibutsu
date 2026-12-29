@@ -102,7 +102,7 @@ def step(tag, X, Y, out):
     if not ok: open(f'{LG}/fail.txt', 'a').write(f'{tag} {X} {Y} {c}\n')
     return ok, round(t)
 
-FIRST = (('fences', 'fen', 'pkl', 4), ('fenveto', 'fveto', 'json', 3), ('rails', 'rail', 'pkl', 3), ('fengone', 'fgone', 'json', 3), ('poles', 'pole', 'json', 2), ('signals', 'signal', 'json', 2), ('lanterns', 'lant', 'json', 2), ('signdet', 'sdet', 'json', 2), ('signs', 'sign', 'pkl', 1), ('kerbs', 'kerb', 'json', 1), ('posts', 'post', 'json', 1), ('things sweep', 'thing/raw', 'json', 1), ('things zoom', 'thing/raw2', 'json', 1), ('beds', 'bed', 'json', 1))   # 段, 置き場所, 種類, となり何升ぶんまで先に要るか
+FIRST = (('fences', 'fen', 'pkl', 4), ('fenveto', 'fveto', 'json', 3), ('rails', 'rail', 'pkl', 3), ('fengone', 'fgone', 'json', 3), ('poles', 'pole', 'json', 2), ('signals', 'signal', 'json', 2), ('lanterns', 'lant', 'json', 2), ('signdet', 'sdet', 'json', 2), ('signs', 'sign', 'pkl', 1), ('kerbs', 'kerb', 'json', 1), ('posts', 'post', 'json', 1), ('bornes', 'borne', 'json', 1), ('things sweep', 'thing/raw', 'json', 1), ('things zoom', 'thing/raw2', 'json', 1), ('beds', 'bed', 'json', 1))   # 段, 置き場所, 種類, となり何升ぶんまで先に要るか
 if os.environ.get('NOPOSE'): FIRST = (('fences', 'fen', 'pkl', 2), ('poles', 'pole', 'json', 1), ('kerbs', 'kerb', 'json', 1))                    # 360° 写真のない外がわ: 点群と台帳だけの段
 def first(n, L, r=9999, steps=FIRST, seat=None, give=None):
     """となりの升目からも読まれるので、先に作っておく段: 塀と柵（と、まちがいの塀を外す段、透ける柵を見分ける段、もう無い塀を外す段）、写真で見つける柱、信号機、壁の街灯、標識、縁石、車止め、街の小物、新しい花壇と若い木。

@@ -9,7 +9,7 @@ from multiprocessing import Pool
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
 import panolib as PL, facades as F, facades_run as FR, sun, tone as T, fetch_ortho as FO, festival as FS
-import pack as PK, quiet as QT, lanes as LN, stale as ST, mend as MD, even as EVN
+import pack as PK, quiet as QT, lanes as LN, stale as ST, mend as MD, even as EVN, near as NRR
 cv2.setNumThreads(1)
 GD = os.environ.get('GOUT') or OUT + '/gnd'; NEAR = bool(int(os.environ.get('GNEAR', '1'))); RL = .25; NH = 4096; RH = 250 / NH; MG = 16; N = int((250 + 2 * MG) / RL); GH = int(round(MG / RH)); NF = NH + 2 * GH
 BG = np.ones(20, np.float32); BG[[0, 1]] = 0; BG[9] = .1; BG[3] = .7                        # 地面でない度合い
@@ -85,7 +85,7 @@ def one_low(i):
     full = np.full((PL.SEG_W // 2, PL.SEG_W), 13, np.uint8); full[PL.SEG_Y0:PL.SEG_Y0 + PL.SEG_H] = sg; bg = BG.copy(); bg[[2, 3]] = .50 if X else .32; b = np.maximum(bg[full],        # 赤い歩道は、写真の見分けで「壁」とまちがわれやすい。建物の形からは地面と分かるので、弱めて使う
         cv2.dilate(PL.self_mask(P['kind'][i], m=img.meta(pid)), np.ones((9, 9), np.uint8))); b = cv2.dilate((b * 255).astype(np.uint8), np.ones((5, 5), np.uint8)); lb = ipm(C, R, full, x0, y1, n, n, RL, z, 6, cv2.INTER_NEAREST); bad = ipm(C, R, b, x0, y1, n, n, RL, z, 6).astype(np.float32) / 255
     gx = x0 + (np.arange(n) + .5) * RL; gy = y1 - (np.arange(n) + .5) * RL; XX, YY = np.meshgrid(gx, gy); r = np.hypot(XX - C[0], YY - C[1]); s = 2; Q = np.stack([XX[::s, ::s], YY[::s, ::s], z(XX[::s, ::s], YY[::s, ::s]) + .1], -1).reshape(-1, 3); vis = ~sc.blocked(Q, np.broadcast_to(C, Q.shape), eps=.05); vis = cv2.resize(vis.reshape(XX[::s, ::s].shape).astype(np.float32), (n, n), interpolation=cv2.INTER_LINEAR)
-    ok = (r < rad) * vis * np.clip(1.25 - bad * 1.6, 0, 1); ok[ok < .4] = 0; bn = ST.burnt(a); ok[bn] *= .6; bw = ((lb == 2) | (lb == 3)) & (vis > .5); lb = np.where(bw, 1, lb).astype(lb.dtype); sh = None; t = G['img'].meta(pid)['t']; q = shade_at(utc(t, P['kind'][i])) if (X or NEAR) and 'S' in G else None; own = None
+    ok = (r < rad) * vis * np.clip(1.25 - bad * 1.6, 0, 1); ok[ok < .4] = 0; ok[NRR.streaks(C, G['TH'], x0, y1, n, RL, rad, h) > 0] = 0; bn = ST.burnt(a); ok[bn] *= .6; bw = ((lb == 2) | (lb == 3)) & (vis > .5); lb = np.where(bw, 1, lb).astype(lb.dtype); sh = None; t = G['img'].meta(pid)['t']; q = shade_at(utc(t, P['kind'][i])) if (X or NEAR) and 'S' in G else None; own = None
     if q is not None:
         cr = lambda a: cv2.warpAffine(a, np.float32([[1, 0, -round((x0 - (G['X'] - MG - E0)) / RL)], [0, 1, -round(((G['Y'] + 250 + MG - N0) - y1) / RL)]]), (n, n), flags=0, borderValue=0).astype(np.float16); sh = (cr(q[0]), cr(q[1])); own = own_shadow(C, R, XX, YY, q[2], q[3]); ok[own] = 0 if X else ok[own]
     return dict(i=i, k=str(P['kind'][i]), x0=x0, y1=y1, n=n, a=a, bw=bw.astype(np.float16), ok=ok.astype(np.float16), r=r.astype(np.float16), C=C, lb=lb, rad=rad, X=X, sh=sh, t=t[:13], own=own, burn=bn, s=s_, sp=pose_prior(pid, X, s_))
@@ -116,7 +116,7 @@ def unshade(v, rho):
     dt, db = v['sh'][0].astype(np.float32), v['sh'][1].astype(np.float32); ok = v['ok'].astype(np.float32); L = v['L']; Y_ = L.mean(-1); lit = ok * (dt < -.8); shd = ok * (dt > .8); A, wA = nblur(L, lit, 2 / RL); Sh, wS = nblur(L, shd, 2 / RL); rm = float(rho.mean()); AY, SY = A.mean(-1), Sh.mean(-1); my = float(np.median(Y_[lit > .5])) if (lit > .5).sum() > 60 else float(np.median(Y_[shd > .5])) + rm if (shd > .5).sum() > 60 else float(np.median(Y_)); SY = np.where(wS > .03, SY, AY - rm); AY = np.where(wA > .03, AY, np.where(wS > .03, SY + rm, my)); gap = np.maximum(AY - SY, .25); al = np.clip((AY - Y_) / gap, 0, 1); hard = np.clip(dt / .7 + .5, 0, 1); band = np.clip(1.8 - np.abs(dt), 0, 1); veg = np.clip((dt - np.maximum(db, 0)) / .5, 0, 1) * (dt > -.3); u = np.maximum(band, veg); m = hard * (1 - u) + al * u; m = np.where(dt < -2., 0, m); v.update(m=m, u=u, hard=hard, AY=AY, gap=gap, rho=rho, dt=dt); v['L'] = L + m[..., None] * rho; v['ok'] = (ok * (1 - .25 * band)).astype(np.float16)
 
 def init(X, Y):
-    B, W, C = FR.charts_of(X, Y); G.update(P=F.poses(), z=dtm(X, Y), sc=F.Scene(B, X, Y, m=30), img=F.Images(nsd=6, nhd=2), X=X, Y=Y); P = G['P']; M = PL.panos(); c = P['C']; k = np.nonzero((np.abs(c[:, 0] + E0 - X - 125) < 185) & (np.abs(c[:, 1] + N0 - Y - 125) < 185) & (P['kind'] != 'X') & P['use'])[0]; h = c[k, 2] - G['z'](c[k, 0][None], c[k, 1][None])[0] if len(k) else np.zeros(0); col = np.array([str(M['M'][M['idx'][P['ids'][i]]]['col']) for i in k]); G['h'] = {i: float(np.clip(np.median(h[col == col[j]]), 1.4, 2.6)) for j, i in enumerate(k)}; slim()
+    B, W, C = FR.charts_of(X, Y); G.update(P=F.poses(), z=dtm(X, Y), TH=NRR.things(X, Y), sc=F.Scene(B, X, Y, m=30), img=F.Images(nsd=6, nhd=2), X=X, Y=Y); P = G['P']; M = PL.panos(); c = P['C']; k = np.nonzero((np.abs(c[:, 0] + E0 - X - 125) < 185) & (np.abs(c[:, 1] + N0 - Y - 125) < 185) & (P['kind'] != 'X') & P['use'])[0]; h = c[k, 2] - G['z'](c[k, 0][None], c[k, 1][None])[0] if len(k) else np.zeros(0); col = np.array([str(M['M'][M['idx'][P['ids'][i]]]['col']) for i in k]); G['h'] = {i: float(np.clip(np.median(h[col == col[j]]), 1.4, 2.6)) for j, i in enumerate(k)}; slim()
 
 def ground_img(pid):
     """地面用の写真: 手元に大きい写真があれば縮めて読む。なければ小さい写真"""

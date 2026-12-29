@@ -21,7 +21,7 @@ def tint(c, m=.014, a=.10):
     """色みの直し c を小さく抑える。日かげの青みの向きだけは、大きめに直してよい（赤い舗装や緑の車線の色は変えない）"""
     k = (c * AX).sum(-1, keepdims=True); r = c - k * AX; return a * np.tanh(k / a) * AX + m * np.tanh(r / m)
 
-def things(X, Y, m=24):
+def things(X, Y, m=24, only=None):
     """道に立っている細い物（車止め・柱・木の幹）: [(x, y, 高さ, 太さの半分)…]（local）"""
     import signals as SG; O = []; b = (X - E0 - m, Y - N0 - m, X - E0 + 250 + m, Y - N0 + 250 + m)
     for a in (-250, 0, 250):
@@ -29,16 +29,25 @@ def things(X, Y, m=24):
             k = f'{X + a}_{Y + c}.json'
             for d, f in (('post', lambda q: (q['x'], q['y'], max(q.get('h') or .9, .5), .06)), ('pole', lambda q: (q['x'], q['y'], q.get('H') or q.get('h') or 4., .08)), ('signal', lambda q: (q['x'], q['y'], q.get('H') or 3.6, .09)), ('tree', lambda q: (q[1] - E0, q[2] - N0, 6., q[5] / 200) if q[0] < 7 else None)):
                 p = f'{OUT}/{d}/{k}'
-                if not os.path.exists(p): continue
+                if only and d not in only or not os.path.exists(p): continue
                 for q in (SG.load(X + a, Y + c) if d == 'signal' else json.load(open(p))):
                     v = f(q)
                     if v and b[0] < v[0] < b[2] and b[1] < v[1] < b[3]: O.append(v)
             p = f'{OUT}/sign/{X + a}_{Y + c}.pkl'                                             # 標識の柱
-            if os.path.exists(p):
+            if os.path.exists(p) and (not only or 'sign' in only):
                 import pickle
                 for q in pickle.load(open(p, 'rb')):
                     x, y = float(q.get('px', q['x'])), float(q.get('py', q['y']))
                     if b[0] < x < b[2] and b[1] < y < b[3]: O.append((x, y, float(q.get('z1') or 2.6), .06))
+            p = f'{OUT}/thing/{k}'                                                            # ごみ箱・石の車止め・配電箱・植木鉢など（写真で見つけた物）
+            if os.path.exists(p) and not only:
+                for q in json.load(open(p)):
+                    x, y, h_, w_ = q[3] - E0, q[4] - N0, float(q[6]), float(q[7])
+                    if q[0] in 'swbceqymkpug' and q[1] > .3 and b[0] < x < b[2] and b[1] < y < b[3]: O.append((x, y, min(max(h_, .5), 2.6), min(max(.42 * w_, .15), .8)))
+            p = f'{OUT}/borne/{k}'                                                            # 太い車止め（bornes.py）
+            if os.path.exists(p) and not only:
+                for q in json.load(open(p)):
+                    if q[7] >= .45 and b[0] < q[0] < b[2] and b[1] < q[1] < b[3]: O.append((q[0], q[1], .7 if q[6] == 'c' else .95, .16 if q[6] == 'c' else .07))
     return np.float32(O).reshape(-1, 4)
 
 def streaks(C, T, x0, y1, n, res, rad, h):

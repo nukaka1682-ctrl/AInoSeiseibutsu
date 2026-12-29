@@ -52,14 +52,17 @@ def lines(p):
     for m in (cv2.morphologyEx(g, cv2.MORPH_CLOSE, k) - g, g - cv2.morphologyEx(g, cv2.MORPH_OPEN, k)): n = cv2.blur(m, (81, 41), borderType=cv2.BORDER_REFLECT) * 1.2 + .035; m = np.minimum(m / n, 2.6).astype(np.float32); R.append((m, cv2.dilate(m, np.ones((3, 3), np.uint8))))
     return R
 
-def cell(X, Y, dbg=None):
+STD = (LS, PC, PR, OF, TH)
+def cell(X, Y, dbg=None, tp=None, seeds=None):
+    """tp: 型を変える時の (長さの種類, 列, 行, 縁石からの距離, はっきり合うとみなす点数)。seeds: この点の 40 m 以内の縁石だけを調べる"""
+    LS, PC, PR, OF, TH = tp or STD
     import facades_run as FR, kerbs as KB
     B = FR.charts_of(X, Y)[0]; V = votes.Votes(X, Y, B, m=12, n=4)
     if not V.on: return []
     C = np.array(V.C); T = []; J = {}
     for q in KB.lines(X, Y):
         d = np.r_[0, np.cumsum(np.hypot(*np.diff(q[:, :2], axis=0).T))]
-        if d[-1] < 1.6: continue
+        if d[-1] < 1.6 or seeds is not None and min(math.hypot(*(a - b)) for a in q[::max(1, len(q) // 40), :2] for b in seeds) > 40: continue
         s = np.arange(0, d[-1], S); f = lambda a: np.interp(s, d, a); p = np.c_[f(q[:, 0]), f(q[:, 1])]; z = f(q[:, 3]); e = np.gradient(cv2.blur(p, (1, 25), borderType=cv2.BORDER_REPLICATE), axis=0); e /= np.maximum(np.hypot(*e.T), 1e-9)[:, None]; n = np.c_[-e[:, 1], e[:, 0]]; k = len(T); T.append(dict(p=p, z=z, n=n, A=np.zeros((len(OF), len(LS), len(s)), np.float32), W=np.zeros(len(s), np.float32), N=np.zeros((len(OF), len(LS), len(s)), np.uint8), H=np.zeros((len(OF), len(LS), len(s)), np.float32), D=np.zeros((len(OF), len(LS), len(s)), np.float32), M=np.zeros((len(OF), len(LS), len(s)), np.float32)))
         g = np.arange(0, len(s), 10); v = C[:, None, :2] - p[None, g]; r = np.hypot(v[..., 0], v[..., 1]); ok = (r > 1.7) & (r < 9.) & (np.abs((v * n[None, g]).sum(-1)) / np.maximum(r, .1) > .30) & (np.abs(p[None, g, 0] + E0 - X - 125) < 137) & (np.abs(p[None, g, 1] + N0 - Y - 125) < 137)
         for j in np.flatnonzero(ok.sum(1) > 7): J.setdefault(int(j), []).append((k, ok[j]))
@@ -91,9 +94,10 @@ def cell(X, Y, dbg=None):
     for ps in range(4):
         for e in out:
             if e.get('ok') or not far(e): continue
-            if ps == 0: g = e['m'] >= TH and e['l'] < 3 or e['s'] >= .9
+            if tp: g = ps == 0 and e['m'] >= TH and e['s'] >= .55
+            elif ps == 0: g = e['m'] >= TH and e['l'] < 3 or e['s'] >= .9
             else: g = (e['m'] > .85 or e['s'] > .5) and any(min(math.hypot(*(p - q)) for p in (e['a'], e['b']) for q in (u['a'], u['b'])) < .45 and u['k'] == e['k'] for _, _, u in used)
-            if g: e['ok'] = 1; used.append(((e['a'] + e['b']) / 2, LS[e['l']] * .75, e))
+            if g: e['ok'] = 1; used.append(((e['a'] + e['b']) / 2, LS[e['l']] * (1.3 if tp else .75), e))
     return [[round(float(v), 2) for v in (*e['a'], *e['b'], e['z0'], e['z1'], e['h'], e['s'], e['m'], e['pol'], e['n'])] for _, _, e in used if inn(e)]
 
 def load_all(X, Y):
