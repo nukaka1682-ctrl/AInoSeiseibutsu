@@ -39,7 +39,8 @@ IGN = ['BDTOPO_V3:' + k for k in ('batiment', 'troncon_de_route', 'surface_hydro
 CITY = ['arbres-urbains', 'points-lumineux', 'stationnement-sur-voierie', 'aires-pietonnes', 'zones-de-rencontre', 'zones-30', 'controle-dacces', 'fontaines-a-boire', 'sanisettes', 'horodateurs',
     'stationnement-velo', 'stationnement-des-deux-roues-motorises', 'emplacements-trottinettes', 'velotoulouse-localisation-et-caracteristique-des-stations', 'arret_physique', 'amenagements_cyclables',
     'terrasses-autorisees-ville-de-toulouse', 'aires-de-jeux', 'filaire-de-voirie', 'vo_acc_obstacles_lineaires', 'vo_acc_gauche_niveau_accessibilite', 'vo_acc_droite_niveau_accessibilite', 'vo_acc_retrecissement',
-    'canopee', 'altimetrie-des-voies', 'carrefours-feux-sonores', 'pmr', 'parcs-de-stationnement', 'aires-et-poches-de-stationnement', 'stations-de-tramway', 'equipements-des-canaux-a-toulouse', 'base-adresse-locale', 'chantiers-en-cours', 'jardins-partages', 'caniparcs']
+    'canopee', 'altimetrie-des-voies', 'carrefours-feux-sonores', 'pmr', 'parcs-de-stationnement', 'aires-et-poches-de-stationnement', 'stations-de-tramway', 'equipements-des-canaux-a-toulouse', 'base-adresse-locale', 'chantiers-en-cours', 'jardins-partages', 'caniparcs',
+    'points-dapport-volontaire-dechets-et-moyens-techniques']
 def city(ds):
     out = f'{V}/city_{ds}.json'
     if os.path.exists(out): return ds, 'cached'

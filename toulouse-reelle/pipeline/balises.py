@@ -289,6 +289,24 @@ def rock(J):
     def f(x, y): d = np.hypot(A[:, 0] - x, A[:, 1] - y); k = d < 40; return [round(float(v), 2) for v in np.median(A[k, 2:], 0)] if k.sum() > 1 else [.92, .88, .92, 1.15, 1.17, 1.12]
     return f
 
+CRAYON = [((205, 45, 38), -25, 24, .78), ((238, 184, 26), 34, 78, 1.05), ((22, 138, 108), 135, 189, .60), ((28, 108, 188), 189, 245, .70)]      # 赤・黄・緑・青（色、色相の範囲、地面とくらべた明るさの下限: 暗い緑の杭は、ふつうの杭）
+def crayons(X, Y, o):
+    """学校の前の、色えんぴつの色の杭: まわり 14 m に、はっきりした色の杭が 3 本・2 色以上あれば、うすくしか写っていない杭も色を決める"""
+    import posts as PS, colorsys
+    from scipy.spatial import cKDTree
+    L = PS.load_all(X, Y)
+    if len(L) < 3 or not o: return o
+    A = np.float64([(q['x'] + E0, q['y'] + N0) for q in L]); c = np.float64([q['rgb'] for q in L]); mx = c.max(1); sat = (mx - c.min(1)) / np.maximum(mx, 1e-6); hue = np.array([colorsys.rgb_to_hsv(*(v / max(v.max(), 1e-6)))[0] * 360 for v in c]); kind = np.full(len(L), -1)
+    for k, (_, a, b, lo) in enumerate(CRAYON): kind[((hue >= a) & (hue < b) | (hue - 360 >= a) & (hue - 360 < b)) & (sat > .24) & (mx > lo) & (mx < 2.3)] = k
+    st = np.flatnonzero((kind >= 0) & (sat >= .48)); T = cKDTree(A)
+    if len(st) < 3: return o
+    S = cKDTree(A[st]); r = []
+    for q in o:
+        d, i = T.query(q[:2]); n = st[S.query_ball_point(q[:2], 14.)] if d < .5 and kind[i] >= 0 else []
+        if len(n) >= 3 and len(set(kind[n])) >= 2 and (kind[n] < 2).any(): v = [int(round(w / 255 * 31)) for w in CRAYON[kind[i]][0]]; q = [*q[:4], 100 + (v[0] << 10 | v[1] << 5 | v[2])]
+        r.append(q)
+    return r
+
 def apply(X, Y, J):
     """車止めから、車止めでない物をのぞき、種類（1 頭の白い杭、2 細い杭）を付け、足だけ見つかっていた柵を足す"""
     R = get(X, Y, J); o = []; rk = rock(J); I = list(J.get('item', [])); ga = set(R.get('ga', []))
@@ -303,7 +321,7 @@ def apply(X, Y, J):
         q = J['item'][S[i]]
         if S[i] not in gone: gone.add(S[i]); o.append([*q[1:4], *med(*q[1:3])] + ([{'w': 1, 't': 2}[k]] if k in 'wt' else []))
     add = [[*q[:3], *med(*q[:2])] + ([{'w': 1, 't': 2}[q[3]]] if q[3] in 'wt' else []) for q in R.get('new', []) if q[3] in 'bwt'] + [[*q[:3], .85, 5.] for q in R.get('new', []) if q[3] == 'j']; o += add; I += [['borne2', *q[:3], 0, *rk(*q[:2])] for q in R.get('new', []) if q[3] == 'c']
-    return {**J, 'item': [q for i, q in enumerate(I) if i not in gone], 'post': o, 'barr': [b for i, b in enumerate(J.get('barr', [])) if i not in R.get('gb', [])] + R['barr']}
+    return {**J, 'item': [q for i, q in enumerate(I) if i not in gone], 'post': crayons(X, Y, o), 'barr': [b for i, b in enumerate(J.get('barr', [])) if i not in R.get('gb', [])] + R['barr']}
 
 if __name__ == '__main__' and sys.argv[1] == 'run':
     from multiprocessing import Pool

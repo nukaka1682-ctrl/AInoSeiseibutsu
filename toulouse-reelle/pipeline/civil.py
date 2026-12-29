@@ -7,7 +7,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
 import shapely, shapely.geometry as sg, shapely.affinity
 from shapely.strtree import STRtree
-from scipy.ndimage import distance_transform_edt
+from scipy.ndimage import distance_transform_edt, uniform_filter1d, binary_opening
 CD = OUT + '/' + os.environ.get('CIV', 'civ'); O = np.array([E0, N0])
 
 def vec(name):
@@ -220,6 +220,87 @@ def refine(w):
         Q.append(m)
     Q = np.array(Q + [B[-1]]); L2 = np.hypot(*np.diff(Q, axis=0).T).sum(); return dict(w, P=Q, s=float(L2), t=w['t'] * L2 / max(L[-1], 1e-6)) if sg.LineString(Q).is_simple else w
 
+def corners(P, A, B):
+    """区間ごとにずらした線（始点 A、終点 B）→ 角 = 隣りあう線の交点"""
+    Q = [A[0]]
+    for i in range(len(A) - 1):
+        u, v = B[i] - A[i], B[i + 1] - A[i + 1]; t = u[0] * v[1] - u[1] * v[0]; m = (B[i] + A[i + 1]) / 2
+        if abs(t) > .15 * max(np.hypot(*u) * np.hypot(*v), 1e-9): k = A[i + 1] - A[i]; x = A[i] + u * (k[0] * v[1] - k[1] * v[0]) / t; m = x if np.hypot(*(x - P[i + 1])) < 2.6 else m
+        Q.append(m)
+    return np.array(Q + [B[-1]])
+
+def parapets(w, A, others=(), spurs=None):
+    """胸壁・手すりの点（上の段の地面より 0.3〜1.4 m 高い、細い帯）に壁の線を合わせ、帯が線の先まで続いていれば、そこまで延ばす。A: 点群 (n, 4)（原点からの x, y, z と種類）。spurs に、角の先へまっすぐ続く胸壁も足す"""
+    P = np.asarray(w['P'], float); n = len(P) - 1; d = np.diff(P, axis=0); l = np.hypot(*d.T); L = np.r_[0, np.cumsum(l)]; e = d / np.maximum(l, 1e-9)[:, None]; nn = np.c_[-e[:, 1], e[:, 0]]; of = np.full(n, np.nan); near = lambda p, q, m: A[(A[:, 0] > min(p[0], q[0]) - m) & (A[:, 0] < max(p[0], q[0]) + m) & (A[:, 1] > min(p[1], q[1]) - m) & (A[:, 1] < max(p[1], q[1]) + m)]
+    for i in range(n):
+        if l[i] < 1.5: continue
+        r = near(P[i], P[i + 1], 2.); u, v = (r[:, :2] - P[i]) @ e[i], (r[:, :2] - P[i]) @ nn[i]; a, b = prof(w, L[i] + np.clip(u, 0, l[i])); h = r[:, 2] - a; m0 = (u > .15) & (u < l[i] - .15) & (np.abs(v) < 1.9)
+        for face in (0, 1):                                                  # 1: 手すりの点が足りない時は、下の段から見えている壁の面の点も使う
+            m = m0 & (h < 1.4) & ((h > .3) if not face else (r[:, 3] != 2) & (r[:, 2] > b + .35) & (a - b > .6)); U, V = u[m], v[m]; gr = np.isin(r[m, 3], (3, 4, 5))
+            if len(V) < 6: continue
+            t = np.arange(-1.9, 1.91, .05); c = np.convolve([(np.abs(V - x) < .2).sum() for x in t], np.ones(3) / 3, 'same'); k = [j for j in range(1, len(t) - 1) if c[j] >= c[j - 1] and c[j] >= c[j + 1] and c[j] >= .5 * c.max()]; x = t[min(k, key=lambda j: abs(t[j] - TH / 2))] if k else t[int(c.argmax())]; g = np.abs(V - x) < .25
+            if g.sum() >= (1.6 if face else 2.2) * l[i] and g.mean() > .35 and len(np.unique((U[g] * 2).astype(int))) > .5 * math.ceil(l[i] * 2) and gr[g].mean() < .6: of[i] = float(np.median(V[g])) - (.05 if face else TH / 2); break
+        if abs(np.nan_to_num(of[i])) > .3:                                   # 動かした後も、上の段の地面は左に、下の段の地面は右にあること
+            q = r[r[:, 3] == 2]; u, v = (q[:, :2] - P[i]) @ e[i], (q[:, :2] - P[i]) @ nn[i]; m = (u > .15) & (u < l[i] - .15) & (np.abs(v) < 2.); u, v, z = u[m], v[m], q[m, 2]; a, b = prof(w, L[i] + u); st = a - b; k = st > .35; hi = z - b > .5 * st; bad = lambda o: int((k & (v > o + TH + .05) & ~hi).sum() + (k & (v < o - .05) & hi).sum())
+            if bad(of[i]) > bad(0.) + max(3, .04 * k.sum()): of[i] = np.nan
+    ok = np.isfinite(of); mv = np.where(np.abs(np.nan_to_num(of)) > .3, np.nan_to_num(of), 0.)
+    for i in range(n):                                                       # 測れない短い区間は、ほぼまっすぐ続く隣と同じだけ動かす
+        if not ok[i]: k = [mv[j] for j in (i - 1, i + 1) if 0 <= j < n and ok[j] and e[i] @ e[j] > .9]; mv[i] = np.mean(k) if k else 0.
+    if np.any(mv): Q = corners(P, P[:-1] + nn * mv[:, None], P[1:] + nn * mv[:, None]); w = dict(w, P=Q, s=float(np.hypot(*np.diff(Q, axis=0).T).sum())) if sg.LineString(Q).is_simple else w; w['t'] = w['t'] * w['s'] / max(L[-1], 1e-6)
+    def go(p, u, nl, turn=0):
+        """端 p から向き u へ、帯をたどる: [(先への長さ, 横ずれ, 上の段, 下の段)]"""
+        r = near(p, p + u * 26, 2.2); a, v, z, c = (r[:, :2] - p) @ u, (r[:, :2] - p) @ nl, r[:, 2], r[:, 3]; vt, R, miss, zz = TH / 2, [], 0, (np.nan, np.nan)
+        for s in np.arange(0, 25, .5):
+            if others and any(o.distance(sg.Point(p + u * (s + .25))) < .7 for o in others): break
+            m = (a >= s - .25) & (a < s + .75) & (c == 2); q = [z[m & (v > vt + .35) & (v < vt + 1.7)], z[m & (v < vt - .35) & (v > vt - 1.7)]]; zz = tuple(float(np.median(b)) if len(b) > 2 else y for b, y in zip(q, zz)); b = np.nanmax(zz) if np.isfinite(zz).any() else np.nan
+            if turn == 0 and np.isfinite(zz).all() and zz[0] < zz[1] - .12 or turn and len(R) > 3 and np.isfinite(zz).all() and (zz[0] - zz[1]) * np.median([q[2] - q[3] for q in R]) < 0 and abs(zz[0] - zz[1]) > .12: break      # 上と下が入れかわる所で終わる
+            m = (a >= s) & (a < s + .5); h = z - b; k = m & (h > .25) & (h < 1.5) & (np.abs(v - vt) < .3); o = m & (h > .25) & (h < 1.5) & (np.abs(v - vt) >= .3) & (np.abs(v - vt) < 1.2); up = m & (h > 1.6) & (h < 4.5) & (np.abs(v - vt) < .4)
+            if np.isfinite(zz).all() and k.sum() >= 4 and o.sum() <= .8 * k.sum() and up.sum() <= .4 * k.sum(): vt = .7 * vt + .3 * float(np.median(v[k])); R.append((s + .25, vt, *zz)); miss = 0
+            else:
+                miss += 1
+                if miss > 2 or not R and s > .9: break
+        return R if len(R) > 2 else []
+    P = w['P'].copy(); t, zu, zl = map(np.asarray, (w['t'], w['zu'], w['zl'])); e = np.diff(P, axis=0); l = np.hypot(*e.T); e /= np.maximum(l, 1e-9)[:, None]; P0 = P.copy(); e0 = e.copy()
+    for i in range(len(e0) - 1) if spurs is not None else ():                                  # 角の先
+        if e0[i] @ e0[i + 1] > .8: continue
+        for u, g in ((e0[i], ok[i]), (-e0[i + 1], ok[i + 1])):
+            R = go(P0[i + 1] + u * .3, u, np.array([-u[1], u[0]]) * (1 if u is e0[i] or np.allclose(u, e0[i]) else -1), 1) if g else []
+            if not R: continue
+            a = np.array(R); f = 1 if np.allclose(u, e0[i]) else -1; nl = np.array([-u[1], u[0]]) * f; up = np.median(a[:, 2] - a[:, 3]) > -.02; c = P0[i + 1] + nl * (a[0, 1] - TH / 2); end = P0[i + 1] + u * (a[-1, 0] + .55) + nl * (a[-1, 1] - TH / 2); S = float(np.hypot(*(end - c))); tt = a[:, 0] + .3
+            if not up: c, end = c + nl * TH, end + nl * TH                                     # 上の段が反対がわ
+            rev = (f < 0) == up; Z = np.c_[np.maximum(a[:, 2], a[:, 3]), np.minimum(a[:, 2], a[:, 3])]; spurs.append(dict(w, P=np.array([end, c] if rev else [c, end]), s=S, t=(S - tt)[::-1] if rev else tt, zu=Z[::-1, 0] if rev else Z[:, 0], zl=Z[::-1, 1] if rev else Z[:, 1]))
+    if ok[-1] or w['ph']:
+        nl = np.array([-e[-1][1], e[-1][0]]); R = go(P[-1], e[-1], nl)
+        if R: a = np.array(R); S = w['s']; end = P[-1] + e[-1] * (a[-1, 0] + .25) + nl * (a[-1, 1] - TH / 2); P = np.r_[P, end[None]]; t = np.r_[t, S + a[:, 0]]; zu = np.r_[zu, np.maximum(a[:, 2], a[:, 3])]; zl = np.r_[zl, np.minimum(a[:, 2], a[:, 3])]
+    if ok[0] or w['ph']:
+        nl = np.array([-e[0][1], e[0][0]]); R = go(P[0], -e[0], nl)
+        if R: a = np.array(R)[::-1]; S = a[0, 0] + .25; end = P[0] - e[0] * S + nl * (a[0, 1] - TH / 2); P = np.r_[end[None], P]; t = np.r_[S - a[:, 0], t + S]; zu = np.r_[np.maximum(a[:, 2], a[:, 3]), zu]; zl = np.r_[np.minimum(a[:, 2], a[:, 3]), zl]
+    return dict(w, P=P, s=float(np.hypot(*np.diff(P, axis=0).T).sum()), t=t, zu=zu, zl=zl) if sg.LineString(P).is_simple else w
+
+def split(w, A):
+    """胸壁があるはずなのに、点群では何も立っていない所（車の坂の口など）を切る。段差が 0.6 m 以上あれば、胸壁のない壁として残す → [壁, …]"""
+    if w['ph'] < .25 or w['s'] < 3: return [w]
+    P = np.asarray(w['P'], float); L = np.r_[0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]; n = max(3, int(round(L[-1] / .5))); s = (np.arange(n) + .5) / n * L[-1]; at = lambda v: np.c_[np.interp(v, L, P[:, 0]), np.interp(v, L, P[:, 1])]; Q = at(s); e = at(np.minimum(s + .1, L[-1])) - at(np.maximum(s - .1, 0)); e /= np.maximum(np.hypot(*e.T), 1e-9)[:, None]; zu, zl = prof(w, s); st = np.zeros((n, 5))
+    from scipy.spatial import cKDTree
+    lo, hi = P.min(0) - 2.5, P.max(0) + 2.5; r = A[(A[:, 0] > lo[0]) & (A[:, 0] < hi[0]) & (A[:, 1] > lo[1]) & (A[:, 1] < hi[1])]
+    if len(r) < 20: return [w]
+    T = cKDTree(r[:, :2])
+    for k, J in enumerate(T.query_ball_point(Q, 1.75)):
+        if not J: continue
+        q = r[J]; d = q[:, :2] - Q[k]; u = d @ e[k]; v = d @ np.array([-e[k][1], e[k][0]]); a = np.abs(u) < .3; h = q[:, 2] - zu[k]; g1, g2 = a & (q[:, 3] == 2) & (v > .6) & (v < 1.6), a & (q[:, 3] == 2) & (v < -.3) & (v > -1.3)
+        st[k] = (a & (h > .25) & (h < 1.6) & (np.abs(v - TH / 2) < .55)).sum(), g1.sum(), g2.sum(), np.median(q[g1, 2]) if g1.any() else np.nan, np.median(q[g2, 2]) if g2.any() else np.nan
+    f = lambda a: uniform_filter1d(a, 7, mode='nearest'); none = (f(st[:, 0]) < .45) & (f(st[:, 1]) > 3.) & (f(st[:, 2]) > 3.); step = np.nan_to_num(st[:, 3] - st[:, 4], nan=9.); none = binary_opening(none, np.ones(5)) if none.sum() < n else none; lo_ = uniform_filter1d(st[:, 0], 3, mode='nearest') < 1.4
+    for _ in range(12): g = none.copy(); g[1:] |= none[:-1]; g[:-1] |= none[1:]; none = none | g & lo_ & (st[:, 1] > 1) & (st[:, 2] > 1)      # 立っている物のない所まで広げる
+    if not none.any(): return [w]
+    O, k = [], 0
+    while k < n:
+        j = k
+        while j + 1 < n and none[j + 1] == none[k]: j += 1
+        a, b = s[k] - L[-1] / n / 2, s[j] + L[-1] / n / 2; bad = none[k] and np.nanmedian(step[k:j + 1]) < .6
+        if b - a > .8 and not bad: m = (L > a + .05) & (L < b - .05); t = (np.arange(max(2, int(math.ceil(b - a)))) + .5) / max(2, int(math.ceil(b - a))) * (b - a); O.append(dict(w, P=np.r_[at(np.array([a])), P[m], at(np.array([b]))], s=float(b - a), t=t, zu=np.interp(a + t, w['t'], w['zu']), zl=np.interp(a + t, w['t'], w['zl']), ph=0. if none[k] else w['ph']))
+        k = j + 1
+    return O
+
 # 段差が低くて（または途中に階段があって）見つからない壁を、航空写真と点群を見て手で足す: 線（左が上の段）, 上の高さ, 下の高さ, 胸壁の高さ
 HAND = [([(795.75, 134.95), (784.55, 126.75)], 15.65, 14.12, .92), ([(783.0, 124.05), (785.15, 118.65)], 15.65, 14.42, .92)]                          # サンテティエンヌ広場の石垣（すみの泉の両わき）
 OUTW = [(784.6, 125.8, 791.5, 130.7)]                                          # 手で直したので使わない壁（両はしの点）
@@ -409,10 +490,20 @@ def open_up(W, C):
             n = max(2, int(math.ceil(p.length))); t = (np.arange(n) + .5) / n * p.length; q = np.array([s.project(p.interpolate(v)) for v in t]); R.append(dict(w, P=np.array(p.coords), s=p.length, t=t, zu=np.interp(q, w['t'], w['zu']), zl=np.interp(q, w['t'], w['zl'])))
     return R
 
+def fit(W, X, Y, m=45):
+    """壁の線を、点群の胸壁に合わせる（ずれ・先の続き・切れ目）"""
+    import murets as MU
+    if not W: return W
+    A = MU.cloud(X, Y, m) - np.array([E0, N0, H0, 0]); S = [sg.LineString(w['P']) for w in W]; sp = []; R = [parapets(w, A, [q for j, q in enumerate(S) if j != k], sp) for k, w in enumerate(W)]
+    for z in sp:                                                                               # 足した壁どうし・ほかの壁との重なりを省く
+        g = sg.LineString(z['P'])
+        if all(g.intersection(sg.LineString(w['P']).buffer(.8)).length < .5 * g.length for w in R): R.append(z)
+    return [q for w in R for q in split(w, A)]
+
 def cell(a):
     """升目 1 つ分の壁を作って保存"""
     import buildings as BL
-    X, Y = a; f = f'{CD}/{X}_{Y}.pkl'; t0 = time.time(); os.makedirs(CD, exist_ok=True); FP = BL._fp(); ft = [FP['p'][k].buffer(.4) for k in FP['tree'].query(sg.box(X - 40, Y - 40, X + 290, Y + 290))]; W = meet([refine(w) for w in dedupe(walls(X, Y, ft)) if not handed(w)], [b['poly'] for b in all_bridges() if b['clear'] >= .8 and b['poly'].intersects(sg.box(X - 40, Y - 40, X + 290, Y + 290))]); bx = sg.box(X - E0, Y - N0, X - E0 + 250, Y - N0 + 250); W = [q for w in W for q in clip(w, bx)]; bs = [b['poly'] for b in all_bridges() if b['poly'].intersects(sg.box(X, Y, X + 250, Y + 250))]
+    X, Y = a; f = f'{CD}/{X}_{Y}.pkl'; t0 = time.time(); os.makedirs(CD, exist_ok=True); FP = BL._fp(); ft = [FP['p'][k].buffer(.4) for k in FP['tree'].query(sg.box(X - 40, Y - 40, X + 290, Y + 290))]; W = meet(fit([refine(w) for w in dedupe(walls(X, Y, ft)) if not handed(w)], X, Y), [b['poly'] for b in all_bridges() if b['clear'] >= .8 and b['poly'].intersects(sg.box(X - 40, Y - 40, X + 290, Y + 290))]); bx = sg.box(X - E0, Y - N0, X - E0 + 250, Y - N0 + 250); W = [q for w in W for q in clip(w, bx)]; bs = [b['poly'] for b in all_bridges() if b['poly'].intersects(sg.box(X, Y, X + 250, Y + 250))]
     W = [w for w in W if not any(sg.LineString(w['P'] + O).within(b.buffer(-.8)) for b in bs)]; W += hand(X, Y); import pontneuf as PN, arches as AR; W = open_up(W, AR.cuts()); pickle.dump(dict(walls=W, rec=[r for w in W for r in record(w)] + PN.records().get((X, Y), []) + AR.records().get((X, Y), [])), open(f, 'wb')); return X, Y, len(W), round(sum(w['s'] for w in W)), 'm', round(time.time() - t0, 1), 's'
 
 _CC = {}
@@ -457,7 +548,8 @@ def shape_ground(XX, YY, z, cut=.5, phys=False):
     if wm is not None and wm.any():
         ds = distance_transform_edt(wm > 0).astype(np.float32) * .5; u = ((XX + E0 - c[0]) / .5 - .5).astype(np.float32); v = ((c[3] - YY - N0) / .5 - .5).astype(np.float32); f = lambda A: cv2.remap(A.astype(np.float32), u, v, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE); k = f(wm) > .5; w = f(nn_fill(wz)) - H0; z = np.where(k, np.minimum(z, w - np.minimum(.25 + f(ds) * .45, 1.3)), z); wet = k
     W = near_walls(x0, y0, x1, y1)
-    if W: D, U, L = wall_field(XX, YY, W); n = np.abs(D) < 1.95; z = np.where(n & (D >= cut), U, np.where(n & (D < cut), np.minimum(L, np.where(D < 0, z + .4, 1e3)), z))
+    if W:                                                                                     # 壁ぎわの点は上と下がまじるので、壁の記録の高さにする。0.6〜1.3 m はなれると、本当の地面（縁石などの小さな段差）へもどす
+        D, U, L = wall_field(XX, YY, W); n = np.abs(D) < 1.95; q = np.where(D >= cut, U, np.minimum(L, np.where(D < 0, z + .4, 1e3))); k = np.where(np.abs(z - q) < .3, np.clip((np.abs(D) - .6) / .7, 0, 1), 0.); z = np.where(n, q * (1 - k) + z * k, z)
     import arches as AR
     for g, c, h in AR.floors():                                                               # 橋の下の通り抜け
         a = g.bounds

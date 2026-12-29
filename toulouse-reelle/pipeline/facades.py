@@ -16,12 +16,34 @@ BAD = np.ones(20, np.float32); BAD[[2, 3, 4]] = 0; BAD[3] = .15; BAD[4] = .3; BA
 DL = 12.                                                        # 位置合わせと選別に使う細かさ（px/m）
 
 _POSE = None
+def level(ids, C, kind):
+    """橋の下（上）を通る写真は、高さの地図では橋の上（下の道）の高さになってしまう。続けて撮った写真の中で急に 3〜10 m とぶ所をさがし、前後の高さをつないで直す → 直した高さ, 直した印"""
+    import datetime
+    K = PL.panos(); t = np.array([datetime.datetime.fromisoformat(K['M'][K['idx'][i]]['t'].replace('Z', '+00:00')).timestamp() for i in ids]); z = C[:, 2].copy(); fix = np.zeros(len(z), bool); o = np.lexsort((t, kind)); a = 0
+    while a < len(o):
+        b = a
+        while b + 1 < len(o) and kind[o[b + 1]] == kind[o[a]] and t[o[b + 1]] - t[o[b]] <= 6 and np.hypot(*(C[o[b + 1], :2] - C[o[b], :2])) < 45: b += 1
+        q = o[a:b + 1]; a = b + 1
+        if len(q) < 3: continue
+        d = np.hypot(*np.diff(C[q, :2], axis=0).T); h = C[q, 2]; s = np.r_[0, np.cumsum(d)]; cut = np.flatnonzero(np.abs(np.diff(h)) > np.maximum(1.2, .16 * d + .8))
+        if not len(cut): continue
+        G = [(i, j) for i, j in zip(np.r_[0, cut + 1], np.r_[cut, len(q) - 1])]; W = [j - i + 1 for i, j in G]; best, back = list(W), [-1] * len(G)      # 高さが続く組をつなぎ、いちばん多くの写真が入る道をえらぶ
+        for n, (i, j) in enumerate(G):
+            for m in range(n):
+                g = s[i] - s[G[m][1]]
+                if g < 160 and abs(h[i] - h[G[m][1]]) < .07 * g + .9 and best[m] + W[n] > best[n]: best[n], back[n] = best[m] + W[n], m
+        n = int(np.argmax(best)); ok = np.zeros(len(q), bool)
+        while n >= 0: ok[G[n][0]:G[n][1] + 1] = True; n = back[n]
+        i0, i1 = np.flatnonzero(ok)[[0, -1]]; bad = np.flatnonzero(~ok); bad = bad[(bad > i0) & (bad < i1)]
+        z[q[bad]] = np.interp(s[bad], s[ok], h[ok]); fix[q[bad]] = True
+    return z, fix
+
 def poses():
     """補正済みの姿勢: ids, C (n,3), R (n,3,3), use（使えるか）, w（信頼度）, kind"""
     global _POSE
     if _POSE is None:
         import pickle
-        cf, key = OUT + '/pose/cache.pkl', [5] + [(f, os.path.getmtime(f)) for f in (OUT + '/pose/final.json', OUT + '/pose/pontneuf.json', OUT + '/panos.pkl') if os.path.exists(f)]      # 地面の高さとの照らし合わせに1分以上かかるので、結果をとっておく
+        cf, key = OUT + '/pose/cache6.pkl', [6] + [(f, os.path.getmtime(f)) for f in (OUT + '/pose/final.json', OUT + '/pose/pontneuf.json', OUT + '/panos.pkl') if os.path.exists(f)]      # 地面の高さとの照らし合わせに1分以上かかるので、結果をとっておく
         if os.path.exists(cf):
             q = pickle.load(open(cf, 'rb'))
             if q['key'] == key: _POSE = q['p']; return _POSE
@@ -36,7 +58,7 @@ def poses():
                 if i in F: F[i].update(C=C, R=R); j = ids.index(i); use[j] = True; w[j] = 1.
                 else: F[i] = dict(C=C, R=R); ids.append(i); kd = K['kind'][K['idx'][i]]; kind = np.append(kind, kd); use = np.append(use, True); w = np.append(w, 1.); near = np.append(near, False)
             X = kind == 'X'
-        C = np.array([F[i]['C'] for i in ids]); dz = C[:, 2] - ground_at(C[:, 0], C[:, 1]) - np.where(X, 2.285, 1.9); hz = np.abs(np.nan_to_num(dz)) > np.where(X, .3, .55); near = near & ~hz & ~use; use = use & ~hz      # 地面からの高さがおかしい写真は使わない
+        C = np.array([F[i]['C'] for i in ids]); dz = C[:, 2] - ground_at(C[:, 0], C[:, 1]) - np.where(X, 2.285, 1.9); C[:, 2], fx = level(ids, C, kind); hz = (np.abs(np.nan_to_num(dz)) > np.where(X, .3, .55)) & ~fx; near = near & ~hz & ~use; use = use & ~hz      # 地面からの高さがおかしい写真は使わない
         im = kind == 'imaj'; near = near | im & use; use = use & ~im                           # imaj（42 枚）は色が強すぎて（水色・桃色にかぶる）白く飛ぶので、ほかに写真のない壁にだけ使う
         _POSE = dict(ids=ids, C=C - np.array([E0, N0, H0]), R=np.array([F[i]['R'] for i in ids]).reshape(-1, 3, 3), use=use, near=near, w=w, kind=kind, s=np.array([F[i].get('s', .15) for i in ids]) * np.where(X, 0, 1) + np.where(X, .08, 0), f=np.where(X, 1074., np.where(kind == 'imaj', 900., 700.)))
         t = cf + '.%d' % os.getpid(); pickle.dump(dict(key=key, p=_POSE), open(t, 'wb')); os.replace(t, cf)

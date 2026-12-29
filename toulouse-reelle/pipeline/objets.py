@@ -12,9 +12,9 @@ PN = [
  ('pnb', -1384.3, -653.7, 158, 100, 104, 100), ('pnb', -1382.8, -666.5, 338, 100, 108, 100), ('pnl', -1377.1, -662.4, 68), ('pnl', -1382.7, -654.0, 68), ('pnl', -1388.9, -657.1, 248), ('pnlp', -1383.9, -666.1, 248), ('pnt', -1383.2, -652.4, 68),
  ('pnb', -1534.5, -533.2, 296, 100, 106, 100), ('pnb', -1544.2, -523.1, 116, 100, 106, 100), ('pnl2', -1532.9, -526.2, 26), ('pnl', -1542.8, -522.2, 26), ('pnl2', -1536.1, -532.4, 219), ('pnl', -1543.3, -524.2, 206),
  ('pnb', -1469.7, -1839.0, 214, 100, 100, 100), ('pnb', -1476.7, -1847.0, 28, 100, 100, 100), ('pnl', -1476.6, -1838.2, 298), ('pnl', -1478.0, -1844.8, 298), ('pnl', -1474.4, -1847.8, 107), ('pnl', -1470.2, -1840.1, 107)]
-AUTRE = [('solr', 12.7, -133.4, 200)]
+AUTRE = [('solr', 12.7, -133.4, 200), ('gab', 410.3, 175.2, 90)]                 # gab: エスキロル駐車場の入口の、高さ制限の門と P の看板
 COL = dict(pnt=(202, 98, 44))
-R = dict(pnb=.75, pnl=.5, pnl2=.6, pnlp=.5, pnt=.5, solr=.6)
+R = dict(pnb=.75, pnl=.5, pnl2=.6, pnlp=.5, pnt=.5, solr=.6, gab=.2)
 
 def apply(X, Y, J):
     """升 (X, Y) の小物 J に足す。同じ場所の、まちがって見つけた柱・ポール・看板は消す"""
@@ -22,7 +22,7 @@ def apply(X, Y, J):
     if not L: return J
     z = ground_at([o[1] + E0 for o in L], [o[2] + N0 for o in L]); J = dict(J); A = []
     for o, h in zip(L, z):
-        if h == h: s = list(o[4:7]) if len(o) > 4 else [100, 100, 100]; A.append([o[0], round(o[1] + E0, 2), round(o[2] + N0, 2), round(float(h), 2), o[3], *s, *COL.get(o[0], ())])
+        if h == h: s = [v / 100 for v in o[4:7]] if len(o) > 4 else [1., 1., 1.]; A.append([o[0], round(o[1] + E0, 2), round(o[2] + N0, 2), round(float(h), 2), o[3], *s, *[v / 100 for v in COL.get(o[0], ())]])
     near = lambda x, y, m=0.: any(math.hypot(x - a[1], y - a[2]) < R[a[0]] + m for a in A)
     for k in ('post', 'mast'):
         if k in J: J[k] = [p for p in J[k] if not near(p[0], p[1])]
