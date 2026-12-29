@@ -1,7 +1,7 @@
 """泉・像・記念碑を組み立てる部品。長さは m。x = 右（東）、y = 前（北）、z = 上。
 ろくろ形（lathe）、角ばった台（box）、丸みのある像（Sculpt: 距離の場 → 面）。"""
 import math, base64, numpy as np
-KIND = dict(lime=0, grey=1, ochre=2, brick=3, marble=4, bronze=5, green=6, black=7, gold=8, water=9, red=10, concrete=11, sand=12, pink=13, patina=14, beige=15, trou=16, bleu=17, blanc=18, fonte=19)
+KIND = dict(lime=0, grey=1, ochre=2, brick=3, marble=4, bronze=5, green=6, black=7, gold=8, water=9, red=10, concrete=11, sand=12, pink=13, patina=14, beige=15, trou=16, bleu=17, blanc=18, fonte=19, jet=20, pluie=21, clair=22)
 
 def rotz(d): a = math.radians(d); return np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1.]])
 
@@ -99,7 +99,7 @@ def shade(V, I, K, crease=42., rays=48):
     for a, b in zip(st[:-1], st[1:]):
         c = o[a:b]; F = f[c]; m = (u[F] @ u[F].T) > cc; N[c] = m @ (u[F] * ar[F][:, None])
     N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12); P = V[I].reshape(-1, 3); q = np.c_[np.round(P * 500), np.round(N * 60), np.repeat(K, 3)].astype(np.int64); _, i, inv = np.unique(q, axis=0, return_index=True, return_inverse=True); P, N, k = P[i], N[i], np.repeat(K, 3)[i]; I2 = inv.reshape(-1, 3)
-    z0 = -.02; fl = np.array([[[-60, -60, z0], [60, -60, z0], [60, 60, z0]], [[-60, -60, z0], [60, 60, z0], [-60, 60, z0]]], np.float32); sc = rtcs.EmbreeScene(); TriangleMesh(sc, np.r_[(V[I]).astype(np.float32), fl]); r = np.random.default_rng(5); d = r.normal(size=(rays, 3)); d /= np.linalg.norm(d, axis=1, keepdims=True); vis = np.zeros(len(P)); wt = np.zeros(len(P))
+    z0 = -.02; fl = np.array([[[-60, -60, z0], [60, -60, z0], [60, 60, z0]], [[-60, -60, z0], [60, 60, z0], [-60, 60, z0]]], np.float32); sc = rtcs.EmbreeScene(); TriangleMesh(sc, np.r_[(V[I[~np.isin(K, (20, 21))]]).astype(np.float32), fl]); r = np.random.default_rng(5); d = r.normal(size=(rays, 3)); d /= np.linalg.norm(d, axis=1, keepdims=True); vis = np.zeros(len(P)); wt = np.zeros(len(P))
     C = P[I2].mean(1); q = np.repeat(C, 3, 0) - P[I2].reshape(-1, 3); q *= np.minimum(.3, .35 / np.maximum(np.linalg.norm(q, axis=1), 1e-9))[:, None]; S = np.zeros_like(P); np.add.at(S, I2.ravel(), q); S = P + S / np.maximum(np.bincount(I2.ravel(), minlength=len(P)), 1)[:, None]; S[:, 2] = np.maximum(S[:, 2], .04)      # 角の真上でなく、少し面の内側で測る
     for e in d:
         e = np.array([e[0], e[1], abs(e[2])]); w_ = np.maximum(N @ e, 0); m = w_ > .02; h = sc.run((S[m] + N[m] * .012).astype(np.float32), np.broadcast_to(e, (m.sum(), 3)).astype(np.float32)); vis[m] += w_[m] * (h < 0); wt[m] += w_[m]

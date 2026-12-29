@@ -5,6 +5,7 @@ import sys, os, math, json, base64, numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
 from monkit import *
+import fontaines as FT
 
 def cloud(E, N, R):
     """半径 R の LiDAR の点（全部の分類）。原点からの m"""
@@ -239,16 +240,17 @@ def cap_places():
 M = [('trinite', 337.3, 90.55, 5.6, 5.0), ('olivier', -432.72, -57.68, 4.8, 4.4), ('rouaix', 452.25, 48.18, 2.0, 1.55), ('scarbes', 720.8, -75.45, 2.0, 1.63), ('griffoul', 745.8, 92.3, 2.4, 1.95), ('dupuy', 1117.3, 108.8, 6.2, 5.0), ('jeanne', 504.3, 1073.95, 4.0, 1.9), ('goudouli', 614.7, 654.9, 6.2, 5.4),
      ('boulbonne', 628.4, 280.4, 4.6, 2.1), ('garonne', 383.5, -777.3, 5.2, 0), ('croix', -469.93, 32.5, 1.8, .9), ('groupe', 1006.43, -239.62, 3.2, 1.7), ('pomme', 771.5, 784.2, 1.2, .5), ('bassin', 104.34, 1033.39, 3.6, 2.95), ('stele', 464.4, 597.0, 1.5, .5), ('buste', 609.4, 633.9, 1.2, .35)] + [('wallace', *p, 1.0, .42) for p in ((-264.2, -68.1), (-427.5, 94.7), (649., 349.2), (961.4, -291.5), (-915.7, 37.1), (874.2, -728.4), (1061.7, -1574.4))]
 
+M += FT.F_; globals().update({q[0]: getattr(FT, q[0]) for q in FT.F_})
 def made(name):
     k = Kit(); globals()[name](k); return shade(*k.out())
 def pack(name):
-    P, N, a, k, I = made(name); b = lambda x: base64.b64encode(x.tobytes()).decode(); u = 500
-    return dict(u=u, n=len(P), p=b(np.round(P * u).astype(np.int16)), a=b(np.c_[np.round(N * 127).astype(np.int8).view(np.uint8), np.clip(np.round(a * 255), 0, 255).astype(np.uint8)]), k=b(k.astype(np.uint8)), i=b(I.astype(np.uint16)), h=round(float(P[:, 2].max()), 2), r=round(float(np.hypot(P[:, 0], P[:, 1]).max()), 2)), len(I)
+    P, N, a, k, I = made(name); w = np.isin(k[I[:, 0]], (20, 21)); I = np.r_[I[~w], I[w]]; b = lambda x: base64.b64encode(x.tobytes()).decode(); u = 500
+    return dict(u=u, n=len(P), j=int((~w).sum()) * 3, p=b(np.round(P * u).astype(np.int16)), a=b(np.c_[np.round(N * 127).astype(np.int8).view(np.uint8), np.clip(np.round(a * 255), 0, 255).astype(np.uint8)]), k=b(k.astype(np.uint8)), i=b(I.astype(np.uint16)), h=round(float(P[:, 2].max()), 2), r=round(float(np.hypot(P[:, 0], P[:, 1]).max()), 2)), len(I)
 
 def show(name, out, S=420):
     """できた形を、4 つの向きから見た図"""
     from embreex import rtcore_scene as rtcs; from embreex.mesh_construction import TriangleMesh
-    P, N, a, k, I = made(name); C = np.array([(.74, .70, .62), (.60, .58, .53), (.66, .50, .30), (.60, .34, .25), (.86, .85, .82), (.17, .15, .13), (.07, .19, .16), (.08, .08, .09), (.80, .58, .20), (.25, .34, .33), (.62, .13, .11), (.66, .65, .62), (.80, .66, .42), (.80, .62, .52), (.36, .33, .24), (.70, .61, .51), (.02, .02, .02), (.05, .22, .60), (.92, .92, .92), (.17, .22, .21)]); sc = rtcs.EmbreeScene(); TriangleMesh(sc, P[I].astype(np.float32)); lo, hi = P.min(0), P.max(0); W = max(np.hypot(*(np.abs(np.r_[lo[:2], hi[:2]]).reshape(2, 2).max(0))) * 2, hi[2] - max(lo[2], 0)) * 1.04; W = min(W, (hi[2] + .4) * 1.5); R = []; sun = np.array([-.5, -.55, .67])
+    P, N, a, k, I = made(name); C = np.array([(.74, .70, .62), (.60, .58, .53), (.66, .50, .30), (.60, .34, .25), (.86, .85, .82), (.17, .15, .13), (.07, .19, .16), (.08, .08, .09), (.80, .58, .20), (.25, .34, .33), (.62, .13, .11), (.66, .65, .62), (.80, .66, .42), (.80, .62, .52), (.36, .33, .24), (.70, .61, .51), (.02, .02, .02), (.05, .22, .60), (.92, .92, .92), (.17, .22, .21), (.95, .97, 1.), (.75, .85, .95), (.45, .72, .70)]); sc = rtcs.EmbreeScene(); TriangleMesh(sc, P[I].astype(np.float32)); lo, hi = P.min(0), P.max(0); W = max(np.hypot(*(np.abs(np.r_[lo[:2], hi[:2]]).reshape(2, 2).max(0))) * 2, hi[2] - max(lo[2], 0)) * 1.04; W = min(W, (hi[2] + .4) * 1.5); R = []; sun = np.array([-.5, -.55, .67])
     for az in (0, 60, 150, 250):
         f = np.array([math.sin(math.radians(az)), math.cos(math.radians(az)), -.12]); f /= np.linalg.norm(f); r = np.cross(f, [0, 0, 1]); r /= np.linalg.norm(r); u = np.cross(r, f); t = (np.arange(S) + .5) / S - .5; X, Y = np.meshgrid(t * W, -t * W); c = np.array([0, 0, W / 2 - .3 if W > hi[2] else hi[2] / 2]); O = (c - f * 40 + r * X[..., None] + u * Y[..., None]).reshape(-1, 3); D = np.broadcast_to(f, O.shape); q = sc.run(O.astype(np.float32), D.astype(np.float32), output=1); h = q['primID']; m = h >= 0; T = I[h[m]]; w1, w2 = q['u'][m], q['v'][m]; w = np.c_[1 - w1 - w2, w1, w2]; n = (N[T] * w[..., None]).sum(1); n *= np.where((n @ f) > 0, -1, 1)[:, None]; ao = (a[T] * w).sum(1); H = O[m] + f * q['tfar'][m][:, None] - f * .02; s2 = rtcs_hit(sc, H, sun / np.linalg.norm(sun)); d = np.maximum(n @ (sun / np.linalg.norm(sun)), 0) * ~s2; im = np.full((S * S, 3), .80); im[m] = C[k[T[:, 0]]] * ((.30 + .25 * n[:, 2:]) * ao[:, None] + .95 * d[:, None]); R.append(im.reshape(S, S, 3))
     o = np.clip(np.hstack(R), 0, 1) ** (1 / 1.4); o = (o[..., ::-1] * 255).astype(np.uint8); cv2.putText(o, f'{name} {len(I)} tris {len(P)} v  h {hi[2]:.2f} W {W:.1f}', (6, 16), 0, .5, (0, 0, 0), 1); cv2.imwrite(out, o, [1, 90]); return o

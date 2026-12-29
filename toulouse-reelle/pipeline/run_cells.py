@@ -144,12 +144,17 @@ def blocks(L, cx, cy, k=14):
 class Flow:
     """流れ作業。先の組（ahead）が、次のまとまりの写真を取り寄せて下ごしらえをし、あとの組（loop）が、下ごしらえの済んだまとまりの 地面 → 小物・壁の写真 → 書き出し をする。働き手の席は、合わせて n"""
     def __init__(s, n, cx, cy, R, out, t0, B):
-        s.n, s.out, s.t0, s.B = n, out, t0, B; s.all = set(FO.cells(cx, cy, R)); s.cv = threading.Condition(); s.used = s.urgent = s.open = s.fin = 0; s.S = {}; s.T = {}; s.O = []; s.tot = sum(len(b) for _, b in B); s.cnt = 0
+        s.n0, s.out, s.t0, s.B = n, out, t0, B; s.all = set(FO.cells(cx, cy, R)); s.cv = threading.Condition(); s.used = s.urgent = s.open = s.fin = 0; s.S = {}; s.T = {}; s.O = []; s.tot = sum(len(b) for _, b in B); s.cnt = 0
         import facades as F, panolib as PL
         P = F.poses(); M = PL.panos(); u = np.flatnonzero(P['use']); s.PL = PL; s.ph = {}; s.by = {}
         for i, (x, y) in zip(u, P['C'][u, :2] + (E0, N0)):
             m = M['M'][M['idx'][P['ids'][i]]]; c = {(int((x + a) // 250) * 250, int((y + b) // 250) * 250) for a in (-25, 0, 25) for b in (-25, 0, 25)}; s.ph[m['id']] = (m, c); s.by.setdefault((int(x // 250) * 250, int(y // 250) * 250), []).append(m['id'])
         global NEED; NEED = s.need
+    @property
+    def n(s):
+        """席の数。動いている間も、$RAW/seats に数を書けば変えられる"""
+        try: return max(1, min(6, int(open(RAW + '/seats').read())))
+        except (OSError, ValueError): return s.n0
     def near(s, L, k): return [c for c in sorted({(x + a * 250, y + b * 250) for x, y in L for a in range(-k, k + 1) for b in range(-k, k + 1)}, key=lambda c: min(abs(c[0] - x) + abs(c[1] - y) for x, y in L)) if c in s.all]
     def live(s):
         """まだ写真が要る升目: 作りかけのまとまりの、書き出しが済んでいない升と、地面がまだの、となりの升"""
@@ -229,7 +234,7 @@ class Flow:
         def safe(f):
             try: f()
             except BaseException: import traceback; traceback.print_exc(); print('FLOW ERROR', flush=True); os._exit(3)
-        threading.Thread(target=watch, daemon=True).start(); th = [threading.Thread(target=safe, args=(f,)) for f in [s.ahead] + [s.loop] * s.n]
+        threading.Thread(target=watch, daemon=True).start(); th = [threading.Thread(target=safe, args=(f,)) for f in [s.ahead] + [s.loop] * 6]
         for t in th: t.start(); time.sleep(1)
         for t in th: t.join()
 
