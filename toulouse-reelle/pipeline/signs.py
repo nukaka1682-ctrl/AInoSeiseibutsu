@@ -1,12 +1,13 @@
 """本物の標識・案内板を写真から切り出す。poles.py が見つけた柱のうち「標識」の領域が付いているものについて、板の向きを多数決で決め、いちばん良い写真から板を正面向きに写し取る。
 使い方: python3 signs.py <並列> <X,Y> …   出力 $OUT/sign/X_Y.pkl : [dict(x, y, z 板の列の中心の足元, az 表の向き（北から時計まわりの度）, ppm, z1 絵の上の端の高さ, s0 絵の左の端, im 絵(PNG), poly [[(s, h), …], …])]"""
 import sys, os
-for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '1')
+for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'NUMBA_NUM_THREADS'): os.environ.setdefault(k, '1')
 import json, time, math, pickle, numpy as np, cv2, shapely
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
 import facades as F, panolib as PL, votes, props as PR
 from poles import look
+from numba import njit
 from scipy.spatial import cKDTree
 cv2.setNumThreads(1); DR = np.pi / 180; OFF = .05
 H_ = np.arange(1.3, 5.3, .04)
@@ -17,11 +18,56 @@ def plane(q, az, s, h):
 def grab(I, W, C, R, P):
     u = (P - C) @ R; l = np.linalg.norm(u, axis=-1); H, Wd = I.shape[:2]; return cv2.remap(I, ((np.arctan2(u[..., 0], u[..., 1]) / (2 * np.pi) + .5) * Wd - .5).astype(np.float32), ((.5 - np.arcsin(np.clip(u[..., 2] / l, -1, 1)) / np.pi) * H - .5).astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP)
 
+_SH = {}
+def shapes(W2):
+    """丸・三角・ひし形の見本（大きさごと）: 種類、点数の足し分、辺の数、中の点・外の点・ふちの点の番地、ふちの向き、輪かく"""
+    if W2 not in _SH:
+        off = lambda q: (np.round(q[:, 1]).astype(np.int64) * W2 + np.round(q[:, 0]).astype(np.int64)); t = (np.arange(48) + .5) / 48 * 2 * np.pi; U = np.c_[np.cos(t), np.sin(t)]; s = np.linspace(.06, .94, 9); R = []
+        for nm, V in (('o', None), ('u', [(0, -1), (.866, .5), (-.866, .5)]), ('d', [(0, 1), (-.866, -.5), (.866, -.5)]), ('q', [(0, -1), (1, 0), (0, 1), (-1, 0)])):
+            V = None if V is None else np.float64(V)
+            for r in np.arange(11, 28, 1.) if nm == 'o' else np.arange(15, 39, 1.5):
+                if nm == 'o': ns, e, n = 8, U * r, U; area = np.pi * r * r; ip = np.array([(a * math.cos(b), a * math.sin(b)) for a in (.3, .6, .88) for b in t[::6]]) * r; op = U[::3] * (r + 6)
+                else: A, B = V * r, np.roll(V, -1, 0) * r; N = np.c_[(B - A)[:, 1], -(B - A)[:, 0]]; N /= np.hypot(*N.T)[:, None]; ns = len(V); e = (A[:, None] + (B - A)[:, None] * s[None, :, None]).reshape(-1, 2); n = np.repeat(N, 9, 0); area = (1.299 if len(V) == 3 else 2) * r * r; ip = np.concatenate([A * k + (B - A) * k * f for k in (.35, .7, .88) for f in (0, .5)]); op = np.concatenate([A + (B - A) * f for f in (0, .25, .5, .75)]); op = op + op / np.hypot(*op.T)[:, None] * 6
+                R.append((nm, .05 * math.log(area / 900) + (.05 if nm == 'o' else .02 if nm != 'q' else -.02), ns, off(ip), off(op), off(e), n[:, 0].astype(np.float32), n[:, 1].astype(np.float32), U[::2] * r if nm == 'o' else V * r))
+        _SH[W2] = R
+    return _SH[W2]
+
+@njit(cache=True, fastmath=True)
+def _scan(Mf, Ff, has, GX, GY, base, oi, oo, oe, nx, ny, ns, add, gb):
+    """1 つの見本を、すべての中心 base に当てる。点数 = ふちの段差 + 中が「標識」で外がそうでない割合。gb をこえた、いちばん良い中心の番号（なければ −1）と、その点数"""
+    n = len(base); m = len(oe) // ns; fi = np.empty(n); fm = 0.; bi = -1
+    for a in range(n):
+        t = 0.
+        for o in oi: t += Mf[base[a] + o]
+        fi[a] = t / len(oi); fm = max(fm, fi[a])
+    if fm < .3: return -1, gb
+    lim = max(.3, fm - .5)
+    for a in range(n):
+        u = .45 * fi[a] + add
+        if fi[a] <= lim or u + .55 <= gb: continue
+        t = 0.
+        for o in oo: t += Mf[base[a] + o]
+        u -= .45 * .62 * t / len(oo)
+        if has:
+            t = 0.
+            for o in oi: t += Ff[base[a] + o]
+            u -= 1.5 * t / len(oi)
+        if u + .55 <= gb: continue
+        e = 0.
+        for g in range(ns):
+            c0 = c1 = c2 = 0.
+            for q in range(g * m, g * m + m): i = base[a] + oe[q]; c0 += GX[i, 0] * nx[q] + GY[i, 0] * ny[q]; c1 += GX[i, 1] * nx[q] + GY[i, 1] * ny[q]; c2 += GX[i, 2] * nx[q] + GY[i, 2] * ny[q]
+            e += min(max(abs(c0), abs(c1), abs(c2)) / m, 1.)
+            if u + .55 * (e + ns - 1 - g) / ns <= gb: break
+        else:
+            gb = u + .55 * e / ns; bi = a
+    return bi, gb
+
 def fit(im, L, ppm=60):
     """正面向きの絵 im と「標識」の領域 L（どちらも 60 px/m）→ 板の形の並び [(点数, 種類, 輪かく(px))]。
     丸・三角・ひし形・四角を総当たりし、ふちに沿ってそろった段差があり、領域をちょうど覆う形を、良い順に取る"""
     H, W = L.shape; g = cv2.GaussianBlur(im, (0, 0), .8).astype(np.float32); gx, gy = cv2.Sobel(g, cv2.CV_32F, 1, 0, ksize=3) / 8, cv2.Sobel(g, cv2.CV_32F, 0, 1, ksize=3) / 8; M = cv2.GaussianBlur(L.astype(np.float32), (0, 0), 1.2); roi = cv2.dilate(L, np.ones((9, 9), np.uint8)) > 0; tau = max(4., float(np.percentile(np.sqrt((gx ** 2 + gy ** 2).max(-1))[roi], 88))); out = []; take = np.zeros((H, W), np.uint8)
-    pd = 50; W2 = W + 2 * pd; flat = lambda A: np.pad(A, ((pd, pd), (pd, pd)) + ((0, 0),) * (A.ndim - 2), mode='edge').reshape(-1, *A.shape[2:]); GX, GY = flat(gx / tau), flat(gy / tau); cx, cy = np.cumsum(gx / tau, 0), np.cumsum(gy / tau, 1); off = lambda x, y: (np.round(y).astype(np.int64) * W2 + np.round(x).astype(np.int64)).ravel()
+    pd = 50; W2 = W + 2 * pd; flat = lambda A: np.pad(A, ((pd, pd), (pd, pd)) + ((0, 0),) * (A.ndim - 2), mode='edge').reshape(-1, *A.shape[2:]); GX, GY = flat(gx / tau), flat(gy / tau); cx, cy = np.cumsum(gx / tau, 0), np.cumsum(gy / tau, 1)
     def rects(X, Y, I, F_):
         """横の辺の候補 X と縦の辺の候補 Y の組のうち、いちばん良い四角"""
         a, b = np.triu_indices(len(X)); k = (X[b] - X[a] >= 14) & (X[b] - X[a] <= 162); a, b = a[k], b[k]; c, d = np.triu_indices(len(Y)); k = (Y[d] - Y[c] >= 8) & (Y[d] - Y[c] <= 110); c, d = c[k], d[k]
@@ -40,21 +86,13 @@ def fit(im, L, ppm=60):
         sx, sy = (3 if x1 - x0 > 44 else 2), (3 if y1 - y0 > 44 else 2); r = rects(np.arange(max(1, x0 - 9), min(W - 2, x1 + 10), sx), np.arange(max(1, y0 - 9), min(H - 2, y1 + 10), sy), I, F_)
         if r:
             n = lambda a, b, N, z: np.unique(np.clip(np.r_[np.arange(a - z + 1, a + z), np.arange(b - z + 1, b + z)], 1, N - 2)); r = max(r, rects(n(r[1], r[2], W, sx), n(r[3], r[4], H, sy), I, F_) or r, key=lambda e: e[0]); C.append((r[0] - .012, 'r', np.float64([[r[1], r[3]], [r[2], r[3]], [r[2], r[4]], [r[1], r[4]]])))
-        # 丸・三角・ひし形: 中心と大きさの総当たり
+        # 丸・三角・ひし形: 中心と大きさの総当たり（いまいちばん良い形をこえられない中心は、途中でやめる）
         qx, qy = np.meshgrid(np.arange(x0 + 4, x1 - 3, 2), np.arange(y0 + 4, y1 - 3, 2)); qx, qy = qx.ravel(), qy.ravel()
         if len(qx):
-            base = ((qy + pd) * W2 + qx + pd)[:, None]; Mf, Ff = flat(m), flat(free) if take.any() else None; t = (np.arange(48) + .5) / 48 * 2 * np.pi; ux, uy = np.cos(t), np.sin(t); s = np.linspace(.06, .94, 9); K = {'o': None}
-            for nm, V in (('u', [(0, -1), (.866, .5), (-.866, .5)]), ('d', [(0, 1), (-.866, -.5), (.866, -.5)]), ('q', [(0, -1), (1, 0), (0, 1), (-1, 0)])): K[nm] = np.float64(V)
-            for nm, V in K.items():
-                for r in np.arange(11, 28, 1.) if nm == 'o' else np.arange(15, 39, 1.5):
-                    if nm == 'o': ns, px, py, nx, ny = 8, ux * r, uy * r, ux, uy; area = np.pi * r * r; ip = np.array([(a * math.cos(b), a * math.sin(b)) for a in (.3, .6, .88) for b in t[::6]]) * r; op = np.c_[np.cos(t[::3]), np.sin(t[::3])] * (r + 6)
-                    else:
-                        A, B = V * r, np.roll(V, -1, 0) * r; N = np.c_[(B - A)[:, 1], -(B - A)[:, 0]]; N /= np.hypot(*N.T)[:, None]; ns = len(V); px, py = [(A[:, i:i + 1] + (B - A)[:, i:i + 1] * s).ravel() for i in (0, 1)]; nx, ny = np.repeat(N[:, 0], 9), np.repeat(N[:, 1], 9); area = (1.299 if len(V) == 3 else 2) * r * r; ip = np.concatenate([A * k + (B - A) * k * f for k in (.35, .7, .88) for f in (0, .5)]); op = np.concatenate([A + (B - A) * f for f in (0, .25, .5, .75)]); op = op + op / np.hypot(*op.T)[:, None] * 6
-                    fi = Mf[base + off(*ip.T)].mean(1)
-                    if fi.max() < .3: continue
-                    k_ = np.flatnonzero(fi > max(.3, fi.max() - .5)); b_ = base[k_]; ix = b_ + off(px, py); e = np.minimum(np.abs((GX[ix] * nx[None, :, None].astype(np.float32) + GY[ix] * ny[None, :, None].astype(np.float32)).reshape(len(k_), ns, -1, 3).mean(2)).max(-1), 1.).mean(1); fi = fi[k_]; fo = Mf[b_ + off(*op.T)].mean(1); sc = .55 * e + .45 * (fi - .62 * fo) + .05 * math.log(area / 900) + (.05 if nm == 'o' else .02 if nm != 'q' else -.02)
-                    if Ff is not None: sc = sc - 1.5 * Ff[b_ + off(*ip.T)].mean(1)
-                    k = int(sc.argmax()); C.append((float(sc[k]), nm, (np.c_[np.cos(t[::2]), np.sin(t[::2])] * r if nm == 'o' else V * r) + [qx[k_[k]], qy[k_[k]]]))
+            base = (qy + pd) * W2 + qx + pd; Mf = flat(m); Ff = flat(free) if take.any() else Mf[:1]; gb = max([c[0] for c in C] or [-9.])
+            for nm, add, ns, oi, oo, oe, nx, ny, pt in shapes(W2):
+                k, gb = _scan(Mf, Ff, len(Ff) > 1, GX, GY, base, oi, oo, oe, nx, ny, ns, add, gb)
+                if k >= 0: C.append((gb, nm, pt + [qx[k], qy[k]]))
         if not C: break
         sc, nm, p = max(C, key=lambda c: c[0])
         if sc < .50: break
@@ -107,7 +145,7 @@ def one(V, img, q, RT, RD):
 
 def cut(V, img, q, az, m, i, d, ph, f):
     """向き az の面に、いちばん良い写真を写して、板の形に切る"""
-    c = np.cos(ph - az); w = np.where(f, c ** 1.5 * np.minimum(1, 6.5 / np.maximum(d, 4)) * np.where(V.kind[i] == 'X', 1, .62), 0); ppm = 120; ns = int(round(2 * q.get('hw', 230 / 240) * ppm)); s = (np.arange(ns) + .5) / ppm - ns / 240; h = 5.26 - np.arange(474) / ppm; best = None
+    c = np.cos(ph - az); w = np.where(f, c ** 1.5 * np.minimum(1, 6.5 / np.maximum(d, 4)) * np.where(V.kind[i] == 'X', 1, .62), 0); ppm = 120; ns = 2 * int(round(q.get('hw', 230 / 240) * ppm)); s = (np.arange(ns) + .5) / ppm - ns / 240; h = 5.26 - np.arange(474) / ppm; best = None
     for n in np.argsort(-w)[:2]:
         if w[n] <= .1: break
         j = i[n]; I = img.get(V.id[j], 'hd') or img.get(V.id[j], 'sd')

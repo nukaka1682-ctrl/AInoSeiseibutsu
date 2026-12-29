@@ -67,9 +67,20 @@ class Scene:
         d = C - P; L = np.linalg.norm(d, axis=1); d = d / L[:, None]; o = P + d * eps
         r = s.sc.run(o.astype(np.float32), d.astype(np.float32), query='OCCLUDED', dists=(L - eps).astype(np.float32)); return r == 0
 
+class Pyr(list):
+    """写真と、その半分・4 分の 1 …の絵。小さい絵は、使うときに初めて作る"""
+    def __init__(s, im):
+        n = 1; w = im.shape[1]
+        while w > 1300: w = (w + 1) // 2; n += 1
+        super().__init__([im] + [None] * (n - 1))
+    def __getitem__(s, l):
+        if list.__getitem__(s, l) is None: s[l] = cv2.pyrDown(s[l - 1])
+        return list.__getitem__(s, l)
+    def size(s): return sum(a.nbytes for a in list.__iter__(s) if a is not None)
+
 class Images:
-    """写真の使い回し。sd = 2048 px、hd = X は半分（6752 px）、ほかはそのまま"""
-    def __init__(s, nsd=160, nhd=10): s.P = PL.panos(); s.c = dict(sd=OrderedDict(), hd=OrderedDict(), full=OrderedDict()); s.n = dict(sd=nsd, hd=nhd, full=2); s.b = OrderedDict()
+    """写真の使い回し。sd = 2048 px、hd = X は半分（6752 px）、ほかはそのまま。hd と full は、合わせて nhd × 91 MB まで置いておく"""
+    def __init__(s, nsd=160, nhd=10): s.P = PL.panos(); s.c = dict(sd=OrderedDict(), hd=OrderedDict()); s.c['full'] = s.c['hd']; s.n = dict(sd=nsd, hd=nhd); s.b = OrderedDict()
     def meta(s, pid): return s.P['M'][s.P['idx'][pid]]
     def bad(s, pid):
         if pid in s.b: return s.b[pid]
@@ -80,16 +91,13 @@ class Images:
         while len(s.b) > s.n['sd']: s.b.popitem(last=False)
         return r
     def get(s, pid, kind):
-        D = s.c[kind]
-        if pid in D: D.move_to_end(pid); return D[pid]
+        D = s.c[kind]; key = pid if kind == 'sd' else (pid, kind)
+        if key in D: D.move_to_end(key); return D[key]
         m = s.meta(pid); f = PL.get_pano(m, 'hd' if kind == 'full' else kind); im = cv2.imread(f, cv2.IMREAD_REDUCED_COLOR_2 if m['cam'] == 'X' and kind == 'hd' else cv2.IMREAD_COLOR) if f else None
-        if im is not None:
-            L = [im]
-            while L[-1].shape[1] > 1300: L.append(cv2.pyrDown(L[-1]))
-            im = L
-        D[pid] = im
-        while len(D) > s.n[kind]: D.popitem(last=False)
+        D[key] = im = None if im is None else Pyr(im)
+        while len(D) > 1 and (len(D) > s.n['sd'] if kind == 'sd' else len(D) > 2 and sum(q.size() for q in D.values() if q) > s.n['hd'] * 91e6): D.popitem(last=False)
         return im
+    def has(s, pid, kind): return (pid if kind == 'sd' else (pid, kind)) in s.c[kind]
 
 def chart_points(c, S, Z, off=0.0):
     """チャートの座標 (S, Z) → 世界の点（原点 E0,N0,H0）と外向きの法線。off = 外向きに動かす量"""

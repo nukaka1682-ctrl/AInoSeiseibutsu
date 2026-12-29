@@ -41,7 +41,9 @@ def work(ch):
             if p is None: out.append((i, None)); continue
             fu = {v['id']: G['ex'].submit(PL.get_pano, img.meta(v['id']), 'hd') for v in p['V'] if v['hd']}; P.append((i, c, p, fu, time.time() - t))
         except Exception as e: out.append((i, dict(err=repr(e)[:300])))
-    for i, c, p, fu, dt in P:
+    use = lambda q: [v for v in q[2]['V'] if v['hd']]
+    while P:                                                                                    # もう読みこんである写真で描ける壁から先に描く（大きい写真の読み直しを減らす）
+        i, c, p, fu, dt = P.pop(min(range(len(P)), key=lambda k: (sum(not img.has(v['id'], 'full' if v['far'] else 'hd') for v in use(P[k])), k)))
         try:
             for f in fu.values(): f.result()
             t = time.time(); bs = bands_of(c, p['zg']) if p['far'] < .6 else [(c['z1'], max(c['z0'], float(np.min(p['zg'])) - .3), 20.)]; R = F.render(c, p, img, bs); r = dict(far=round(p['far'], 2), zg=p['zg'][::6], len=c['len'], ids=[v['id'] for v in p['V']], n=p['n'], nm=p['nm'], q=round(p['q'], 3), hz=round(p['hz'], 3), lum=round(p['lum'], 1), miss=round(p['miss'], 3), b=[], **(dict(av=c['avoid']) if c.get('avoid') else {}))
@@ -55,27 +57,20 @@ def morton(x, y):
     for b in range(10): r |= ((int(x) >> b) & 1) << (2 * b) | ((int(y) >> b) & 1) << (2 * b + 1)
     return r
 
-def clean(limit=9e9):
-    """高解像度の写真の置き場を limit 以下に保つ（古いものから消す）"""
-    fs = [(os.path.getatime(f), os.path.getsize(f), f) for f in glob.glob(RAW + '/pano/hd/*/*.jpg')]; t = sum(f[1] for f in fs)
-    for a, s, f in sorted(fs):
-        if t < limit: break
-        os.remove(f); t -= s
-
 def cell(X, Y, n):
     p = f'{FD}/{X}_{Y}.pkl'; os.makedirs(FD, exist_ok=True)
     t0 = time.time(); B, W, C = charts_of(X, Y); k = []; res = pickle.load(open(p, 'rb')) if os.path.exists(p) else {}
     for i, c in enumerate(C):
         if c['area'] < 1.5 or c['len'] < .5 or i in res or CH.rail(B[c['b']]) or (c['ring'] == -2 and (c['area'] < 5 or c['z1'] - c['z0'] < 1.8)): continue
         m, _ = F.chart_points(c, np.array([c['len'] / 2]), np.array([0.])); k.append((morton((m[0, 0] + E0 - X) / 8, (m[0, 1] + N0 - Y) / 8), i))
-    k = [i for _, i in sorted(k)]; ch = [k[j:j + 10] for j in range(0, len(k), 10)]
+    k = [i for _, i in sorted(k)]; m = 40 if n == 1 else 12; ch = [k[j:j + m] for j in range(0, len(k), m)]
     if not k: print('skip', X, Y, flush=True); return
     print(X, Y, 'charts', len(k), 'prep', round(time.time() - t0), 's', flush=True)
     slim()
     with Pool(n, init, (X, Y)) as pool:
         for j, o in enumerate(pool.imap_unordered(work, ch)):
             res.update(o)
-            if j % 10 == 9: print(X, Y, j + 1, len(ch), round(time.time() - t0), 's', flush=True)
+            if j % 5 == 4: print(X, Y, j + 1, len(ch), round(time.time() - t0), 's', flush=True)
         import people as PE
         AV = {}; ks = None; nb = 0
         for _ in range(3):                                                                       # 人や車が描かれてしまった所を、別の写真に差し替える
@@ -87,7 +82,7 @@ def cell(X, Y, n):
             for o in pool.imap_unordered(work, [[(i, AV[i]) for i in k2[j:j + 6]] for j in range(0, len(k2), 6)]): res.update({i: r for i, r in o if r and 'b' in r})
         print(X, Y, 'people', len(AV), 'walls', nb, 'boxes', round(time.time() - t0), 's', flush=True)
     er = [r['err'] for r in res.values() if r and 'err' in r]; ok = [r for r in res.values() if r and 'b' in r]; pickle.dump(res, open(p + '.tmp', 'wb')); os.replace(p + '.tmp', p)
-    print(X, Y, 'DONE', round(time.time() - t0), 's ok', len(ok), 'none', sum(r is None for r in res.values()), 'err', len(er), er[:2], 'MB', round(sum(len(b['im']) for r in ok for b in r['b']) / 1e6, 1), 'Mpx', round(sum(b['sh'][0] * b['sh'][1] for r in ok for b in r['b']) / 1e6, 1), flush=True); clean()
+    print(X, Y, 'DONE', round(time.time() - t0), 's ok', len(ok), 'none', sum(r is None for r in res.values()), 'err', len(er), er[:2], 'MB', round(sum(len(b['im']) for r in ok for b in r['b']) / 1e6, 1), 'Mpx', round(sum(b['sh'][0] * b['sh'][1] for r in ok for b in r['b']) / 1e6, 1), flush=True)
 
 if __name__ == '__main__':
     for a in sys.argv[2:]: cell(*map(int, a.split(',')), int(sys.argv[1]))

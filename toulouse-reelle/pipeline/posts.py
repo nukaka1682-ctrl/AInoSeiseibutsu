@@ -27,12 +27,23 @@ def rays(R, q=8):
     up = lambda m: cv2.resize(m.astype(np.float32), None, fx=q, fy=q, interpolation=cv2.INTER_LINEAR)[q:-q, q:-q]
     lo = up(t) + ((np.arange(AZ, dtype=np.float32) + .5) / AZ)[None]; return lo - np.floor(lo), up(la)
 
+@njit(cache=True, fastmath=True)
+def _ridge(L, P, wc, ws, of, out):
+    """横に 1 回だけ足し上げておき、どの幅の平均も、その差で求める"""
+    H, W = L.shape; n = W - 2 * P; C = np.empty(W + 1)
+    for y in range(H):
+        C[0] = 0.
+        for x in range(W): C[x + 1] = C[x] + L[y, x]
+        for k in range(len(wc)):
+            a, b, o = wc[k] // 2, ws[k] // 2, of[k]; ia, ib = 1. / wc[k], 1. / ws[k]
+            for x in range(n):
+                p = x + P; c = (C[p + a + 1] - C[p - a]) * ia; l = (C[p - o + b + 1] - C[p - o - b]) * ib - c; r = (C[p + o + b + 1] - C[p + o - b]) * ib - c; out[k, y, x] = max(min(l, r), 0.) + min(max(l, r), 0.)
+
+_WC = np.array([max(1, w - 1) | 1 for w in WD]); _WS = np.array([max(3, int(w * 1.1)) | 1 for w in WD]); _WO = np.array([int(round(w * .75 + s / 2)) for w, s in zip(WD, _WS)])
 def ridges(img, lo, la):
     """両わきとの明るさの差を、いくつかの幅で測る（正 = 暗いすじ、負 = 明るいすじ）"""
     H, W = img.shape[:2]; a = cv2.remap(img, (lo * W - .5).astype(np.float32), (la * H - .5).astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP); g = a if a.ndim == 2 else cv2.cvtColor(a, cv2.COLOR_BGR2GRAY); L = LG[g]; L = cv2.blur(L, (1, 5)); P = 80; L = np.concatenate([L[:, -P:], L, L[:, :P]], 1); out = np.zeros((len(WD), NE, AZ), np.float32)
-    for k, w in enumerate(WD):
-        c = cv2.blur(L, (max(1, w - 1) | 1, 1)); s = max(3, int(w * 1.1)) | 1; m = cv2.blur(L, (s, 1)); o = int(round(w * .75 + s / 2)); l, r, c = m[:, P - o:-P - o], m[:, P + o:m.shape[1] - P + o], c[:, P:-P]; out[k] = np.maximum(cv2.min(l, r) - c, 0) + np.minimum(cv2.max(l, r) - c, 0)
-    return out, a
+    _ridge(L, P, _WC, _WS, _WO, out); return out, a
 
 @njit(cache=True, fastmath=True)
 def vote(B, Z, ok, x0, y0, cx, cy, cz, RG, SG, low, up, wd, i0, j0):
