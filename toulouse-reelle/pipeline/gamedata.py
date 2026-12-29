@@ -31,12 +31,32 @@ def roads(R):
         E.append([a, b, nid[nm], k, dm(w), d, int(p.get('vitesse_moyenne_vl') or 0), max(lv, 0), *o])
     return dict(names=names, n=nx, e=E)
 
+def shapely_coords(g): return [c[:2] for c in g.coords]
+
+def tram_lines(R):
+    """電車の線路を、1 本ずつ、走る向き（右がわ通行: となりの線路が左に見える向き）にそろえた長い線にする。レールの本当の位置に合わせてある（ゲームの座標）"""
+    import tramway as TW, shapely; c = shapely.Point(PONT_NEUF[0] - E0, PONT_NEUF[1] - N0); U = shapely.line_merge(shapely.union_all([g for g, t in TW.tracks() if t.get('railway') == 'tram' and g.distance(c) < R + 300])); L = [shapely.get_coordinates(g) for g in getattr(U, 'geoms', [U])]; L.sort(key=lambda p: -np.hypot(*np.diff(p, axis=0).T).sum()); out = []
+    def end(p, k=6.): d = np.hypot(*(p - p[-1]).T); i = np.flatnonzero(d >= min(k, d.max() * .99))[-1]; v = p[-1] - p[i]; return v / max(np.hypot(*v), 1e-9)
+    while L:
+        a = L.pop(0)
+        for _ in (0, 1):                                                                       # 分かれ目では、まっすぐ続くほうへつなぐ
+            while True:
+                Q = [(float(end(a) @ -end(q[::-1])), k, q) for k, b in enumerate(L) for q in (b, b[::-1]) if np.hypot(*(q[0] - a[-1])) < .5]; Q = [q for q in Q if q[0] > .9]
+                if not Q: break
+                _, k, q = max(Q, key=lambda q: q[0]); a = np.r_[a, q[1:]]; L.pop(k)
+            a = a[::-1]
+        g = shapely.LineString(a).intersection(c.buffer(R + 300)); out += [q for q in getattr(g, 'geoms', [g]) if q.geom_type == 'LineString' and q.length > 300]
+    o = []
+    for k, g in enumerate(out):
+        v = 0; rest = shapely.union_all([q for m, q in enumerate(out) if m != k]) if len(out) > 1 else None
+        for s_ in np.arange(10, g.length - 10, 20.):
+            p, a, b = g.interpolate(s_), g.interpolate(s_ - 2), g.interpolate(s_ + 2); t = np.array([b.x - a.x, b.y - a.y]); q = shapely.shortest_line(p, rest) if rest is not None else None
+            if q is not None and 1.5 < q.length < 12: w = np.diff(shapely.get_coordinates(q), axis=0)[0]; v += np.sign(t[0] * w[1] - t[1] * w[0])
+        o.append(TW.snap(g if v >= 0 else g.reverse()))
+    return o
+
 def rails(R):
-    C = sg.Point(PONT_NEUF).buffer(R + 300); from shapely.ops import linemerge; L = [sg.LineString([c[:2] for c in f['geometry']['coordinates']]) for f in feats('troncon_de_voie_ferree') if f['properties']['nature'] == 'Tramway']; m = linemerge(sg.MultiLineString(L)); m = [m] if m.geom_type == 'LineString' else list(m.geoms); o = []
-    for l in m:
-        g = l.intersection(C)
-        for s in (g.geoms if hasattr(g, 'geoms') else [g]):
-            if s.length > 300: o.append([v for c in s.simplify(.2).coords for v in (dm(c[0] - E0), dm(c[1] - N0))])
+    T_ = tram_lines(R); o = [[v for x, y in shapely_coords(g.simplify(.08)) for v in (dm(x), dm(y))] for g in T_]
     P = [(q['tags'].get('name', ''), *to_l93(q['lon'], q['lat'])) for q in poi() if q['tags'].get('railway') == 'tram_stop']; S = {}
     for n, x, y in P:
         if math.hypot(x - PONT_NEUF[0], y - PONT_NEUF[1]) < R: S.setdefault(n, []).append((x, y))

@@ -3,7 +3,7 @@
   2. 地面の模様を、5 cm と 20 cm の航空写真に合わせた時のずれ
   3. 測量の点で位置の分かっている柱が、写真に写っている向き
 使い方: python3 poses_net.py match <並列>      → $OUT/pose/link3/<X>_<Y>.npz"""
-import sys, os, json, math, time, glob
+import pickle, sys, os, json, math, time, glob
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '1')
 import numpy as np
@@ -243,7 +243,42 @@ def load_sky():
         L = []
         for p, a, m in z['O']: A = np.zeros((6, 6)); A[iu] = a; A = A + A.T - np.diag(np.diag(A)); L.append((TI @ np.array(p), TT.T @ A @ TT, m[0], m[1]))
         O[i] = L; now[i] = z['now']
+
+    if os.path.exists(SG):                                                                      # 解いた位置のまわりで、もう一度合わせた候補（もとの位置からのずれに直して加える）
+        for l in open(SG):
+            if not l.endswith('}\n'): continue
+            z = json.loads(l); i = ix.get(z['id'])
+            if i is None or not z.get('O'): continue
+            c, r = np.array(z['C']) - P['C'][i], np.array(z['R']).reshape(3, 3); L = O.setdefault(i, []); now.setdefault(i, z['now'])
+            for p, a, m in z['O']:
+                A = np.zeros((6, 6)); A[iu] = a; A = A + A.T - np.diag(np.diag(A)); y = TI @ np.array(p); x = np.r_[c + y[:3], PK._log(turn(y[3:], r) @ P['R'][i].T)]; q = (x, TT.T @ A @ TT, m[0], m[1]); k = [k for k, w in enumerate(L) if np.hypot(*(w[0][:2] - x[:2])) < .15 and abs(w[0][5] - x[5]) < .009]
+                if not k: L.append(q)
+                elif q[2] > L[k[0]][2]: L[k[0]] = q
     return O, now
+
+SG = OUT + '/pose/sky3.jsonl'
+def _more(a):
+    i, C, R = a; id = str(F.poses()['ids'][i])
+    try:
+        z = sky(i, C, R, rad=1.05, step=.35, nk=3)
+        if z is None: return dict(id=id, none=1)
+        return dict(id=id, C=np.round(C, 4).tolist(), R=np.round(R, 7).ravel().tolist(), now=np.round(z[0], 4).tolist(), O=[[np.round(p, 4).tolist(), np.round(A, 3)[np.triu_indices(6)].tolist(), np.round(m, 4).tolist()] for p, A, m in z[1][:4]])
+    except Exception as e: return dict(id=id, err=repr(e)[:160])
+
+def skymore(n):
+    """となりの写真とのつながりで動いた写真の空の線を、解いた位置（net_state.pkl）のまわりで合わせ直す → sky3.jsonl"""
+    from multiprocessing import Pool
+    P = F.poses(); Z = pickle.load(open(OUT + '/pose/net_state.pkl', 'rb')); V = json.load(open(OUT + '/pose/net.json')); T = []
+    for k, i in enumerate(Z['no']):
+        i = int(i); v = V.get(str(P['ids'][i]))
+        if P['kind'][i] == 'X' or v is None or not Z['cand'][k]: continue
+        if Z['d2'][k] > 5 or not v['good'] and v['s'] < 3 or v['s'] > .3 and v['s'] < 3: T.append((i, Z['C'][k], Z['R'][k]))
+    T.sort(key=lambda t: (int((t[1][0] + E0) // 250), int((t[1][1] + N0) // 250))); print('photos', len(T), flush=True); t0 = time.time()
+    with Pool(n) as p, open(SG, 'w') as f:
+        for k, z in enumerate(p.imap(_more, T, chunksize=12)):
+            f.write(json.dumps(z) + '\n')
+            if k % 200 == 0: f.flush(); print(k, len(T), round(time.time() - t0), 's', flush=True)
+    print('SKY DONE', flush=True)
 
 def turn(w, R): return PK.rot(w) @ R
 
@@ -287,15 +322,36 @@ def choose(O, D, C0, R0, say=True):
     if say: c0 = [M[int(U[i].argmin()), int(U[j].argmin())] for i, j, M in E]; c1 = [M[pick[i], pick[j]] for i, j, M in E]; print('候補えらび', it, '回 組', len(E), 'くいちがい 50/75/90 %: 前', np.percentile(c0, [50, 75, 90]).round(2), '後', np.percentile(c1, [50, 75, 90]).round(2), '選び直した写真', sum(pick[i] != int(U[i].argmin()) for i in U), '/', len(U), flush=True)
     return pick, E
 
+def run_pairs(n, T, C, d):
+    """組 T を、升ごと・60 組ずつの仕事に分けて見くらべる"""
+    from multiprocessing import Pool
+    PK.LD = f'{OUT}/pose/{d}'; G = {}
+    for i, j in T: G.setdefault((int((C[i, 0] + E0) // 250 * 250), int((C[i, 1] + N0) // 250 * 250)), []).append((i, j))
+    for v in G.values(): v.sort(key=lambda p: (round((C[p[0], 0] + C[p[0], 1]) / 30), p))
+    L = [((X, Y) if k == 0 else (f'{X}p{k // 60}', Y), v[k:k + 60]) for (X, Y), v in G.items() for k in range(0, len(v), 60)]; L.sort(key=lambda t: -len(t[1])); t0 = time.time()
+    with Pool(n) as p:
+        for k, q in enumerate(p.imap_unordered(PK.cell, L)):
+            if k % 10 == 0: print(k + 1, len(L), *q, round(time.time() - t0), 's', flush=True)
+    print('MATCH DONE', flush=True)
+
+def again(n, d='link5', move=.5, rmax=2700.):
+    """2 回目の見くらべ: いちど解いた位置（net.json）で、前の見くらべの時から動いた写真と、まだあいまいな写真を、もっと多くの写真と比べる"""
+    P = F.poses(); C0 = P['C'].copy(); O, _ = load_sky(); Cb, _ = best_poses(O); V = json.load(open(OUT + '/pose/net.json')); C, R = P['C'].copy(), P['R'].copy(); u = P['use'] & (P['kind'] == 'X'); amb = []; ix = {str(q): k for k, q in enumerate(P['ids'])}
+    for k, v in V.items():
+        i = ix[k]; C[i] = np.array(v['C']) - [E0, N0, H0]; R[i] = np.array(v['R']).reshape(3, 3); u[i] = v['good']
+        if not v['good'] and v['s'] < 4 and (v['fm'] > .5 or P['use'][i]): amb.append(i)
+    mv = np.hypot(*(C - Cb)[:, :2].T); P = override(C, R); P['use'] = u; r = np.hypot(C[:, 0] + E0 - PONT_NEUF[0], C[:, 1] + N0 - PONT_NEUF[1]); f = lambda q: [int(i) for i in q if r[i] < rmax and str(P['kind'][i]) in PK.KIND]; _, S = load(('link4', 'link3', 'link2', 'link')); far = f(np.flatnonzero(u & (mv > move) & (P['kind'] != 'X')))
+    T = sorted({p for p in PK.pairs(far, 4, 1) + PK.pairs(f(amb), 7, 1) if p not in S or mv[p[0]] > move or mv[p[1]] > move}); print('動いた写真', len(far), 'あいまいな写真', len(amb), '組', len(T), flush=True); run_pairs(n, T, C, d)
+
+SW_, SB = float(os.environ.get('SKW', 1)), float(os.environ.get('SKB', 10))                        # 空の線の重みと、はなれた時にゆるめる度合い
 def solve(O, pick, D, C0, R0, sd, it=18, say=True, cov=None):
     """全部の写真を同時に解く: 空の線（候補ごとの 2 次式。近い候補に乗りかえてよい）+ となりの写真と同じ点。sd = 候補のない写真（撮影車など）の誤差の見こみ (m ×3, rad ×3)"""
-    import scipy.sparse as sp, scipy.sparse.linalg as sl
     I, J, N, A, B, FL, SW = D; no = np.unique(np.r_[I, J, [i for i in O if O[i]]]).astype(int); mp = np.full(len(C0), -1); mp[no] = np.arange(len(no)); n = len(no); Cs, Rs = C0[no].copy(), R0[no].copy(); C, R = Cs.copy(), Rs.copy(); cand = [O.get(int(i)) or None for i in no]; rk = [rank(L) if L else None for L in cand]
     for k, i in enumerate(no):
         if cand[k]: x = cand[k][pick[int(i)]][0]; C[k] = C[k] + x[:3]; R[k] = turn(x[3:], R[k])
     I, J = mp[I], mp[J]; pi, pj = np.repeat(I, N), np.repeat(J, N); o = np.r_[0, np.cumsum(N)]; sd = sd[no]; t = SW[:, 2:] - SW[:, :2]; l = np.maximum(np.hypot(*t.T), 1e-6); nr = np.c_[t[:, 1] / l, -t[:, 0] / l, np.zeros(len(t))]; g = FL == 1; p0 = np.c_[SW[:, :2], np.zeros(len(SW))]
     q = np.array([[0, 0], [5, 0], [-5, 0], [0, 5], [0, -5]]); z = np.array([ground_at(C[:, 0] + E0 + a, C[:, 1] + N0 + b) for a, b in q]).T - H0; z0 = np.where(np.isfinite(z[:, 0]), z[:, 0], C[:, 2] - 1.95); gx = np.clip(np.nan_to_num(z[:, 1] - z[:, 2]) / 10, -.12, .12); gy = np.clip(np.nan_to_num(z[:, 3] - z[:, 4]) / 10, -.12, .12); k = pi[g]; nr[g] = np.c_[-gx[k], -gy[k], np.ones(g.sum())] / np.sqrt(1 + gx[k] ** 2 + gy[k] ** 2)[:, None]; p0[g] = np.c_[C[k, :2], z0[k]]
-    sa, spl = .0030, np.where(g, .05, .16); eff = np.minimum(1, 14 / N)[np.repeat(np.arange(len(N)), N)]; r6 = np.arange(6); lu = None; HP = np.zeros((n, 6, 6)); used = np.zeros(n, int); dist2 = np.zeros(n)
+    sa, spl = .0030, np.where(g, .06, .20); eff = np.minimum(1, 6 / N)[np.repeat(np.arange(len(N)), N)]; r6 = np.arange(6); used = np.zeros(n, int); dist2 = np.zeros(n); t0 = time.time()
     for step in range(it):
         c = 12 * (2.2 / 12) ** min(1, step / (it * .6)); ga, gb_ = np.einsum('nij,nj->ni', R[pi], A), np.einsum('nij,nj->ni', R[pj], B); ca, cb = (ga * nr).sum(1), (gb_ * nr).sum(1); sw = np.abs(cb) > np.abs(ca); s, o_ = np.where(sw, pj, pi), np.where(sw, pi, pj); gs, go = np.where(sw[:, None], gb_, ga), np.where(sw[:, None], ga, gb_); cs = np.where(sw, cb, ca); cs = np.where(np.abs(cs) < .05, np.where(cs < 0, -.05, .05), cs); lm = ((p0 - C[s]) * nr).sum(1) / cs; ok = (lm > .8) & (lm < 60); lm = np.clip(lm, .8, 60)
         e = C[s] + lm[:, None] * gs - C[o_]; L = np.maximum(np.linalg.norm(e, axis=1), .5); eh = e / L[:, None]; u = np.cross(go, np.where((np.abs(go[:, 2]) < .8)[:, None], [0, 0, 1.], [1., 0, 0])); u /= np.linalg.norm(u, axis=1)[:, None]; v = np.cross(go, u); ok &= (eh * go).sum(1) > .5; JJ, rr = [], []
@@ -309,15 +365,19 @@ def solve(O, pick, D, C0, R0, sd, it=18, say=True, cov=None):
         for k in range(n):
             if cand[k] is None: Hp, c0 = np.diag(1 / sd[k] ** 2), np.zeros(6)
             else:
-                dv = [x0[k] - q[0] for q in cand[k]]; d2 = np.array([v @ q[1] @ v for v, q in zip(dv, cand[k])]); m = int((rk[k] + 5 * np.log1p(d2 / 10)).argmin()); used[k] = m; dist2[k] = d2[m]; Hp = cand[k][m][1] / (1 + d2[m] / 10) + np.diag(1 / np.array([1.5, 1.5, .10, .02, .02, .08]) ** 2); c0 = cand[k][m][0]
+                dv = [x0[k] - q[0] for q in cand[k]]; d2 = np.array([v @ q[1] @ v for v, q in zip(dv, cand[k])]); m = int((rk[k] + SB / 2 * np.log1p(SW_ * d2 / SB)).argmin()); used[k] = m; dist2[k] = d2[m]; Hp = SW_ * cand[k][m][1] / (1 + SW_ * d2[m] / SB) + np.diag(1 / np.array([1.5, 1.5, .10, .02, .02, .08]) ** 2); c0 = cand[k][m][0]
             Hd[k] += Hp; b[k] += Hp @ (x0[k] - c0)
-        Ho = H[:, :6, 6:]; a1 = (I[:, None, None] * 6 + r6[None, :, None] + 0 * Ho.astype(int)).ravel(); a2 = (J[:, None, None] * 6 + r6[None, None, :] + 0 * Ho.astype(int)).ravel(); d1 = (np.arange(n)[:, None, None] * 6 + r6[None, :, None] + 0 * Hd.astype(int)).ravel(); d2_ = (np.arange(n)[:, None, None] * 6 + r6[None, None, :] + 0 * Hd.astype(int)).ravel()
-        M = sp.csc_matrix((np.r_[Ho.ravel(), Ho.ravel(), Hd.ravel()], (np.r_[a1, a2, d1], np.r_[a2, a1, d2_])), shape=(6 * n, 6 * n)); M = M + sp.diags(M.diagonal() * 1e-3); lu = sl.splu(M.tocsc(), permc_spec='MMD_AT_PLUS_A', options=dict(SymmetricMode=True)); x = -lu.solve(b.ravel()).reshape(n, 6); x[:, :3] = np.clip(x[:, :3], -1., 1.); x[:, 3:] = np.clip(x[:, 3:], -.1, .1); C += x[:, :3]
+        Ho = H[:, :6, 6:].copy(); Hd[:, r6, r6] *= 1.001; Pi = np.linalg.inv(Hd); mul = lambda v: np.einsum('nij,nj->ni', Hd, v) + add(np.einsum('nij,nj->ni', Ho, v[J]), np.einsum('nji,nj->ni', Ho, v[I])); prec = lambda v: np.einsum('nij,nj->ni', Pi, v)
+        def add(p, q): o_ = np.zeros((n, 6)); np.add.at(o_, I, p); np.add.at(o_, J, q); return o_
+        x = np.zeros((n, 6)); r_ = -b.copy(); zz = prec(r_); pp = zz.copy(); rz = (r_ * zz).sum(); r0 = rz                     # 前処理つきの共役勾配法
+        for _ in range(400):
+            q_ = mul(pp); al = rz / (pp * q_).sum(); x += al * pp; r_ -= al * q_; zz = prec(r_); rn = (r_ * zz).sum()
+            if rn < 1e-9 * r0: break
+            pp = zz + rn / rz * pp; rz = rn
+        x[:, :3] = np.clip(x[:, :3], -1., 1.); x[:, 3:] = np.clip(x[:, 3:], -.1, .1); C += x[:, :3]
         for k in np.nonzero(np.abs(x[:, 3:]).max(1) > 1e-9)[0]: R[k] = turn(x[k, 3:], R[k])
-        if say: print(step, '組', len(N), '写真', n, '動き 50 %% %.4f 最大 %.2f' % (np.median(np.hypot(*x[:, :2].T)), np.abs(x[:, :2]).max()), '合う点 %.3f' % ((res < 3) & ok).mean(), '角度 %.3f°' % np.median(ang[ok & (res < 3)]), flush=True)
-    good = ok & (res < 2.6); cnt = np.add.reduceat(good.astype(int), o[:-1]) if len(N) else np.zeros(0, int); S = np.full((n, 6), np.nan); q = np.arange(n) if cov is None else mp[cov]
-    for s in range(0, len(q), 64):
-        t = q[s:s + 64]; E = np.zeros((6 * n, 6 * len(t))); c_ = np.arange(6 * len(t)); E[(t[:, None] * 6 + r6).ravel(), c_] = 1; X = lu.solve(E); S[t] = np.sqrt(np.maximum(X[(t[:, None] * 6 + r6).ravel(), c_], 0)).reshape(-1, 6)
+        if say: print(step, '組', len(N), '写真', n, '動き 50 %% %.4f 最大 %.2f' % (np.median(np.hypot(*x[:, :2].T)), np.abs(x[:, :2]).max()), '合う点 %.3f' % ((res < 3) & ok).mean(), '角度 %.3f°' % np.median(ang[ok & (res < 3)]), round(time.time() - t0), 's', flush=True)
+    good = ok & (res < 2.6); cnt = np.add.reduceat(good.astype(int), o[:-1]) if len(N) else np.zeros(0, int); Sc = Hd.copy(); Pi = np.linalg.inv(Hd); np.subtract.at(Sc, I, Ho @ Pi[J] @ Ho.transpose(0, 2, 1)); np.subtract.at(Sc, J, Ho.transpose(0, 2, 1) @ Pi[I] @ Ho); w_, v_ = np.linalg.eigh((Sc + Sc.transpose(0, 2, 1)) / 2); w_ = np.maximum(w_, 1e-2); S = np.sqrt(np.einsum('nij,nj,nij->ni', v_, 1 / w_, v_))      # 誤差の見こみ: となりの写真の誤差までを入れた、近い値
     return dict(no=no, C=C, R=R, sd=S, I=I, J=J, N=N, cnt=cnt, used=used, d2=dist2, cand=cand)
 
 DIRS = ('link5', 'link4', 'link3', 'link2', 'link')
@@ -344,7 +404,7 @@ def override(C, R):
 def rematch(n, d='link4', move=.6, rmax=2700.):
     """直した位置で、となりの写真との見くらべをやり直す（あまり動かなかった写真どうしの組は、前の結果を使う）"""
     from multiprocessing import Pool
-    P = F.poses(); C0 = P['C'].copy(); O, _ = load_sky(); C, R = best_poses(O); mv = np.hypot(*(C - C0)[:, :2].T); P = override(C, R); r = np.hypot(C[:, 0] + E0 - PONT_NEUF[0], C[:, 1] + N0 - PONT_NEUF[1]); ids = [int(i) for i in O if O[i] and r[i] < rmax and str(P['kind'][i]) in PK.KIND]; _, S = load(('link3', 'link2', 'link')); T = [p for p in PK.pairs(ids, 4, 1) if p not in S or mv[p[0]] > move or mv[p[1]] > move]; PK.LD = f'{OUT}/pose/{d}'; G = {}
+    P = F.poses(); C0 = P['C'].copy(); O, _ = load_sky(); C, R = best_poses(O); mv = np.hypot(*(C - C0)[:, :2].T); P = override(C, R); u = P['use'] & (P['kind'] == 'X'); u[[i for i in O if O[i] and max(q[2] for q in O[i]) > (.55 if P['use'][i] else .68)]] = True; u0, P['use'] = P['use'], u; r = np.hypot(C[:, 0] + E0 - PONT_NEUF[0], C[:, 1] + N0 - PONT_NEUF[1]); ids = [int(i) for i in O if O[i] and r[i] < rmax and str(P['kind'][i]) in PK.KIND and max(q[2] for q in O[i]) > (.50 if u0[i] else .64)]; _, S = load(('link3', 'link2', 'link')); T = [p for p in PK.pairs(ids, 4, 1) if p not in S or mv[p[0]] > move or mv[p[1]] > move]; PK.LD = f'{OUT}/pose/{d}'; G = {}
     for i, j in T: G.setdefault((int((C[i, 0] + E0) // 250 * 250), int((C[i, 1] + N0) // 250 * 250)), []).append((i, j))
     for v in G.values(): v.sort(key=lambda p: (round((C[p[0], 0] + C[p[0], 1]) / 30), p))
     L = []                                                                                      # 大きな升は分けて、同時に進める
@@ -362,17 +422,23 @@ def judge(Z, O, P, D):
     gz = ground_at(Z['C'][:, 0] + E0, Z['C'][:, 1] + N0) - H0
     for n, i in enumerate(Z['no']):
         i = int(i)
-        if P['kind'][i] == 'X' or not O.get(i): continue
+        if P['kind'][i] == 'X': continue
+        if not O.get(i):                                                                        # 空の線がない写真（並木の下など）: となりの写真とのつながりだけで決まったものだけを直す
+            sd = Z['sd'][n]; s = math.hypot(sd[0], sd[1])
+            if cnt[n] >= 40 and npair[n] >= 2 and cnt[n] > .4 * tot[n] and s < .4 and sd[5] < .02: out[i] = dict(C=[round(float(a), 4) for a in Z['C'][n] + [E0, N0, H0]], R=[round(float(a), 7) for a in Z['R'][n].ravel()], us=[round(float(a), 3) for a in (sd[0], sd[1], sd[2], math.degrees(sd[5]), math.degrees(sd[3]), math.degrees(sd[4]))], good=True, fm=0., net=int(cnt[n]), s=round(s, 3), d2=0.)
+            continue
         L = Z['cand'][n]; q = L[Z['used'][n]]; sd = Z['sd'][n].copy(); link = cnt[n] >= 30 and npair[n] >= 2; x = np.r_[Z['C'][n] - P['C'][i], PK._log(Z['R'][n] @ P['R'][i].T)]; e = rank(L) + 5 * np.log1p(np.array([(x - c[0]) @ c[1] @ (x - c[0]) for c in L]) / 10); far = [math.hypot(*(c[0][:2] - x[:2])) for c in L]; amb = 0.
         for v, d in zip(e, far):                                                                # ほかの候補も同じくらいよい時は、その分の誤差を足す
             if d > .4: amb = max(amb, d * math.exp(-(v - e.min()) / (1. if not link else .35)) * .5)
         fm = q[2]; near = Z['d2'][n] < 25; ok = fm > .60 and near or link and cnt[n] > .35 * tot[n]; dz = Z['C'][n, 2] - gz[n]; ok = ok and (not np.isfinite(dz) or 1.0 < dz < 3.2); s = math.hypot(sd[0], sd[1]) * (1 + max(0, .75 - fm) * 2) + amb; good = bool(ok and s < .45 and sd[5] < .02)
-        out[i] = dict(C=[round(float(a), 4) for a in Z['C'][n] + [E0, N0, H0]], R=[round(float(a), 7) for a in Z['R'][n].ravel()], us=[round(float(a), 3) for a in (max(sd[0], amb * .7), max(sd[1], amb * .7), sd[2], math.degrees(sd[5]), math.degrees(sd[3]), math.degrees(sd[4]))], good=good, fm=round(float(fm), 3), net=int(cnt[n]), s=round(s, 3))
+        out[i] = dict(C=[round(float(a), 4) for a in Z['C'][n] + [E0, N0, H0]], R=[round(float(a), 7) for a in Z['R'][n].ravel()], us=[round(float(a), 3) for a in (max(sd[0], amb * .7), max(sd[1], amb * .7), sd[2], math.degrees(sd[5]), math.degrees(sd[3]), math.degrees(sd[4]))], good=good, fm=round(float(fm), 3), net=int(cnt[n]), s=round(s, 3), d2=round(float(Z['d2'][n]), 1))
     return out
 
 def net(dry=True):
     """選ぶ → 解く → $OUT/pose/net.json（dry でなければ final.json にも入れる。もとは final_prenet.json）"""
-    P = F.poses(); C0, R0 = P['C'].copy(), P['R'].copy(); O, now = load_sky(); D, _ = load(); t = time.time(); print('写真', len(O), '組', len(D[2]), '点', len(D[3]), flush=True); pick, E = choose(O, D, C0, R0); print(round(time.time() - t), 's', flush=True); Z = solve(O, pick, D, C0, R0, PK.prior()); print(round(time.time() - t), 's', flush=True); V = judge(Z, O, P, D); json.dump({str(P['ids'][i]): v for i, v in V.items()}, open(OUT + '/pose/net.json', 'w'))
+    P = F.poses(); C0, R0 = P['C'].copy(), P['R'].copy(); O, now = load_sky(); D, _ = load(); t = time.time(); print('写真', len(O), '組', len(D[2]), '点', len(D[3]), flush=True); pick, E = choose(O, D, C0, R0); print(round(time.time() - t), 's', flush=True); sd = PK.prior(); nx = P['kind'] != 'X'; sd[nx & P['use']] = np.array([1.2, 1.2, .10, 1.5 * D2, 1.5 * D2, 5 * D2]); sd[nx & ~P['use']] = np.array([3., 3., .12, 2 * D2, 2 * D2, 8 * D2]); ST = OUT + '/pose/' + os.environ.get('NETOUT', 'net') + '_state.pkl'
+    if not (os.environ.get('KEPT') and os.path.exists(ST)): Z = solve(O, pick, D, C0, R0, sd); pickle.dump(Z, open(ST, 'wb'))      # KEPT=1: 解いた結果を使い回す（判定だけをやり直す）
+    Z = pickle.load(open(ST, 'rb')); print(round(time.time() - t), 's', flush=True); V = judge(Z, O, P, D); json.dump({str(P['ids'][i]): v for i, v in V.items()}, open(OUT + '/pose/' + os.environ.get('NETOUT', 'net') + '.json', 'w'))
     mv = np.array([math.hypot(v['C'][0] - E0 - C0[i, 0], v['C'][1] - N0 - C0[i, 1]) for i, v in V.items()]); g = np.array([v['good'] for v in V.values()]); u = np.array([bool(P['use'][i]) for i in V])
     for nm, m in (('使えていて、いまも使える', u & g), ('使えていたが、外す', u & ~g), ('新しく使える', ~u & g), ('使えないまま', ~u & ~g)): print(nm, int(m.sum()), '動いた 50/75/90', np.percentile(mv[m], [50, 75, 90]).round(2) if m.any() else '', '誤差', np.round(np.percentile([v['s'] for v, q in zip(V.values(), m) if q], [50, 90]), 2) if m.any() else '')
     if dry: return V
@@ -381,7 +447,7 @@ def net(dry=True):
     if not os.path.exists(f0): shutil.copy(f1, f0)
     J = json.load(open(f1))
     for i, v in V.items():
-        w = J.setdefault(str(P['ids'][i]), dict(kind=str(P['kind'][i]), med=9., fr=0., e=[0] * 6, dif=[0] * 6)); w.update({k: v[k] for k in ('C', 'R', 'us', 'good', 'fm', 'net')})
+        w = J.setdefault(str(P['ids'][i]), dict(kind=str(P['kind'][i]), med=9., fr=0., e=[0] * 6, dif=[0] * 6)); w.update({k: v[k] for k in ('C', 'R', 'us', 'good', 'fm', 'net', 's', 'd2')})
     json.dump(J, open(f1 + '~', 'w')); os.replace(f1 + '~', f1); print('final.json に入れました')
 
 if __name__ == '__main__':
@@ -389,3 +455,5 @@ if __name__ == '__main__':
     if sys.argv[1] == 'sky': skyrun(int(sys.argv[2]), every=len(sys.argv) > 3)
     if sys.argv[1] == 'rematch': rematch(int(sys.argv[2]), *sys.argv[3:4])
     if sys.argv[1] in ('dry', 'apply'): net(sys.argv[1] == 'dry')
+    if sys.argv[1] == 'again': again(int(sys.argv[2]), *sys.argv[3:4])
+    if sys.argv[1] == 'skymore': skymore(int(sys.argv[2]))

@@ -42,18 +42,35 @@ def sweep(a):
                 xm, ym = (x0 + x1) / 2, (y0 + y1) / 2; um, vm = int(u[min(int(ym), H0_ - 1), min(int(xm), W0 - 1)] * sm.shape[1]) % sm.shape[1], int(v[min(int(ym), H0_ - 1), min(int(xm), W0 - 1)] * sm.shape[0])
                 if sm[min(vm, sm.shape[0] - 1), um] > .5: continue
                 cut = int(x0 < 3) + 2 * int(x1 > W0 - 3) + 4 * int(y1 > H0_ - 3) + 8 * int(y0 < 3); r.append([round(ray(xm, ym)[0], 5), round(ray(x0, ym)[0], 5), round(ray(x1, ym)[0], 5), round(ray(xm, y0)[1], 5), round(ray(xm, y1)[1], 5), round(sc, 3), WORDS.index(w), cut, round(ot, 3)])
-        O.append(dict(id=str(P['ids'][i]), k=str(P['kind'][i]), C=[round(float(v), 3) for v in P['C'][i]], d=r))
+        O.append(dict(id=str(P['ids'][i]), k=str(P['kind'][i]), C=[round(float(v), 3) for v in P['C'][i]], R=[round(float(v), 7) for v in P['R'][i].ravel()], d=r))
     json.dump(O, open(f + '~', 'w')); os.replace(f + '~', f); print(X, Y, len(S), 'photos', sum(len(o['d']) for o in O), 'boxes', round(time.time() - t), 's', flush=True)
+
+def turned(o, R0, R1):
+    """探した時の写真の向き R0 で書いた方位と高さの角を、いまの向き R1 に直す"""
+    if R0 is None or not len(o): return o
+    A = np.float64(o); Q = R1 @ R0.T; out = A.copy()
+    def go(az, el): d = np.c_[np.sin(az) * np.cos(el), np.cos(az) * np.cos(el), np.sin(el)] @ Q.T; return np.arctan2(d[:, 0], d[:, 1]), np.arctan2(d[:, 2], np.hypot(d[:, 0], d[:, 1]))
+    em = (A[:, 3] + A[:, 4]) / 2; a, _ = go(A[:, 0], em); l, _ = go(A[:, 1], em); r, _ = go(A[:, 2], em); _, t = go(A[:, 0], A[:, 3]); _, b = go(A[:, 0], A[:, 4]); out[:, :5] = np.c_[a, l, r, t, b]; return out.tolist()
+
+_OLD = None
+def old_R(i):
+    """位置を全部合わせ直す前の写真の向き（R を書いていない古い結果のため）"""
+    global _OLD
+    if _OLD is None: f = f'{OUT}/pose/final_prenet.json'; _OLD = json.load(open(f)) if os.path.exists(f) else {}
+    return np.array(_OLD[i]['R']).reshape(3, 3) if i in _OLD else None
 
 def dets(X, Y, m=30):
     """まわりの升もふくめた「柱」の一覧 → 写真ごとの位置 C と、(写真, 方位, 左, 右, 上, 下, 点数, 言葉, 切れ方)"""
-    C, D, I = [], [], []
+    C, D, I = [], [], []; P = F.poses(); global _IX
+    if '_IX' not in globals(): _IX = {str(q): k for k, q in enumerate(P['ids'])}
     for a in (-250, 0, 250):
         for b in (-250, 0, 250):
             f = f'{OUT}/net/raw/{X + a}_{Y + b}.json'
             for o in json.load(open(f)) if os.path.exists(f) else []:
-                x, y = o['C'][0] + E0, o['C'][1] + N0
-                if X - m < x < X + 250 + m and Y - m < y < Y + 250 + m: D += [(len(C), *q[:8]) for q in o['d']]; C.append(o['C']); I.append(o['id'])
+                i = _IX.get(o['id'])
+                if i is None or not P['use'][i]: continue
+                c = P['C'][i]; x, y = c[0] + E0, c[1] + N0
+                if X - m < x < X + 250 + m and Y - m < y < Y + 250 + m: D += [(len(C), *q[:8]) for q in turned(o['d'], np.array(o['R']).reshape(3, 3) if 'R' in o else old_R(o['id']), P['R'][i])]; C.append([float(v) for v in c]); I.append(o['id'])
     return np.float64(C).reshape(-1, 3), np.float64(D).reshape(-1, 9), I
 
 wrap = lambda a: (a + math.pi) % (2 * math.pi) - math.pi

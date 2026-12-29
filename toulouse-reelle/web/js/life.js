@@ -77,7 +77,7 @@ const busyAt = h => { const A = [[0, .12], [5, .05], [7, .35], [9, .8], [12, 1],
 export class Life {
   constructor(data, geo, world, scene, sh, amount = 1) {
     this.w = world; this.geo = geo; this.near = []; this.am = amount; this.scene = scene; this.sh = sh; const touch = matchMedia('(pointer: coarse)').matches; this.k = touch ? .55 : 1; this.mat = matProp(); this.I = {}; this.P = new Crowd(scene, sh, 160, touch); this.walk = []; this.sit = []; this.car = []; this.velo = []; this.flock = []; this.side = new Map(); this.lane = new Map(); this.ref = null; this.hot = true; this.h = 16;
-    this.tr = (data?.tram || []).map(a => { const p = [], L = [0]; for (let i = 0; i < a.length; i += 2) p.push(a[i] / 10, a[i + 1] / 10); for (let i = 2; i < p.length; i += 2) L.push(L[L.length - 1] + Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1])); const len = L[L.length - 1], st = (data.tstop || []).map(([n, x, y]) => { let b = 1e9, s = 0; for (let q = 0; q < len; q += 6) { const c = this.on({ p, L }, q), d = Math.hypot(c[0] - x / 10, c[1] - y / 10); if (d < b) { b = d; s = q; } } return b < 40 ? s : -1; }).filter(s => s >= 0).sort((a, b) => a - b); return { p, L, len, st, T: [] }; });
+    this.tr = (data?.tram || []).map(a => { const p = [], L = [0]; for (let i = 0; i < a.length; i += 2) p.push(a[i] / 10, a[i + 1] / 10); for (let i = 2; i < p.length; i += 2) L.push(L[L.length - 1] + Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1])); const len = L[L.length - 1], st = (data.tstop || []).map(([n, x, y]) => { let b = 1e9, s = 0; for (let q = 0; q < len; q += 6) { const c = this.on({ p, L }, q), d = Math.hypot(c[0] - x / 10, c[1] - y / 10); if (d < b) { b = d; s = q; } } return b < 40 ? s : -1; }).filter(s => s >= 0).sort((a, b) => a - b); return { p, L, len, st, T: [] }; }); for (const l of this.tr) { const n = l.p.length; l.nx = this.tr.find(m => m !== l && Math.hypot(m.p[0] - l.p[n - 2], m.p[1] - l.p[n - 1]) < 40); }
   }
   inst(k, cap = 24) { return this.I[k] ||= new Inst(this.scene, this.sh, MOD[k](), cap, this.mat, k.startsWith('car') ? CL[+k[3]] : k === 'bus' ? [11.8, 2.5] : k.startsWith('tram') ? [6.4, 2.4] : null); }
   on(l, s) { const { p, L } = l; s = clamp(s, 0, L[L.length - 1]); let a = 0, b = L.length - 1; while (b - a > 1) { const m = a + b >> 1; if (L[m] <= s) a = m; else b = m; } const t = (s - L[a]) / Math.max(1e-6, L[b] - L[a]); return [p[a * 2] + (p[b * 2] - p[a * 2]) * t, p[a * 2 + 1] + (p[b * 2 + 1] - p[a * 2 + 1]) * t]; }
@@ -144,10 +144,24 @@ export class Life {
       const ux = bx - a.x, uy = by - a.y, u = ux * Math.cos(a.r) + uy * Math.sin(a.r), w2 = -ux * Math.sin(a.r) + uy * Math.cos(a.r), hl = a.L / 2 + .3, hw = bk ? .45 : a.k === 'bus' ? 1.55 : 1.2; if (Math.abs(u) < hl && Math.abs(w2) < hw) { const px = hw - Math.abs(w2), s = Math.sign(w2) || 1; bike.p.x += -Math.sin(a.r) * s * px; bike.p.z -= Math.cos(a.r) * s * px; if (bike.v > 2 && !(a.hit > 0)) { bike.v *= .4; bike.onHit?.(2); a.hit = 1.5; } } a.hit = (a.hit || 0) - dt;
     }
   }
+  // 路面電車: 線路 1 本ごとに一方通行（右がわ通行）。終点で待ってから、わたり線を通って、となりの線路で折り返す
+  trat(t, l, s) { const a = this.on(l, s); if (!t.o) return a; const q = s - t.s0; let w = clamp((q - 6) / 34, 0, 1); w *= w * (3 - 2 * w); if (w >= 1) return a; const b = this.on(t.o, t.so - q); return [b[0] + (a[0] - b[0]) * w, b[1] + (a[1] - b[1]) * w]; }
   trams(dt, at, bike, B) {
-    for (const l of this.tr) { if (!l.near || (l.t = (l.t || 0) - dt) < 0) { l.t = 2; let m = 1e9; for (let i = 0; i < l.p.length; i += 2) m = Math.min(m, Math.hypot(l.p[i] - at.x, l.p[i + 1] + at.z)); l.near = m < 500 ? 1 : -1; } if (l.near < 0) { l.T.length = 0; continue; } if (l.T.length < 2 && B > .05) l.T.push({ s: l.T.length ? (l.T[0].s + l.len * .5) % l.len : R() * l.len, v: 8, w: 0, dir: l.T.length ? -1 : 1 });
-      for (const t of l.T) { const nx = l.st.map(s => (s - t.s) * t.dir).filter(d => d > 1); const d = nx.length ? Math.min(...nx) : 999, u = Math.min((t.dir > 0 ? l.len - t.s : t.s) - 25, 999); if (t.w > 0) { t.w -= dt; t.v = 0; } else { const vm = Math.min(9.5, Math.sqrt(Math.max(0, d - 2) * 2 * 1), Math.sqrt(Math.max(0, u) * 2) + .2); t.v += clamp(vm - t.v, -1.4 * dt, 1.0 * dt); if (d < 3.2 && t.v < 1.6) { t.w = rr(14, 22); t.s += (d + 1.2) * t.dir; } } t.s += t.v * dt * t.dir; if (t.dir > 0 && t.s > l.len - 26 || t.dir < 0 && t.s < 26) t.dir = -t.dir;
-        for (let i = 0; i < 5; i++) { const o = (i - 2) * 6.45, s = t.s + o, a = this.on(l, s - 1.8), b = this.on(l, s + 1.8), x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2; if (Math.hypot(x - at.x, y + at.z) > 330) continue; const z = this.w.height(x, -y); if (z === null) continue; const r = Math.atan2(b[1] - a[1], b[0] - a[0]) + (i === 0 ? PI : 0); this.inst(i === 0 || i === 4 ? 'tramA' : 'tramB', 12).put(x, z, -y, r, lin([96, 108, 170])); if (i === 2) { const e = Math.hypot(x - bike.p.x, -y - bike.p.z); if (e < 80) this.near.push({ d: e, pan: clamp(((x - bike.p.x) * Math.cos(bike.h) + (-y - bike.p.z) * Math.sin(bike.h)) / 20, -1, 1), v: t.v, k: 'tram' }); } } } }
+    for (const l of this.tr) {
+      if (!l.near || (l.t = (l.t || 0) - dt) < 0) { l.t = 2; let m = 1e9; for (let i = 0; i < l.p.length; i += 2) m = Math.min(m, Math.hypot(l.p[i] - at.x, l.p[i + 1] + at.z)); l.near = m < 500 ? 1 : -1; }
+      if (l.near < 0) { l.T.length = 0; l.full = 0; continue; }
+      if (!l.full && B > .05) { l.full = 1; const s0 = R() * l.len, n = Math.max(1, Math.round(l.len / 2700)); for (let k = 0; k < n; k++) l.T.push({ s: 17 + (s0 + k * l.len / n) % (l.len - 34), v: 8, w: 0 }); }
+      for (let k = l.T.length - 1; k >= 0; k--) {
+        const t = l.T[k], nx = l.st.find(s => s - t.s > 1 && s < l.len - 17.5), d = nx === undefined ? 999 : nx - t.s, u = Math.max(0, l.len - 17 - t.s);
+        if (t.w > 0) { t.w -= dt; t.v = 0; } else { const vm = Math.min(9.5, Math.sqrt(Math.max(0, d - 2) * 2), Math.sqrt(u * 2) + .2); t.v += clamp(vm - t.v, -1.4 * dt, 1.0 * dt); if (d < 3.2 && t.v < 1.6) { t.w = rr(14, 22); t.s += d + 1.2; } }
+        t.s = Math.min(t.s + t.v * dt, l.len - 17); if (t.o && t.s - 17 - t.s0 > 42) t.o = null;
+        if (u < .5 && !(t.w > 0)) {
+          if (!t.end) { t.end = 1; t.w = rr(16, 28); }
+          else { l.T.splice(k, 1); const m = l.nx; if (m) { const c = this.on(l, t.s); let b = 1e9, s1 = 17; for (let q = 17; q < Math.min(m.len, 120); q++) { const e = this.on(m, q), g = Math.hypot(e[0] - c[0], e[1] - c[1]); if (g < b) { b = g; s1 = q; } } m.T.push({ s: s1, s0: s1, so: t.s, o: l, v: 0, w: 0 }); } else l.T.push({ s: 17, v: 0, w: 0 }); continue; }
+        }
+        for (let i = 0; i < 5; i++) { const o = (i - 2) * 6.45, s = t.s + o, a = this.trat(t, l, s - 1.8), b = this.trat(t, l, s + 1.8), x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2; if (Math.hypot(x - at.x, y + at.z) > 330) continue; const z = this.w.height(x, -y); if (z === null) continue; const r = Math.atan2(b[1] - a[1], b[0] - a[0]) + (i === 0 ? PI : 0); this.inst(i === 0 || i === 4 ? 'tramA' : 'tramB', 12).put(x, z, -y, r, lin([96, 108, 170])); if (i === 2) { const e = Math.hypot(x - bike.p.x, -y - bike.p.z); if (e < 80) this.near.push({ d: e, pan: clamp(((x - bike.p.x) * Math.cos(bike.h) + (-y - bike.p.z) * Math.sin(bike.h)) / 20, -1, 1), v: t.v, k: 'tram' }); } }
+      }
+    }
   }
   // ハト: 広場で歩いてついばみ、近づくと飛び立つ
   birds(dt, at, bike, h, fresh) {

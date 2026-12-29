@@ -21,12 +21,12 @@ def poses():
     global _POSE
     if _POSE is None:
         import pickle
-        cf, key = OUT + '/pose/cache.pkl', [2] + [(f, os.path.getmtime(f)) for f in (OUT + '/pose/final.json', OUT + '/pose/pontneuf.json', OUT + '/panos.pkl') if os.path.exists(f)]      # 地面の高さとの照らし合わせに1分以上かかるので、結果をとっておく
+        cf, key = OUT + '/pose/cache.pkl', [3] + [(f, os.path.getmtime(f)) for f in (OUT + '/pose/final.json', OUT + '/pose/pontneuf.json', OUT + '/panos.pkl') if os.path.exists(f)]      # 地面の高さとの照らし合わせに1分以上かかるので、結果をとっておく
         if os.path.exists(cf):
             q = pickle.load(open(cf, 'rb'))
             if q['key'] == key: _POSE = q['p']; return _POSE
         F = json.load(open(OUT + '/pose/final.json')); ids = list(F); kind = np.array([F[i]['kind'] for i in ids]); good = np.array([F[i]['good'] for i in ids]); us = np.array([F[i]['us'] for i in ids])
-        X = kind == 'X'; use = np.where(X, us[:, :2].max(1) < .7, good); w = np.where(X, np.where(good, 1., .85), .70); near = ~X & ~use & (us[:, :2].max(1) < 1.4) & (us[:, 3] < 5)      # near: 位置が 1 m ほどずれているかもしれない写真（ほかに写真のない壁にだけ使う）
+        X = kind == 'X'; use = np.where(X, us[:, :2].max(1) < .7, good); w = np.where(X, np.where(good, 1., .85), .70); s_, d2 = np.array([F[i].get('s', .15) for i in ids]), np.array([F[i].get('d2', 0.) for i in ids]); w = np.where(X, w, np.where((s_ > .25) | (d2 > 9), .58, np.where((s_ < .12) & (d2 < 3), .74, .68))); near = ~X & ~use & (us[:, :2].max(1) < 1.4) & (us[:, 3] < 5)      # near: 位置が 1 m ほどずれているかもしれない写真（ほかに写真のない壁にだけ使う）
         ex = OUT + '/pose/pontneuf.json'                                      # 目印に合わせて直した写真（ポン・ヌフ）
         if os.path.exists(ex):
             K = PL.panos()

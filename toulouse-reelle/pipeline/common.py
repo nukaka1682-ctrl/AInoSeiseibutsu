@@ -154,7 +154,12 @@ def ras_window(k, x0, y0, x1, y1):
 
 def ground_at(E, N, r=1.5):
     """点ごとの地面の高さ (m, NGF)。まわり r m の中央の値。測れていない所は NaN"""
-    E, N = np.atleast_1d(np.asarray(E, float)), np.atleast_1d(np.asarray(N, float)); o = np.arange(-r, r + .01, .5); V = np.full((len(E), len(o) ** 2), np.nan); k = 0
+    E, N = np.atleast_1d(np.asarray(E, float)), np.atleast_1d(np.asarray(N, float)); q = np.floor(E / 1000) * 1e5 + np.floor(N / 1000); u = np.unique(q)
+    if len(u) > 9:                                                                             # 広い範囲の点は、1 km の升ごとに分ける（格子を何度も読み直さないため）
+        R = np.empty(len(E))
+        for c in u: m = q == c; R[m] = ground_at(E[m], N[m], r)
+        return R
+    o = np.arange(-r, r + .01, .5); V = np.full((len(E), len(o) ** 2), np.nan); k = 0
     for dx in o:
         for dy in o:
             x, y = E + dx, N + dy; X, Y = (x // 1000).astype(int), (y // 1000).astype(int)

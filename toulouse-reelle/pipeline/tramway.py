@@ -18,6 +18,18 @@ def tracks():
         _C['t'] = o
     return _C['t']
 
+def snap(g):
+    """OSM の線路（30〜60 cm ずれている）を、航空写真のレールに合わせた線（tramrail.json）に寄せる"""
+    if 'fine' not in _C:
+        f = os.path.dirname(os.path.abspath(__file__)) + '/tramrail.json'; _C['fine'] = shapely.STRtree([shapely.LineString(np.array(l)[:, :2]) for l in json.load(open(f))['line'] if len(l) > 1]) if os.path.exists(f) else None
+    T = _C['fine']
+    if T is None or g.length < 1: return g
+    s = np.linspace(0, g.length, max(2, int(g.length / 2) + 1)); q = shapely.line_interpolate_point(g, s); P = shapely.get_coordinates(q); i, d = T.query_nearest(q, max_distance=1.2, return_distance=True, all_matches=False); D = np.zeros_like(P); ok = np.zeros(len(P), bool)
+    if not len(i[0]): return g
+    L = T.geometries[i[1]]; D[i[0]] = shapely.get_coordinates(shapely.line_interpolate_point(L, shapely.line_locate_point(L, q[i[0]]))) - P[i[0]]; ok[i[0]] = True; far = np.abs(s[:, None] - s[ok][None]).min(1); D = np.stack([np.interp(s, s[ok], D[ok, k]) for k in (0, 1)], 1) * np.clip(1 - far / 20, 0, 1)[:, None]
+    if len(D) > 6: D = np.stack([np.convolve(np.pad(D[:, k], 2, mode='edge'), np.ones(5) / 5, 'valid') for k in (0, 1)], 1)
+    return shapely.LineString(P + D)
+
 def near(X, Y, m):
     b = shapely.box(X - E0 - m, Y - N0 - m, X - E0 + 250 + m, Y - N0 + 250 + m); return [(g.intersection(b), t) for g, t in tracks() if g.intersects(b)]
 
@@ -146,17 +158,17 @@ def level(X, Y, m=30):
 CW, SP = 6.15, 6.75                                                                            # 線路の上の、電線の高さと、横の線のまん中の高さ（m）
 def wires(X, Y, poles):
     """架線。poles: まわりの柱 [(x, y, 高さ m)]（ゲームの座標）。戻り値 [[太さ（半径 mm）, [x, y, z], …], …]"""
-    L = [(g, t) for g, t in near(X, Y, 28) if g.length > 2 and 'tunnel' not in t]
+    L = [(snap(q), t) for g, t in near(X, Y, 28) for q in getattr(g, 'geoms', [g]) if q.geom_type == 'LineString' and q.length > 2 and 'tunnel' not in t]
     if not L: return []
     lv = level(X, Y); inn = lambda p: 0 <= p[0] + E0 - X < 250 and 0 <= p[1] + N0 - Y < 250; A = shapely.line_merge(shapely.union_all([g for g, _ in L])); A = [g for g in getattr(A, 'geoms', [A]) if g.length > 4]; out = []; bld = ras_window('bld', X - 28, Y - 28, X + 278, Y + 278)
     for g in A:                                                                                # 線路ごとの電線。まがりでは、吊る所ごとに折れた線になる
         n = max(1, round(g.length / 6.)); P = shapely.get_coordinates(shapely.line_interpolate_point(g, np.linspace(0, g.length, n + 1))); z = lv(P); z = np.convolve(np.pad(z, 2, mode='edge'), np.ones(5) / 5, 'valid') + CW
         for k in range(n):
             if inn((P[k] + P[k + 1]) / 2): out.append([6, [*P[k], z[k]], [*P[k + 1], z[k + 1]]])
-    def wall(p, d, r0, r1):                                                                    # p から d の向きへ、高い壁に当たる所
+    def wall(p, d, r0, r1, hm=7.3):                                                            # p から d の向きへ、高さ hm より高い壁に当たる所と、その高さ
         for r in np.arange(r0, r1, .25):
             q = p + d * r; i, j = int((Y + 278 - N0 - q[1]) / .25), int((q[0] + E0 - X + 28) / .25)
-            if 0 <= i < bld.shape[0] and 0 <= j < bld.shape[1] and np.isfinite(bld[i, j]) and bld[i, j] - H0 - lv(q[None])[0] > 7.3: return q
+            if 0 <= i < bld.shape[0] and 0 <= j < bld.shape[1] and np.isfinite(bld[i, j]) and bld[i, j] - H0 - lv(q[None])[0] > hm: return q, bld[i, j] - H0 - lv(q[None])[0]
     U = shapely.union_all(A); C = []
     for x, y, H in poles:
         p = np.array([x, y], float); d = U.distance(shapely.Point(p))
@@ -176,8 +188,9 @@ def wires(X, Y, poles):
         O = [o for o in C if o[1] is not p and rf + 1.1 < (o[1] - p) @ v < rf + 14. and abs((o[1] - p) @ c) < 4.2]; b = min(O, key=lambda o: abs((o[1] - p) @ c) * 2 + (o[1] - p) @ v)[1] if O else None; zb = None
         if b is not None: used.append(b); zb = lv(b[None])[0] + 7.4
         else:
-            b = wall(p, v, rf + 1.4, rf + 15.)
-            if b is not None: zb = lv(b[None])[0] + 7.1
+            w = wall(p, v, rf + 1.4, rf + 15.) or (rf > 8.2 and wall(p, v, rf + 1.4, rf + 20., 5.2))      # 線路が遠い時は、低い家の壁の上のほうにも留める
+            if w: b = w[0]; zb = lv(b[None])[0] + min(7.1, w[1] - .3)
+        if b is None and rf > 8.2: continue                                                    # 8 m より長い腕はない（向かいがわの留め場所が分からない）
         used.append(p); mid_.append(p + v * min(rf, 6.))
         if not inn(p): continue
         if b is not None:                                                                      # 両がわから張った横の線

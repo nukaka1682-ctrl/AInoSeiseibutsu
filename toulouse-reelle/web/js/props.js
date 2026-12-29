@@ -200,7 +200,7 @@ void mat(int m, vec3 col, out vec3 c, out float gl, out float em) { gl = .04; em
 // 街の中の映り込み: 地面・向かいの建物（窓つき）・空。車の塗装と窓は、これがあると本物らしく見える
 const TOWN = /* glsl */`
 vec3 town(vec3 r) { float h = max(length(r.xz), 1e-3), el = r.y / h, az = atan(r.z, r.x) * 2.9; vec2 k = vec2(floor(az), 3.); float f = az - k.x, top = .36 + .46 * h21(k), y = el / top; vec3 sky = mix(uFogCol, uSkyUp * 1.15, smoothstep(.15, 1.7, el)); sky = mix(sky, vec3(dot(sky, vec3(.3, .5, .2))), .35) * 1.55;
-  vec3 w = mix(vec3(1.35, .76, .55), vec3(1.25, 1.08, .88), step(.5, h21(k + 7.))) * uBounce * mix(1., 2.1, h21(k + 11.)); vec2 q = vec2(f * 4., y * 3.4); vec2 e = abs(fract(q) - .5); w *= mix(1., .55, smoothstep(.33, .17, e.x) * smoothstep(.40, .22, e.y)); vec3 g = uBounce * .72;
+  float u = h21(k + 7.); vec3 w = (u < .28 ? vec3(1.12, .82, .69) : u < .74 ? vec3(1.10, 1.01, .90) : vec3(.56, .61, .47)) * uBounce * mix(.80, 1.45, h21(k + 11.)); vec2 q = vec2(f * 4., y * 3.4); vec2 e = abs(fract(q) - .5); if (u < .74) w *= mix(1., .62, smoothstep(.33, .17, e.x) * smoothstep(.40, .22, e.y)); vec3 g = uBounce * .72;
   return mix(mix(g, w, smoothstep(-.02, .03, el)), sky, smoothstep(-.03, .03, el - top)); }`;
 // 信号の灯: 64 秒でひとまわり。ph = 0 と .5 は交わる道どうし。歩行者用は人の形に光る
 const FEU = /* glsl */`
