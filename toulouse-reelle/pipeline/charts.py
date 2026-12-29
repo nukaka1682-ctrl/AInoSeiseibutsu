@@ -9,8 +9,18 @@ import mapbox_earcut as ec
 
 BD = OUT + '/bld'
 
+def doubled(R, W):
+    """岸や坂の胸壁（civil.py）と同じ所に、もう一度立っている塀を外す"""
+    W = [w for w in W if w['ph'] is not None and np.nan_to_num(np.asarray(w['ph'], float)).max() > .2]
+    if not W: return R
+    G = [shapely.LineString(np.asarray(w['P'])[:, :2] + (E0, N0)).buffer(.95) for w in W]; T = shapely.STRtree(G)
+    def hit(r):
+        if r['key'][2] != 'f': return False
+        g = shapely.wkb.loads(r['poly']); return any(g.intersection(G[int(i)]).area > .5 * g.area for i in T.query(g, 'intersects'))
+    return [r for r in R if not hit(r)]
+
 def load_cells(X, Y, m=1, fen=True):
-    import boites as BO; R = []
+    import boites as BO; R = []; W = []
     for i in range(-m, m + 1):
         for j in range(-m, m + 1):
             p = f'{BD}/{X + 250 * i}_{Y + 250 * j}.pkl'
@@ -19,12 +29,13 @@ def load_cells(X, Y, m=1, fen=True):
                     r['key'] = (X + 250 * i, Y + 250 * j, k); r['own'] = (i == 0 and j == 0); R.append(r)
             p = f'{OUT}/civ/{X + 250 * i}_{Y + 250 * j}.pkl'                      # 護岸・橋の壁（civil.py）
             if os.path.exists(p):
-                for k, r in enumerate(pickle.load(open(p, 'rb'))['rec']): r['key'] = (X + 250 * i, Y + 250 * j, 'c', k); r['own'] = (i == 0 and j == 0); R.append(r)
+                J = pickle.load(open(p, 'rb')); W += J['walls']
+                for k, r in enumerate(J['rec']): r['key'] = (X + 250 * i, Y + 250 * j, 'c', k); r['own'] = (i == 0 and j == 0); R.append(r)
             for k, r in enumerate(BO.records(X + 250 * i, Y + 250 * j)): r['key'] = (X + 250 * i, Y + 250 * j, 'c', 900 + k); r['own'] = (i == 0 and j == 0); R.append(r)     # 手で組み立てた箱（boites.py）
             p = f'{OUT}/fen/{X + 250 * i}_{Y + 250 * j}.pkl'                      # 敷地の塀・柵（fences.py）
             if fen and os.path.exists(p):
                 for k, r in enumerate(pickle.load(open(p, 'rb'))['rec']): r['key'] = (X + 250 * i, Y + 250 * j, 'f', k); r['own'] = (i == 0 and j == 0); R.append(r)
-    import ruin as RU, decks as DK, ghosts as GH, newer as NW, scaff as SF, notches as NT, fenveto as FV, festival as FS, civrail as CR, canopy as CN, rails as RL, fengone as FG; R = [q for r in R for q in CR.swap(r)]; return [CN.swap(q) for r in R if not FV.hit(r) and not FG.hit(r) and not FS.hit(r) and not RU.hit(r) and not DK.hit(r) and not GH.hit(r) and not SF.hit(r) and not NW.fix(r) for p in NT.swap(r) for q in RL.swap(p)]
+    import ruin as RU, decks as DK, ghosts as GH, newer as NW, scaff as SF, notches as NT, fenveto as FV, festival as FS, civrail as CR, canopy as CN, rails as RL, fengone as FG; R = doubled(R, W) if fen else R; R = [q for r in R for q in CR.swap(r)]; return [CN.swap(q) for r in R if not FV.hit(r) and not FG.hit(r) and not FS.hit(r) and not RU.hit(r) and not DK.hit(r) and not GH.hit(r) and not SF.hit(r) and not NW.fix(r) for p in NT.swap(r) for q in RL.swap(p)]
 
 def rail(b):
     """向こうが透ける柵か（写真を貼らず、棒で描く）"""

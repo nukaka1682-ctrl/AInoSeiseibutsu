@@ -254,11 +254,21 @@ def ends(q, w=4.):
     """線の始まりと終わり: 長さ, (点, 外向きの向き) × 2"""
     d = np.r_[0, np.cumsum(np.hypot(*np.diff(q[:, :2], axis=0).T))]; L = d[-1]; f = lambda s: np.array([np.interp(s, d, q[:, k]) for k in range(4)]); w = min(w, L); a, b, c, e = f(0), f(w), f(L), f(L - w); u = lambda v: v / max(np.hypot(*v), 1e-6); return L, a, u((a - b)[:2]), c, u((c - e)[:2])
 
+# 手で読みとった縁石（写真でも点群でも見つからなかった所）: [(x, y, 高さ cm), …] 進む向きの左が高い
+HAND = [[(394.45, 172.2, 13), (403, 172.85, 13), (411, 173.45, 13), (412.6, 173.6, 2), (420.2, 174.3, 2), (421.65, 174.55, 9)]]                      # エスキロル駐車場の坂の前
+def hand(X, Y):
+    R = []
+    for q in HAND:
+        q = np.float64(q); m = q[len(q) // 2, :2] + (E0, N0)
+        if not (X <= m[0] < X + 250 and Y <= m[1] < Y + 250): continue
+        d = np.r_[0, np.cumsum(np.hypot(*np.diff(q[:, :2], axis=0).T))]; u = np.unique(np.r_[np.arange(0, d[-1], 1.), d]); f = lambda k: np.interp(u, d, q[:, k]); x, y = f(0), f(1); t = np.gradient(np.c_[x, y], axis=0); t /= np.hypot(*t.T)[:, None]; z = ground_at(x + t[:, 1] * .5 + E0, y - t[:, 0] * .5 + N0) - H0; z = np.interp(u, u[np.isfinite(z)], z[np.isfinite(z)]); R.append(np.c_[x, y, uniform(z, 5), uniform(z, 5) + f(2) / 100])
+    return R
+
 def bridge(X, Y, dbg=None):
     """とぎれた縁石をつなぐ: 車・木・人にかくれて見えなかった所は、同じ向きに続く 2 本の線の間（40 m まで）を結ぶ。わき道の口（道の中心線が横切る・高い側も車道）はつながない。
     すき間のまん中がこの升にある物だけ。高さは点群の段差から（横断歩道や車の出入口で低くなっている所は 2 cm）。$OUT/kerb/X_Y_b.json : [線, …]"""
     p = f'{OUT}/kerb/{X}_{Y}_b.json'; f = f'{OUT}/gnd/{X}_{Y}_c.png'
-    if not os.path.exists(f): return []
+    if not os.path.exists(f): return hand(X, Y)
     W = [(X + i, Y + j) for i in (-250, 0, 250) for j in (-250, 0, 250)]; Q = [q for c in W for _, q in current(*c) if len(q) > 1]; dep = [g for g in [f'{OUT}/kerb/{a}_{b}_v.json' for a, b in W] + [os.path.abspath(__file__)] if os.path.exists(g)]
     if dbg is None and os.path.exists(p) and all(os.path.getmtime(p) >= os.path.getmtime(g) for g in dep): return [np.float64(q) for q in json.load(open(p))]
     A, B = [], []                                                                              # A = 線の終わり、B = 線の始まり（進む向きの左が高い）
@@ -297,7 +307,7 @@ def bridge(X, Y, dbg=None):
         if g > 2.4: s_ = snap(G, Z, .35, None, 0.); w = np.clip(np.minimum(np.interp(np.hypot(*(s_[:, :2] - c[:2]).T), [0, 1.2], [0, 1]), np.interp(np.hypot(*(s_[:, :2] - b[:2]).T), [0, 1.2], [0, 1])), 0, 1)[:, None]; i = cKDTree(q).query(s_[:, :2])[1]; s_[:, :2] = q[i] * (1 - w) + s_[:, :2] * w; Z = np.r_[Z[:1], s_[1:-1], Z[-1:]] if len(s_) > 2 else Z
         if dbg is not None: dbg[-1]['z'] = Z.round(3).tolist()
         R.append(Z)
-    json.dump([np.round(q, 3).tolist() for q in R], open(p + f'.{os.getpid()}', 'w'), separators=(',', ':')); os.replace(p + f'.{os.getpid()}', p); return R
+    R += hand(X, Y); json.dump([np.round(q, 3).tolist() for q in R], open(p + f'.{os.getpid()}', 'w'), separators=(',', ':')); os.replace(p + f'.{os.getpid()}', p); return R
 
 def chain(R):
     """端どうしがつながる線（縁石と、つないだ所）を 1 本にする"""
@@ -351,6 +361,8 @@ def classes(X, Y):
     U[..., 0] += 1.0 * (ax & near) + 5. * lo; U[..., 1] += 5. * hi * (C != 3); U[..., 2] += 3. * hi * (C == 3); w = (1 - wall).astype(np.float32); W = 1. + .5 * (ax & near) + 5. * (lo | hi); U *= w[..., None]; W = W * w
     for s in (3, 3, 3, 3, 3, 5, 5, 5, 5, 5, 3, 3, 3, 3):                                        # 縁石の線をまたがずに、まわりとならす
         for _ in range(4): b = np.maximum(cv2.blur(w, (3, 3)), 1e-3); U = cv2.blur(U, (3, 3)) / b[..., None] * w[..., None]
+    for q in hand(X, Y):                                                                       # 手で読みとった縁石の高い側 1 m は歩道
+        v = np.gradient(q[:, :2], axis=0); v /= np.hypot(*v.T)[:, None]; z = np.r_[q[:, :2], (q[:, :2] + np.c_[-v[:, 1], v[:, 0]])[::-1]]; m = np.zeros((n, n), np.uint8); cv2.fillPoly(m, [px(z)], 1, cv2.LINE_8, 4); U[m > 0] = (0, 1, 0)
     o = (U.argmax(-1) + 1).astype(np.uint8); o[C == 0] = np.where(near[C == 0] > 0, o[C == 0], 0); z = cv2.dilate(o, np.ones((3, 3), np.uint8)); o = np.where(wall > 0, z, o); cv2.imwrite(p + f'.{os.getpid()}.png', o); os.replace(p + f'.{os.getpid()}.png', p); return o
 
 def run(a):
