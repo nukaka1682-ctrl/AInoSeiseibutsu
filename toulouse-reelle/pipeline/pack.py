@@ -5,7 +5,7 @@ for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '
 import json, pickle, time, math, base64, numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
-import facades as F, facades_run as FR, charts as CH, tone as T, mesh as M, civil as CV, fmt as FM, alsace as AL, capitole as CAP, capfront as CF, lit as LT, regular as RG
+import facades as F, facades_run as FR, charts as CH, tone as T, mesh as M, civil as CV, fmt as FM, alsace as AL, capitole as CAP, capfront as CF, lit as LT, regular as RG, tramrail as TRL
 import shapely, shapely.affinity, shapely.geometry as sg, mapbox_earcut as ec
 from scipy.ndimage import distance_transform_edt
 cv2.setNumThreads(1)
@@ -447,8 +447,14 @@ def terrain(t, foot, inside=None):
     P, I = M.rtin(z, .05); V = np.c_[P * TS / (n - 1), z[P[:, 1], P[:, 0]]]; G = Geo(); KR = near_ground(kerb_runs(t), lambda a, b: CV.shape_ground(a[None] + t[0] * TS, b[None] + t[1] * TS, smp(a[None], b[None]))[0][0])
     BR = CAP.breaks(np.array([t[0] * TS, t[1] * TS]), TS)                                  # 階段の穴のふち
     if KR or BR: V, I = kerb_mesh(V, KR + BR, lambda a, b: CV.shape_ground(a[None] + t[0] * TS, b[None] + t[1] * TS, smp(a[None], b[None]))[0][0])
-    dc = AL.decals(np.array([t[0] * TS, t[1] * TS]), TS, lambda p: mesh_z(V, I, p)); mk = Geo()
+    dc = AL.decals(np.array([t[0] * TS, t[1] * TS]), TS, lambda p: mesh_z(V, I, p)); mk = Geo(); O_ = np.array([t[0] * TS, t[1] * TS], float); DK = CV.decks((O_[0], O_[1], O_[0] + TS, O_[1] + TS))
     if dc: mk.add(np.c_[C100(dc[0][:, :3]), np.round(dc[0][:, 3:5] * 100).astype(int), dc[0][:, 5]], dc[1])
+    def zr(p, b):                                                                                # レールの高さ: 橋の上は橋の床、ほかは地面
+        z_ = mesh_z(V, I, p)
+        for v_, i_ in (DK if b.any() else []): q_ = mesh_z(np.c_[v_[:, :2] - O_, v_[:, 2]], i_, p); z_ = np.where(b & np.isfinite(q_), np.fmax(z_, q_), z_)
+        return z_
+    rl = TRL.mesh(O_, TS, zr)
+    if rl: mk.add(np.c_[C100(rl[0][:, :3]), np.round(rl[0][:, 3:5] * 100).astype(int), rl[0][:, 5]].astype(int), rl[1])
     # 建物の中にすっぽり入る三角形は見えないので捨てる
     er = cv2.erode(in_b.astype(np.uint8), np.ones((3, 3), np.uint8)); q = lambda p: er[np.clip(((TS + m - p[:, 1]) / .5).astype(int), 0, er.shape[0] - 1), np.clip(((p[:, 0] + m) / .5).astype(int), 0, er.shape[1] - 1)] > 0; T3 = V[I][:, :, :2]; ins = np.ones(len(I), bool)
     for w in ((1, 0, 0), (0, 1, 0), (0, 0, 1), (.5, .5, 0), (0, .5, .5), (.5, 0, .5), (.33, .33, .34), (.6, .2, .2), (.2, .6, .2), (.2, .2, .6)): ins &= q(np.einsum('nij,i->nj', T3, np.float64(w)))
@@ -456,7 +462,7 @@ def terrain(t, foot, inside=None):
     # 縁のスカート（隣とのすき間を隠す）
     for ax, v in ((0, 0), (0, TS), (1, 0), (1, TS)):
         e = np.nonzero(np.abs(V[:, ax] - v) < 1e-6)[0]; e = e[np.argsort(V[e, 1 - ax])]; a = V[e]; lo = a - [0, 0, .5]; k = len(e); I2 = np.array([[j, j + 1, k + j] for j in range(k - 1)] + [[j + 1, k + j + 1, k + j] for j in range(k - 1)]); G.add(C100(np.r_[a, lo]), I2 if (ax == 1) == (v == 0) else I2[:, ::-1])
-    kb = [np.round(np.c_[a, zl, zh] * 100).astype(int) for a, _, zl, zh in KR]; return G.out(dict(p=3)), zp, un, we, kb, mk.out(dict(p=3, u=2, k=1)) if dc else None
+    kb = [np.round(np.c_[a, zl, zh] * 100).astype(int) for a, _, zl, zh in KR]; return G.out(dict(p=3)), zp, un, we, kb, mk.out(dict(p=3, u=2, k=1)) if mk.n else None
 
 def eaves(t, B, W):
     """軒: 傾いた屋根が、見えている壁の上で外へ張り出す部分（上面・鼻先・軒裏）"""
@@ -590,7 +596,7 @@ def top_tex(t, B):
     if g is None: return r
     g = undark(g, t, pc)
     # 屋根は建物の外形の中だけ。その外は、影と車を消した地面
-    k2 = cv2.dilate(f, np.ones((3, 3), np.uint8))[c:c + TOP, c:c + TOP].astype(np.float32); k2 = cv2.GaussianBlur(k2, (0, 0), .7)[..., None]; g = grade(g, road_tile(t), asphalt(t)); g = edges(g, t); g = ZB.paint(g, t[0] * TS, (t[1] + 1) * TS); g = kerb_clean(np.clip(g, 0, 255).astype(np.uint8), t); g = CAP.paint(AL.paint(np.clip(g, 0, 255).astype(np.uint8), t[0] * TS, (t[1] + 1) * TS, TS / TOP), t[0] * TS, (t[1] + 1) * TS, TS / TOP); return (r * k2 + g * (1 - k2)).astype(np.uint8)
+    k2 = cv2.dilate(f, np.ones((3, 3), np.uint8))[c:c + TOP, c:c + TOP].astype(np.float32); k2 = cv2.GaussianBlur(k2, (0, 0), .7)[..., None]; g = grade(g, road_tile(t), asphalt(t)); g = edges(g, t); g = ZB.paint(g, t[0] * TS, (t[1] + 1) * TS); g = kerb_clean(np.clip(g, 0, 255).astype(np.uint8), t); g = TRL.clean(g, np.array([t[0] * TS, t[1] * TS], float), TS); g = CAP.paint(AL.paint(np.clip(g, 0, 255).astype(np.uint8), t[0] * TS, (t[1] + 1) * TS, TS / TOP), t[0] * TS, (t[1] + 1) * TS, TS / TOP); return (r * k2 + g * (1 - k2)).astype(np.uint8)
 
 def kerb_clean(g, t):
     """写真の縁石の白い帯が、立体の縁石のわきに二重に見えるのを消す。線にそって 2 m 以上続く明るい帯だけを、すぐ外側の路面で置きかえる（横断歩道のしまは残す）"""

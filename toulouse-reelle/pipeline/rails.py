@@ -97,10 +97,14 @@ GROUP = {'light': 'white', 'dark': 'black', 'lgreen': 'vgreen', 'rust': 'brown'}
 def tint(q):
     """棒 1 か所の測り → (塗料の色の名前, 確かさ)。細い棒は背景と混ざっているので、すき間との差をのばして戻す"""
     per, sk, D_, L_ = q; up = sk > 0; c, g = (L_, D_) if up else (D_, L_); c = np.maximum(g + (c - g) * (1.5 if up else 1.25), .004); y = float(c @ WY[::-1]); r = c / max(c.mean(), 1e-6); w = per * min(1., abs(sk) / .5); green = r[1] > r[0] * 1.3 and r[1] > r[2] * .85
+    if not up and y < .3:                                                                          # 暗い棒に、うしろの明るい壁の色がにじんでいるだけなら、黒い棒
+        for t in (.1, .2, .3, .4):
+            b = (D_ - t * L_) / (1 - t)
+            if b.min() > 0 and b.max() - b.min() < .3 * b.mean() + .008: y = float(b @ WY[::-1]); return ('black' if y < .032 else 'dark' if y < .085 else 'grey'), w
     if y > .22: return ('vgreen' if green else ('white' if y > .42 else 'light') if r.max() - r.min() < .55 else 'blue' if r[2] > r[0] * 1.25 else 'beige' if r[0] > r[2] * 1.3 else 'light'), w
     if green and r[1] > r[2] * 1.05: return ('vgreen' if y > .11 and r[1] > 1.7 * r[0] else 'lgreen' if y > .11 else 'green'), w
     if r[2] > r[0] * 1.45 and r[2] > r[1] * 1.12 and y > .03: return 'blue', w
-    if r[0] > r[2] * 1.7 and r[0] > r[1] * 1.2: return ('rust' if y > .055 else 'brown'), w
+    if r[0] > r[2] * 2.6 and r[0] > r[1] * 1.6: return ('rust' if y > .055 else 'brown'), w
     return ('black' if y < .032 else 'dark' if y < .085 else 'grey'), w
 
 def paint(o):
