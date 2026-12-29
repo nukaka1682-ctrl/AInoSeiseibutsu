@@ -59,6 +59,12 @@ def old_R(i):
     if _OLD is None: f = f'{OUT}/pose/final_prenet.json'; _OLD = json.load(open(f)) if os.path.exists(f) else {}
     return np.array(_OLD[i]['R']).reshape(3, 3) if i in _OLD else None
 
+def sdev(i):
+    """写真の位置の確かさ（m）"""
+    P = F.poses(); global _IX
+    if '_IX' not in globals(): _IX = {str(q): k for k, q in enumerate(P['ids'])}
+    return float(P['s'][_IX[str(i)]]) if str(i) in _IX else .3
+
 def dets(X, Y, m=30):
     """まわりの升もふくめた「柱」の一覧 → 写真ごとの位置 C と、(写真, 方位, 左, 右, 上, 下, 点数, 言葉, 切れ方)"""
     C, D, I = [], [], []; P = F.poses(); global _IX
@@ -346,9 +352,9 @@ def correct(V, N, tol=1.5):
         for j, a, e, K in k['rid']:
             v = [(r[0], r[1] - k['top']) for r in K if abs(r[1] - k['top']) < 1.7 and abs(r[0]) < tol]
             if v: O.setdefault(j, []).append((a, e, k['z'] + k['top'] - V.C[j, 2], 1. if k.get('las') else .4, np.array(v), (round(k['x'], 1), round(k['y'], 1), round(k['top'], 1), k.get('las', 0))))
-    out = {}; G0 = [(0., 0.)] + [(r * math.sin(t), r * math.cos(t)) for r in (.7, 1.5) for t in np.arange(8) * math.pi / 4]
+    out = {}; G0 = [(0., 0.)] + [(r * math.sin(t), r * math.cos(t)) for r in (.35, .8) for t in np.arange(8) * math.pi / 4]
     for j, L in O.items():
-        ss = .30 if str(V.kind[j]) == 'X' else .85; pr = np.diag([1 / ss ** 2, 1 / ss ** 2, 1 / .10 ** 2, 1 / .007 ** 2]); best = None
+        ss = float(np.clip(1.6 * sdev(V.id[j]), .13, .55)); pr = np.diag([1 / ss ** 2, 1 / ss ** 2, 1 / .10 ** 2, 1 / .007 ** 2]); best = None
         for g in G0:
             if math.hypot(*g) > 2.2 * ss: continue
             x = np.array([g[0], g[1], 0., 0.])

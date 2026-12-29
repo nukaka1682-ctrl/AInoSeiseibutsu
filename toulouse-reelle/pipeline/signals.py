@@ -87,7 +87,8 @@ def cell(a, dbg=None):
             def img(j):
                 if j not in im_:
                     m = V.M['M'][V.M['idx'][V.id[j]]]; p = PL.ppath(m, 'hd'); p = p if os.path.exists(p) else PL.get_pano(m, 'sd'); im_[j] = cv2.imread(p) if p else None
-                    if len(im_) > 24: im_.pop(next(iter(im_)))
+                    while len(im_) > 1 and sum(q_.nbytes for q_ in im_.values() if q_ is not None) > 1.5e9: im_.pop(next(iter(im_)))      # 大きい写真は 1 枚 270 MB。古いものから手ばなす
+                else: im_[j] = im_.pop(j)
                 return im_[j]
             T_ = [q for q in PO.load(X, Y) if max(q.get('H') or 0, q['h']) >= 7.5]; E_ = []; NC = N[(N[:, 0] > x0 - 14) & (N[:, 0] < x0 + 264) & (N[:, 1] > y0 - 14) & (N[:, 1] < y0 + 264)]; G_ = lambda x, y: float(ground_at(np.array([x + E0]), np.array([y + N0]))[0] - H0)
             for x, y, z, k, s in propose(V, NC, img, dbg):

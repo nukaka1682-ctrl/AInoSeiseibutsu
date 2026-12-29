@@ -21,7 +21,7 @@ def poses():
     global _POSE
     if _POSE is None:
         import pickle
-        cf, key = OUT + '/pose/cache.pkl', [3] + [(f, os.path.getmtime(f)) for f in (OUT + '/pose/final.json', OUT + '/pose/pontneuf.json', OUT + '/panos.pkl') if os.path.exists(f)]      # 地面の高さとの照らし合わせに1分以上かかるので、結果をとっておく
+        cf, key = OUT + '/pose/cache.pkl', [4] + [(f, os.path.getmtime(f)) for f in (OUT + '/pose/final.json', OUT + '/pose/pontneuf.json', OUT + '/panos.pkl') if os.path.exists(f)]      # 地面の高さとの照らし合わせに1分以上かかるので、結果をとっておく
         if os.path.exists(cf):
             q = pickle.load(open(cf, 'rb'))
             if q['key'] == key: _POSE = q['p']; return _POSE
@@ -37,7 +37,7 @@ def poses():
                 else: F[i] = dict(C=C, R=R); ids.append(i); kd = K['kind'][K['idx'][i]]; kind = np.append(kind, kd); use = np.append(use, True); w = np.append(w, 1.); near = np.append(near, False)
             X = kind == 'X'
         C = np.array([F[i]['C'] for i in ids]); dz = C[:, 2] - ground_at(C[:, 0], C[:, 1]) - np.where(X, 2.285, 1.9); hz = np.abs(np.nan_to_num(dz)) > np.where(X, .3, .55); near = near & ~hz & ~use; use = use & ~hz      # 地面からの高さがおかしい写真は使わない
-        _POSE = dict(ids=ids, C=C - np.array([E0, N0, H0]), R=np.array([F[i]['R'] for i in ids]).reshape(-1, 3, 3), use=use, near=near, w=w, kind=kind, f=np.where(X, 1074., np.where(kind == 'imaj', 900., 700.)))
+        _POSE = dict(ids=ids, C=C - np.array([E0, N0, H0]), R=np.array([F[i]['R'] for i in ids]).reshape(-1, 3, 3), use=use, near=near, w=w, kind=kind, s=np.array([F[i].get('s', .15) for i in ids]) * np.where(X, 0, 1) + np.where(X, .08, 0), f=np.where(X, 1074., np.where(kind == 'imaj', 900., 700.)))
         t = cf + '.%d' % os.getpid(); pickle.dump(dict(key=key, p=_POSE), open(t, 'wb')); os.replace(t, cf)
     return _POSE
 

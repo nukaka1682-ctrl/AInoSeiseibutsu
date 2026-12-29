@@ -37,9 +37,11 @@ def attr(V, x, y, z, kmax=8):
         if c[8:34].mean() < .3: continue
         k = 8; last = 8
         while k < len(hh) and not un[k] and k - last < 7: last = k if c[k] else last; k += 1
-        top.append(hh[last]); lim.append(bool(k >= len(hh) or un[k])); b = (hh > 1.5) & (hh < 5); sg.append(float((L[:, b] == 7).any(0).sum() * .1)); tl.append(float((L[:, b] == 6).any(0).sum() * .1)); vw.append((float(c[8:34].mean()) / max(e, 3.) if e > 2.6 else 0, int(j)))
+        top.append(hh[last] if k < len(hh) else -hh[last]); lim.append(bool(k >= len(hh) or un[k])); b = (hh > 1.5) & (hh < 5); sg.append(float((L[:, b] == 7).any(0).sum() * .1)); tl.append(float((L[:, b] == 6).any(0).sum() * .1)); vw.append((float(c[8:34].mean()) / max(e, 3.) if e > 2.6 else 0, int(j)))
     if not top: return None
-    top, lim = np.array(top), np.array(lim); T = top[~lim]; h = float(np.percentile(T, 70)) if len(T) else float(top.max()); h = max(h, float(top.max()) - .3 if lim.any() and top[lim].max() > h else h)
+    top, lim = np.array(top), np.array(lim); T, Q = top[~lim], np.sort(top[lim & (top > 0)])[::-1]     # T: 上の端まで見えた写真 / Q: 途中で切れた写真（柱は、少なくともその高さまである）。測れる上限まで続いた物（負の数）は、うしろの木や柱とつながった読み違いが多い
+    if len(T): V_ = T[T > 1.5]; h = float(np.percentile(V_ if len(V_) else T, 70)); n_ = int((V_ > h - .8).sum()); h = max(h, float(Q[0 if n_ < 2 else 1]) - .3) if len(Q) > (0 if n_ < 2 else 1) else h      # 端まで見えた写真が 2 枚以上そろう時は、切れた写真も 2 枚そろわないと高くしない
+    else: h = float(Q[0]) if len(Q) else float(np.abs(top).min()) if (np.abs(top) < 12.4).any() else 9.
     return dict(h=round(h, 2), lim=int(not len(T)), n=len(top), sign=round(float(np.median(sg)), 2), light=round(float(np.median(tl)), 2), vw=sorted(vw)[::-1][:6])
 
 def samp(I, V, j, P):

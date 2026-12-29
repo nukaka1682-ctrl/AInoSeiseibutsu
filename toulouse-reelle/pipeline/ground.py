@@ -79,7 +79,7 @@ def own_shadow(C, R, XX, YY, az, el):
 
 def one_low(i):
     """1 枚の写真 → 25 cm の地面の絵と有効範囲"""
-    P, z, sc, img = G['P'], G['z'], G['sc'], G['img']; C = P['C'][i].copy(); R = P['R'][i]; X = P['kind'][i] == 'X'; rad = 13.0 if X else 9.5; h = HX if X else G['h'].get(i, 1.88); C[2] = float(z(np.array([[C[0]]]), np.array([[C[1]]]))[0, 0]) + h; pid = P['ids'][i]; sd = img.get(pid, 'sd'); sg = cv2.imread(f"{PL.SEG}/{pid[:2]}/{pid}.png", cv2.IMREAD_UNCHANGED)
+    P, z, sc, img = G['P'], G['z'], G['sc'], G['img']; C = P['C'][i].copy(); R = P['R'][i]; X = P['kind'][i] == 'X'; s_ = float(P['s'][i]); rad = 13.0 if X else 12.0 if s_ < .17 else 9.5; h = HX if X else G['h'].get(i, 1.88); C[2] = float(z(np.array([[C[0]]]), np.array([[C[1]]]))[0, 0]) + h; pid = P['ids'][i]; sd = img.get(pid, 'sd'); sg = cv2.imread(f"{PL.SEG}/{pid[:2]}/{pid}.png", cv2.IMREAD_UNCHANGED)
     if sd is None or sg is None: return None
     n = int(2 * rad / RL); x0 = round((C[0] - rad) / RL) * RL; y1 = round((C[1] + rad) / RL) * RL; k = 3; a = cv2.resize(ipm(C, R, sd[0], x0, y1, n * k, n * k, RL / k, z, 6), (n, n), interpolation=cv2.INTER_AREA)
     full = np.full((PL.SEG_W // 2, PL.SEG_W), 13, np.uint8); full[PL.SEG_Y0:PL.SEG_Y0 + PL.SEG_H] = sg; bg = BG.copy(); bg[[2, 3]] = .50 if X else .32; b = np.maximum(bg[full],        # 赤い歩道は、写真の見分けで「壁」とまちがわれやすい。建物の形からは地面と分かるので、弱めて使う
@@ -88,13 +88,19 @@ def one_low(i):
     ok = (r < rad) * vis * np.clip(1.25 - bad * 1.6, 0, 1); ok[ok < .4] = 0; bn = ST.burnt(a); ok[bn] *= .6; bw = ((lb == 2) | (lb == 3)) & (vis > .5); lb = np.where(bw, 1, lb).astype(lb.dtype); sh = None; t = G['img'].meta(pid)['t']; q = shade_at(utc(t, P['kind'][i])) if (X or NEAR) and 'S' in G else None; own = None
     if q is not None:
         cr = lambda a: cv2.warpAffine(a, np.float32([[1, 0, -round((x0 - (G['X'] - MG - E0)) / RL)], [0, 1, -round(((G['Y'] + 250 + MG - N0) - y1) / RL)]]), (n, n), flags=0, borderValue=0).astype(np.float16); sh = (cr(q[0]), cr(q[1])); own = own_shadow(C, R, XX, YY, q[2], q[3]); ok[own] = 0 if X else ok[own]
-    return dict(i=i, k=str(P['kind'][i]), x0=x0, y1=y1, n=n, a=a, bw=bw.astype(np.float16), ok=ok.astype(np.float16), r=r.astype(np.float16), C=C, lb=lb, rad=rad, X=X, sh=sh, t=t[:13], own=own, burn=bn)
+    return dict(i=i, k=str(P['kind'][i]), x0=x0, y1=y1, n=n, a=a, bw=bw.astype(np.float16), ok=ok.astype(np.float16), r=r.astype(np.float16), C=C, lb=lb, rad=rad, X=X, sh=sh, t=t[:13], own=own, burn=bn, s=s_, sp=pose_prior(pid, X, s_))
 
-SP = np.float32([.12, .12, .007, .07, .010, .010])                                         # 直しの大きさの目安（m, m, rad, m, rad, rad）
+SP0 = np.float32([.12, .12, .007, .07, .010, .010])                                        # 直しの大きさの目安（m, m, rad, m, rad, rad）。ふつうは pose_prior() で、写真ごとの確かさから決める
+def pose_prior(pid, X, s):
+    """写真の位置・向きの確かさ（final.json の us: m, m, m, 度, 度, 度）から、路面の模様に合わせて動かしてよい大きさを決める。位置を直した写真は、航空写真（古い標示）よりずっと正しいので、少ししか動かさない"""
+    if 'us' not in G: G['us'] = {k: v['us'] for k, v in json.load(open(OUT + '/pose/final.json')).items() if 'us' in v}
+    u = G['us'].get(pid)
+    if u is None: return SP0
+    r = math.pi / 180 * 1.5; a = float(np.clip(max(u[0], u[1]), .04, .20)); a = min(a, .09) if X else max(a, min(s, .3) * .8); t = float(np.clip(max(u[4], u[5]) * r, .003, .010)); return np.float32([a, a, np.clip(u[3] * r, .0015, .010), .05, t, t])
 hpass = lambda L, w, s: nblur(L.mean(-1), w + 1e-4, s)[0] - nblur(L.mean(-1), w + 1e-4, max(8., s * 5))[0]
 def register(v, refs, sch=(3., 1.6, .8)):
     """地面の模様が見本（航空写真やほかの写真）と合うように、1 枚の写真の位置・向き・高さを少しだけ直す。refs: [(絵, 重み)]（この写真の範囲に切ったもの）"""
-    n = v['n']; u = v['x0'] + (np.arange(n) + .5) * RL - v['C'][0]; w = v['y1'] - (np.arange(n) + .5) * RL - v['C'][1]; B = basis(*np.meshgrid(u, w)); ix, iy = np.meshgrid(np.arange(n, dtype=np.float32), np.arange(n, dtype=np.float32)); p = v.get('p', np.zeros(6, np.float32)).copy(); L0, o0 = v['L0'], v['ok0'].astype(np.float32); near = np.clip(1.35 - (v['r'].astype(np.float32) / 9) ** 2 * .5, 0, 1)
+    SP = v.get('sp', SP0); n = v['n']; u = v['x0'] + (np.arange(n) + .5) * RL - v['C'][0]; w = v['y1'] - (np.arange(n) + .5) * RL - v['C'][1]; B = basis(*np.meshgrid(u, w)); ix, iy = np.meshgrid(np.arange(n, dtype=np.float32), np.arange(n, dtype=np.float32)); p = v.get('p', np.zeros(6, np.float32)).copy(); L0, o0 = v['L0'], v['ok0'].astype(np.float32); near = np.clip(1.35 - (v['r'].astype(np.float32) / 9) ** 2 * .5, 0, 1)
     for s in sch:
         I = hpass(L0, o0, s); T = [(hpass(t, q, s), q) for t, q in refs]; sg = .06 + .03 * (s < 1)
         for _ in range(4):
@@ -432,7 +438,7 @@ def cell(X, Y, n, dbg=None):
     p_ = f'{GD}/{X}_{Y}'; os.makedirs(GD, exist_ok=True)
     if os.path.exists(p_ + '.webp') and dbg is None: print('skip', X, Y, flush=True); return
     t0 = time.time(); B, _, _ = FR.charts_of(X, Y); P = F.poses(); c = P['C']; M = PL.panos(); k = np.nonzero((np.abs(c[:, 0] + E0 - X - 125) < 138) & (np.abs(c[:, 1] + N0 - Y - 125) < 138) & P['use'])[0]
-    x0, y1 = X - MG - E0, Y + 250 + MG - N0; S = geometry(X, Y, B); ft = S['ft'] > 0; G['S'] = S
+    x0, y1 = X - MG - E0, Y + 250 + MG - N0; S = geometry(X, Y, B); ft = S['ft'] > 0; G['S'] = S; pose_prior('', False, 0.)
     with ThreadPoolExecutor(8) as ex, Pool(n, init, (X, Y)) as pool:
         fu = [ex.submit(PL.get_pano, M['M'][M['idx'][P['ids'][i]]], 'sd') for i in k]; fv = pool.map_async(one_low, k.tolist(), chunksize=4); h = aerial('hr', X, Y, S); p = aerial('pcrs', X, Y, S, h); import cars as CS; mk_ = lambda q, k, d: cv2.dilate(CS.mask(k, X, Y, q, S).astype(np.float32), np.ones((d, d), np.uint8)); mp, mh = mk_(p, 'pcrs', 3), mk_(h, 'hr', 5); CS._se = None; slim(); el_ = cv2.getStructuringElement(2, (5, 5)); mh = np.maximum(mh, cv2.dilate(cv2.morphologyEx((h['a'].min(-1) > 226).astype(np.uint8), cv2.MORPH_OPEN, el_), el_)); te = shades(X, Y, mp, mh, ft); mp, mh = np.maximum(mp, te), np.maximum(mh, te); R, wr, tp, th, bgm = reference(p, h, mp, mh); In, _ = intensity(X, Y); mh = np.maximum(mh, alone(p, h, tp, th, ft, In)); R, wr, tp, th, bgm = reference(p, h, mp, mh, bgm=bgm); V = [v for v in fv.get() if v is not None]; slim(); t1 = time.time()
         for v in V: v['L'] = np.log(v['a'].astype(np.float32) + 6); v['c'] = int(round((v['x0'] - x0) / RL)); v['r0'] = int(round((y1 - v['y1']) / RL)); c0, r0, nn = v['c'], v['r0'], v['n']; a0, a1, e0, e1 = max(0, c0), min(N, c0 + nn), max(0, r0), min(N, r0 + nn); v['sg'] = np.s_[e0:e1, a0:a1]; v['sl'] = np.s_[e0 - r0:e1 - r0, a0 - c0:a1 - c0]; v['ok'][v['sl']][te[v['sg']] > .3] = 0
@@ -490,9 +496,10 @@ def cell(X, Y, n, dbg=None):
             for v in V:
                 if v['X']: q = v['ok'][v['sl']].astype(np.float32); b[v['sg']] += q; a[v['sg']] += q * (v['u'][v['sl']] if 'u' in v else 0)
             return a / b
+        cn = None
         for it in range(3):
-            for v in V: register(v, [(lerp_win(h['Lc'], v), wn(wh_, v)), (lerp_win(p['Lc'], v), wn(wp_ * (1 - .9 * chg), v) * (.6 if it == 0 else 1))] + ([(lerp_win(mx, v), wn(cx, v) * 1.5)] if it else []), (3., 1.6) if it == 0 else (1.2, .8))
-            mx, wx, _ = vote(lambda v: v['X'], (), 5); cx = np.clip(wx * 5, 0, 1); chg = change(p, h, mp, mh, mx, cx * (1 - .85 * edge()))
+            for v in V: register(v, [(lerp_win(h['Lc'], v), wn(wh_, v) * .7), (lerp_win(p['Lc'], v), wn(wp_ * (1 - .9 * chg), v) * .5)] + ([(lerp_win(mx, v), wn(cx, v) * 1.5)] if it else []) + ([(lerp_win(mn, v), wn(cn * (1 - .6 * cx), v) * 1.5)] if it and cn.any() else []), (3., 1.6) if it == 0 else (1.2, .8))
+            mx, wx, _ = vote(lambda v: v['X'], (), 5); cx = np.clip(wx * 5, 0, 1); chg = change(p, h, mp, mh, mx, cx * (1 - .85 * edge())); mn, wn_, _ = vote(lambda v: not v['X'] and v['s'] < .2, (), 4); cn = np.clip(wn_ * 4, 0, 1)      # ほかの 360° 写真どうしも、おたがいに合わせる
         if os.environ.get('STDUMP'): import pickle; pickle.dump(dict(p={k: p[k] for k in ('Lc', 'base', 'u', 'm')}, h={k: h[k] for k in ('Lc', 'base', 'u', 'm', 'near')}, mp=mp, mh=mh, ft=ft, V=[{k: v[k] for k in v if k not in ('L0', 'ok0', 'bw0')} for v in V]), open(os.environ['STDUMP'], 'wb'), 4)
         old = ST.find(p, h, mp, mh, V, ft, RL, X - MG, Y + 250 + MG) if NEAR else {}; ho = old.get('hr', np.zeros((N, N), np.float32)); h['base'] = (h['base'] * (1 - ho)).astype(np.float32)      # 造り直された通りでは、その前の写真を使わない
         for v in V:
@@ -555,7 +562,7 @@ def cell(X, Y, n, dbg=None):
             if v: e = np.zeros(v['f'].shape, np.float32); e[v['sl']] = lpw[v['sg']] - lo_[j][v['sl']]; o = np.zeros(e.shape[:2], np.float32); o[v['sl']] = wpw[v['sg']] > .02; e = nblur(e, o + 1e-4, 1.)[0]; v['f'] = v['f'] + np.clip(e, -.6, .6)
             else: e = np.clip(np.where(wpw[..., None] > .02, lpw - lo_[j], 0), -.6, .6); (gp if j == -2 else gh).__iadd__(e.astype(np.float32))
         cert = lambda q, t: (q['base'] * (1 - t) * (1 - .9 * np.clip(q['u'] * (q['m'] > .05), 0, 1)) * (1 - .25 * np.clip(q['m'], 0, 1))).astype(np.float32)      # 確かさ: 影のふち・木もれ日・車を除く
-        mo, wo_, _ = vote(lambda v: not v['X'], (), 4); ed_ = edge(); EV = QT.evidence([(p['Lc'] + gp, cert(p, tp) * (1 - .6 * chg)), (h['Lc'] + gh, .8 * cert(h, th) * (1 - h['near'])), (mx, cx * (1 - .85 * ed_)), (mo, .6 * np.clip(wo_ * 4, 0, 1))], np.where(ft, 9, kd).astype(np.uint8)); SU = [(p['base'] * (p['m'] < .05) * (1 - tp) * (1 - chg)).astype(np.float32), (h['base'] * (h['m'] < .05) * (1 - th) * (1 - h['near'])).astype(np.float32)]; del mo, wo_
+        mo, wo_, _ = vote(lambda v: not v['X'], (), 4); ed_ = edge(); EV = QT.evidence([(p['Lc'] + gp, cert(p, tp) * (1 - .6 * chg)), (h['Lc'] + gh, .8 * cert(h, th) * (1 - h['near'])), (mx, cx * (1 - .85 * ed_)), (mo, np.clip(wo_ * 4, 0, 1))], np.where(ft, 9, kd).astype(np.uint8)); SU = [(p['base'] * (p['m'] < .05) * (1 - tp) * (1 - chg)).astype(np.float32), (h['base'] * (h['m'] < .05) * (1 - th) * (1 - h['near'])).astype(np.float32)]; del mo, wo_
         REF = RI.astype(np.float16); XV = np.array([v['X'] for v in V] + [False]); SRC = np.where(lab == -2, 0, np.where(lab == -3, 1, np.where(lab == -1, 4, np.where(XV[np.maximum(lab, -1)], 2, 3)))).astype(np.uint8); EU = np.where(SRC == 0, p['u'] * (p['m'] > .05), np.where(SRC == 1, h['u'] * (h['m'] > .05), np.where(SRC == 2, ed_, 0))).astype(np.float32)
         t2 = time.time()
         # 本番の細かさ: 選んだ写真を貼る

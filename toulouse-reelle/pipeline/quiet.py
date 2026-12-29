@@ -132,8 +132,8 @@ def repaint(im, H, ev, sun, cl, dbg=None, lane=None):
     if k < 2: return im
     a = cv2.resize(np.log(cv2.resize(im, (m, m), interpolation=cv2.INTER_AREA).astype(np.float32) + 6), (m, m)); ya = a.mean(-1); oa = cv2.GaussianBlur(cv2.morphologyEx(cv2.GaussianBlur(ya, (0, 0), .8), cv2.MORPH_OPEN, el(.55)), (0, 0), .5 / px); hv = cv2.dilate(cv2.GaussianBlur(ya, (0, 0), 1.) - oa, el(.30))                      # いまの絵に見えている標示（30 cm のずれまで許す）
     f = lb.ravel(); ar = s[:, 4].astype(np.float32); mean = lambda v: np.bincount(f, v.ravel().astype(np.float64), k) / np.maximum(ar, 1); pk = mean(t); have = mean(hv); no = np.zeros(k, bool)
-    if len(ev) > 2:                                                                        # 新しい撮影車の写真に、そこが見えていて、標示が無い → 消された標示
-        d, w = cv2.dilate(ev[2][0][..., 0].astype(np.float32), np.ones((3, 3), np.uint8)), ev[2][1].astype(np.float32); no = (mean(up(w)) > .35) & (mean(up(d)) < .25 * pk)
+    for e_ in ev[2:4]:                                                                     # 航空写真（2022 年）より新しい 360° 写真に、そこが見えていて、標示が無い → 消された標示
+        d, w = cv2.dilate(e_[0][..., 0].astype(np.float32), np.ones((3, 3), np.uint8)), e_[1].astype(np.float32); no |= (mean(up(w)) > .35) & (mean(up(d)) < .25 * pk)
     A = ar * px * px; per = np.maximum(s[:, 2], s[:, 3]) * px; ok = (A > .10) & (A < 7) & (pk > .13) & (have < .5 * np.minimum(pk * 1.3, .4)) & ~no & (A / np.maximum(per, .1) < .95) & (per > .55); ok[0] = False
     Z = np.zeros((NH, NH), np.uint8); AM = np.zeros((m, m), np.float32); f_ = NH / m                         # Z: 描く標示（0〜255）、AM: その明るさ
     for i in np.nonzero(ok)[0]:                                                            # まっすぐな帯の形をしたものだけ（車のふち・木もれ日のかけらは描かない）
@@ -142,7 +142,8 @@ def repaint(im, H, ev, sun, cl, dbg=None, lane=None):
         # 中心の線を 50 cm ごとの重心から求め、20 cm 写真のぼけ（標準偏差 16 cm）を逆算したもとの幅で、まっすぐに描く
         q_ = g_ + (x0, y0); c_ = np.average(q_, 0, v); e_ = np.linalg.svd((q_ - c_) * v[:, None], full_matrices=False)[2][0]; n_ = np.array([-e_[1], e_[0]]); u_ = (q_ - c_) @ e_; o_ = (q_ - c_) @ n_; hi = v > .5 * p90; l0, l1 = np.percentile(u_[hi], [1, 99]) + np.array([.10, -.10]) / px
         nb_ = max(1, int((l1 - l0) * px / .9)); bi = np.clip(((u_ - l0) / max(l1 - l0, 1e-3) * nb_).astype(int), 0, nb_ - 1); sw_ = np.bincount(bi, v, nb_); of = np.bincount(bi, v * o_, nb_) / np.maximum(sw_, 1e-6); uc = l0 + (np.arange(nb_) + .5) * (l1 - l0) / nb_; pf = np.polyfit(uc, of, min(2 if nb_ > 5 else 1, nb_ - 1)) if nb_ > 1 else np.array([of[0]]); ue = np.linspace(l0, l1, max(2, nb_ + 1)); P_ = c_ + ue[:, None] * e_ + np.polyval(pf, ue)[:, None] * n_
-        hw = hi.sum() * px / max((l1 - l0) + .2 / px, 1); wd = float(np.interp(p90 / .6, [.2, .36, .68, .91, 1.1], [.10, .12, .28, .48, .6])); wd = max(wd, hw * .95) if hw > .6 else wd; d_ = np.gradient(P_, axis=0); d_ /= np.maximum(np.linalg.norm(d_, axis=1, keepdims=True), 1e-6); N_ = np.c_[-d_[:, 1], d_[:, 0]] * wd / 2 / px; R_ = (np.r_[P_ + N_, (P_ - N_)[::-1]] + .5) * f_ - .5
+        # 幅 wd は、幅 30 cm とわかっている中央の破線（p90 = .56）で合わせた見つもり
+        hw = hi.sum() * px / max((l1 - l0) + .2 / px, 1); wd = float(np.interp(p90, [.17, .31, .44, .56, .66, .74, .80], [.10, .15, .22, .30, .38, .47, .58])); wd = max(wd, hw * .95) if hw > .6 else wd; d_ = np.gradient(P_, axis=0); d_ /= np.maximum(np.linalg.norm(d_, axis=1, keepdims=True), 1e-6); N_ = np.c_[-d_[:, 1], d_[:, 0]] * wd / 2 / px; R_ = (np.r_[P_ + N_, (P_ - N_)[::-1]] + .5) * f_ - .5
         cv2.fillPoly(Z, [np.round(R_ * 16).astype(np.int32)], 255, cv2.LINE_AA, 4); x1, y1, x2, y2 = max(0, x0 - 6), max(0, y0 - 6), x0 + w_ + 6, y0 + h_ + 6; AM[y1:y2, x1:x2] = np.maximum(AM[y1:y2, x1:x2], np.clip(.30 + .45 * p90, .32, .56))
     if dbg is not None: dbg.update(cand=lb, ok=ok, n=k - 1, painted=int(ok.sum()), have=int(((have >= .5 * np.minimum(pk * 1.3, .4)) & (A > .1)).sum()), no=int(no.sum()))
     if not ok.any(): return im

@@ -112,12 +112,12 @@ def first(n, L, r=9999, steps=FIRST, seat=None, give=None):
         for a in ('', '_again', '_again2'):                                                    # 1 つの升目の失敗や、メモリ不足で止まった時は、残りをもう一度
             q = [c for c in q if not os.path.exists(f'{OUT}/{d}/{c.replace(",", "_")}.{ext}')][::-1 if a else 1]
             if not q: break
-            w = seat() if seat else n; os.environ['DETM'] = 's' if op or r > 1180 else 'm'
+            w = seat() if seat else n; w = min(w, len(q)) if not give else w; w_ = {'': w, '_again': max(1, w // 2), '_again2': 1}[a]; os.environ['DETM'] = 's' if op or r > 1180 else 'm'
             try:
-                _ml.acquire(); roomy(f'F{w}'); c, u = sh(tag.replace(' ', '_') + a, 0, 0, m + '.py', *op, w, *q, limit=600 + 260 * len(q) / w, begun=_ml.release, gb=f'F{w}')
+                _ml.acquire(); roomy(f'F{w_}'); c, u = sh(tag.replace(' ', '_') + a, 0, 0, m + '.py', *op, w_, *q, limit=600 + 260 * len(q) / w_, begun=_ml.release, gb=f'F{w_}')
             finally:
                 if give: give(w)
-            print(tag, a[1:], len(q), 'cells', f'x{w}', c, round(u), 's', flush=True)
+            print(tag, a[1:], len(q), 'cells', f'x{w_}', c, round(u), 's', flush=True)
 
 def posed(need, t0):
     """写真の向きが、この半径まで決まるのを待つ（poses_smooth.py が radius.txt に書く）"""
@@ -154,7 +154,7 @@ class Flow:
     def live(s):
         """まだ写真が要る升目: 作りかけのまとまりの、書き出しが済んでいない升と、地面がまだの、となりの升"""
         r = set()
-        for _, L in s.B[s.fin:s.fin + 2]: r |= {c for c in L if s.S.get((c, STAGE[-1])) not in (True, None) or (c, STAGE[-1]) not in s.S}; r |= {c for c in s.near(L, 1) if not os.path.exists(goal('ground', *c, s.out))}
+        for _, L in s.B[s.fin:s.fin + 2]: r |= {c for c in L if s.S.get((c, STAGE[-1])) not in (True, None) or (c, STAGE[-1]) not in s.S}; r |= {c for c in s.near(L, 1) if 'ground' in STAGE and not os.path.exists(goal('ground', *c, s.out))}
         return r
     def need(s): r = s.live(); return lambda k: k in s.ph and bool(s.ph[k][1] & r)
     def fetch(s, i):
@@ -189,7 +189,7 @@ class Flow:
                 while i - s.fin > 1: s.cv.wait(5)                                              # 2 つ以上は先に行かない（写真の置き場所のため）
             print('BLOCK', i, 'of', len(s.B), 'ring', r, len(L), 'cells', L[0], '…', L[-1], round(time.time() - s.t0), 's', flush=True); th = threading.Thread(target=s.fetch, args=(i,), daemon=True); th.start(); W = s.near(L, 1); first(s.n, lambda k: s.near(L, k if r > 1180 else min(k, 1)), r, seat=s.seat, give=s.give)      # 半径 1180 m までのとなりは、もう済んでいる
             with s.cv:
-                for c in W: s.S.setdefault((c, 'ground'), os.path.exists(goal('ground', *c, s.out)))
+                for c in W if 'ground' in STAGE else (): s.S.setdefault((c, 'ground'), os.path.exists(goal('ground', *c, s.out)))
                 for c in L:
                     for g in STAGE: s.S.setdefault((c, g), os.path.exists(goal(g, *c, s.out)))
                 s.O += [c for c in L + W if c not in s.O]; s.open = i + 1; s.cv.notify_all()
