@@ -126,6 +126,19 @@ def cell(X, Y, fetch=0):
     if not A: return []
     p = probs(deep(A), np.stack([geo(a) for a in A])); return [[round(float(x), 1), round(float(y), 1), c, [int(round(v * 100)) for v in q]] for (x, y, c), q in zip(J, p)]
 
+def points(X, Y, m=40):
+    """見分けた結果そのまま: {区分: [(x, y (L93), 重み, (アスファルト, 石畳, 板石, 平石, 砂) の確からしさ)]}。使えない絵（x）が多い物は除く"""
+    G = {1: [], 2: []}; k0 = False
+    for i in (-250, 0, 250):
+        for j in (-250, 0, 250):
+            f = f'{PD}/{X + i}_{Y + j}.json'
+            if not os.path.exists(f): continue
+            for x, y, c, q in json.load(open(f)):
+                e, n = x + E0, y + N0
+                if not (X - m <= e < X + 250 + m and Y - m <= n < Y + 250 + m) or q[5] > 50: continue
+                t = max(sum(q[:5]), 1); G[int(c)].append((e, n, 1 - q[5] / 100, (q[0] / t, q[1] / t, q[3] / t, q[2] / t, q[4] / t))); k0 = True
+    return G if k0 else None
+
 def votes(X, Y, m=20):
     """見分けた結果 → 車道・歩道ごとの、種類の票の地図（1 m、升目 + 両わき m）。{区分: (8, n, n)}"""
     n = 250 + 2 * m; V = {c: np.zeros((8, n, n), np.float32) for c in (1, 2)}; k0 = False

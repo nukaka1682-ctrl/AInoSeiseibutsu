@@ -60,17 +60,33 @@ def ways():
         pickle.dump((W, A), open(p + f'.{os.getpid()}', 'wb')); os.replace(p + f'.{os.getpid()}', p)
     W, A = pickle.load(open(p, 'rb')); _W = (W, shapely.STRtree([shapely.LineString(w[0]) for w in W]), A, shapely.STRtree([a[0] for a in A])); return _W
 
+PR0 = {0: (.93, .02, .01, .04), 1: (.14, .50, .05, .31), 2: (.09, .03, .58, .30), 3: (.10, .11, .10, .69), 4: (.60, .02, .06, .12), 5: (.30, .03, .08, .15), 6: (.2, .02, .03, .05), 7: (.10, .20, .02, .08), -1: (.62, .10, .07, .21)}   # 地図の種類が m のとき、本当の種類が 0〜3 である割合（写真の票との食い違い 2.4 万か所から）
+PVK = dict(a=.62, s=6., wide=.10, sw=12., h=5.)
 def seen(X, Y, C, M, U):
-    """360° 写真の見分け（pavenet.py）の票で、車道・歩道それぞれの種類を直す。票の少ない所は、これまでの種類のまま。
-    U = 地図に種類の書いてない所: まわり 12〜30 m の票でも決める（試し: 20 m はなれた写真からでも 89 % 当たる。全部アスファルトなら 73 %）"""
+    """360° 写真の見分け（pavenet.py）の票で、車道・歩道それぞれの種類を直す。票ごとの確からしさの対数を、近さの重み（σ 6 m、とおくは σ 12 m で弱く）をつけて足し、
+    地図の札から決めた種類は、当たる割合ぶんだけ足す。目で見分けた所の近くは、それに合わせる。U = 地図に種類の書いてない所"""
     import pavenet as PN
-    V = PN.votes(X, Y, 40)
-    if V is None: return M
-    q = labels()[2]; q = q[(np.abs(q[:, 0] - X - 125) < 145) & (np.abs(q[:, 1] - Y - 125) < 145)]; H = np.zeros((3, 8, 290, 290), np.float32)
-    for x, y, k in q: H[2 if C[min(999, max(0, int((Y + 250 - y) * 4))), min(999, max(0, int((x - X) * 4)))] == 2 else 1, int(k), min(289, max(0, int(Y + 270 - y))), min(289, max(0, int(x - X + 20)))] = 1
-    H = np.stack([[np.minimum(cv2.GaussianBlur(b, (0, 0), 7.) * 2 * math.pi * 49, 1)[20:270, 20:270] if b.any() else b[20:270, 20:270] for b in a] for a in H]); M = M.copy(); m = M[2::4, 2::4]; u = U[2::4, 2::4]                  # H: 目で見分けた所の近く（区分ごと・種類ごと）
+    G = PN.points(X, Y, 40)
+    if G is None: return M
+    q = labels()[2]; q = q[(np.abs(q[:, 0] - X - 125) < 145) & (np.abs(q[:, 1] - Y - 125) < 145)]; n = 330; KD = (0, 1, 2, 3, 5); M = M.copy(); m = M[2::4, 2::4]; u = U[2::4, 2::4]; m = np.where(u, -1, m); P0 = np.zeros((8, 250, 250), np.float32) + math.log(.02); cl = C[2::4, 2::4]
+    for k, r in PR0.items():
+        for j in range(4): P0[j][m == k] = math.log(r[j])
+        if k > 3: P0[k][m == k] = math.log(max(.03, 1 - sum(r)))
+    bl = lambda a, sg: cv2.GaussianBlur(a, (0, 0), sg, borderType=cv2.BORDER_CONSTANT) * (2 * math.pi * sg * sg)
     for c in (1, 2):
-        v = V[c][:, 40:290, 40:290]; wd = np.stack([cv2.GaussianBlur(a, (0, 0), 11.) for a in V[c]])[:, 40:290, 40:290] * (157 / 36); w = np.where(u, .08, .7); S = np.stack([v[k] + np.where(u, .5 * wd[k], 0) + w * (m == k) + 2.2 * H[c, k] for k in range(8)]); t = v.sum(0) + H[c].sum(0); S[:, np.where(u, wd.sum(0) + H[c].sum(0) < .06, t < .3)] *= 0; S = np.stack([cv2.resize(cv2.GaussianBlur(a, (0, 0), 1.), (1000, 1000), interpolation=cv2.INTER_LINEAR) for a in S]); b = S.argmax(0); g = S.max(0) > np.where(U, .02, .25); keep = np.isin(M, (4, 5, 6, 7)) & (S.max(0) < 2.); s = (C == c) & g & ~keep; M[s] = b[s]
+        A = np.zeros((8, n, n), np.float32); W = np.zeros((n, n), np.float32)
+        for x, y, w, p in G[c]:                                                                 # p: 種類ごとの確からしさ（0, 1, 2, 3, 5 の順）
+            i, j = int(Y + 290 - y), int(x - X + 40)
+            if 0 <= i < n and 0 <= j < n:
+                W[i, j] += w
+                for k, v in zip(KD, p): A[k, i, j] += w * math.log(v + .03)
+                for k in (4, 6, 7): A[k, i, j] += w * math.log(.25 * p[0] + .3 * (p[4] if k == 6 else p[1] if k == 7 else 0) + .05)
+        sm = lambda a: (bl(a, PVK['s']) + PVK['wide'] * bl(a, PVK['sw']))[40:290, 40:290]; t = sm(W); S = P0 + PVK['a'] * np.stack([sm(a) for a in A]) / np.maximum(1., t / 6.)          # 票が多くても 6 票ぶんまで
+        for x, y, k in q:
+            i, j = int(Y + 250 - y), int(x - X)
+            if (cl[min(249, max(0, i)), min(249, max(0, j))] == 2) != (c == 2) and 0 <= i < 250 and 0 <= j < 250: continue
+            yy, xx = np.mgrid[0:250, 0:250]; S[int(k)] += PVK['h'] * np.exp(-((yy - i) ** 2 + (xx - j) ** 2) / 98.)
+        S = np.stack([cv2.resize(cv2.GaussianBlur(a, (0, 0), 1.), (1000, 1000), interpolation=cv2.INTER_LINEAR) for a in S]); b = S.argmax(0); s = (C == c) & (cv2.resize(t, (1000, 1000)) > .05) & ~(U & np.isin(b, (4, 6, 7))); M[s] = b[s]
     return M
 
 def cell(X, Y):
