@@ -36,6 +36,11 @@ def areas(Z, amin=4.):
         O.append(dict(i=i, a=a, w=p, l=ln, d=d, nd=float(np.median(Z['nd'][y:y + h, x:x + w][k])), box=(x, y, w, h)))
     return lb, O
 
+def real(o, vh, v, lb):
+    """本物の塗装か。うすい緑は、金属の屋根のふち・白い日よけ・木かげ・黄色い斜線にもある。路面がちゃんと見えている所の緑か、とても濃い緑だけを使う（試し: 6 升 43 か所、tools/lanetest.py）"""
+    x, y, w, h = o['box']; sl = np.s_[y:y + h, x:x + w]; k = lb[sl] == o['i']; d = o['d']; dg, dy = float(d[1] - (d[0] + d[2]) / 2), float(d.mean()); vis = float((vh[sl][k] > .15).mean()); e = max([float(np.median(s[sl][k & (c[sl] > .6)])) for s, c in v if (k & (c[sl] > .6)).sum() > .3 * k.sum()] or [0.])
+    return (vis > .4 and (dg > .085 or e > .4) and not (dy > .30 and dg < .12)) or (dg > .135 and -.25 < dy < .42)
+
 def seen(ev, sun, n):
     """360° 写真（撮影車、ほか）に写っている塗装らしさ（25 cm の格子、升目ちょうど）→ [(塗装らしさ, 見えている確かさ)…]"""
     R = []
@@ -93,7 +98,9 @@ def geometry(X, Y, cl, ft, ev, sun, NH=4096):
     if not O: return None
     m = Z['m']; n = Z['s'].shape[0]; k = NH / (n - 2 * m); ex_ = lambda a: cv2.copyMakeBorder(cv2.resize(a.astype(np.float32), (n - 2 * m,) * 2, interpolation=cv2.INTER_LINEAR), m, m, m, m, cv2.BORDER_CONSTANT); v = [(ex_(s), ex_(w)) for s, w in seen(ev, sun, cl.shape[0])]
     C = np.zeros((n, n, 3), np.float32); W = np.zeros((n, n), np.float32); YL = np.zeros((n, n), np.float32); PL_, S = [], []; to = lambda p: (np.asarray(p, float) - m + .5) * k - .5
+    vh = ex_(ev[1][1])                                                                          # 20 cm 写真に、建物のかたむきや木にかくれずに路面が写っている確かさ
     for o in O:
+        if not real(o, vh, v, lb): o['no'] = 2; continue
         x, y, w, h = o['box']; p = 12; y0, x0 = max(0, y - p), max(0, x - p); sl = np.s_[y0:y + h + p, x0:x + w + p]; k_ = lb[sl] == o['i']; near = cv2.dilate(k_.astype(np.uint8), el(9)) > 0; no = False
         for s, c in v[:1]:                                                                     # もっと新しい撮影車の写真で、塗装が無いとはっきり分かる所は描かない
             e = k_ & (c[sl] > .6); no |= e.sum() > .4 * k_.sum() and np.median(s[sl][e]) < .22

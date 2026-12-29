@@ -60,7 +60,7 @@ STAGE = tuple(os.environ.get('STAGES', 'ground,props,fac,pack').split(','))     
 def goal(tag, X, Y, out):
     return {'ground': f'{OUT}/gnd/{X}_{Y}.webp', 'props': f'{OUT}/prop/{X}_{Y}.json', 'fac': f'{OUT}/fac/{X}_{Y}.done', 'pack': f'{out}/c{int((X - E0) // 125) >> 1}_{int((Y - N0) // 125) >> 1}.json'}[tag]
 
-GB = dict(ground=3.0, fac=2.9, props=2.2, pack=2.4, F1=2.6, F2=4.9, F3=7.2, F4=9.4)                                           # 段ごとに要るメモリ（いちばん多いとき）
+GB = dict(ground=4.2, fac=2.9, props=2.2, pack=2.4, F1=2.6, F2=4.9, F3=7.2, F4=9.4)                                           # 段ごとに要るメモリ（いちばん多いとき）
 _ml = threading.Lock(); RUN = {}                                                              # 動いている段: 番号 → (段, セッション)
 def memory():
     """使えるメモリの残り [GB]。このセッションだけの上限（cgroup）があれば、それで数える"""
