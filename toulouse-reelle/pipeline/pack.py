@@ -491,10 +491,29 @@ def foot_mask(x0, y0, x1, y1, res, B, grow=0.):
             cv2.fillPoly(m, [f(q.exterior)] + [f(r) for r in q.interiors], 1, shift=4)
     return m
 
+_MO = {}
+def mosaic(kind, X, Y, m=20):
+    """升目とまわり m メートルの航空写真をつないだ絵。同じ升目では使い回す（5 cm の写真は、読むだけで 1 枚 0.25 秒かかる）"""
+    import fetch_ortho as FO
+    if (kind, X, Y) not in _MO:
+        if len(_MO) > 3 or any(k[1:] != (X, Y) for k in _MO): _MO.clear()
+        c = int(round(250 / FO.LAY[kind][1])); b = int(round(m / FO.LAY[kind][1])); A = np.zeros((c + 2 * b, c + 2 * b, 3), np.uint8); A.flags.writeable = True
+        for i in (-1, 0, 1):
+            for j in (-1, 0, 1):
+                f = FO.path(kind, X + 250 * i, Y + 250 * j); a = cv2.imread(f) if os.path.exists(f) else None
+                if a is None or a.shape[0] != c: continue
+                ax, ay = b + i * c, b - j * c; sx0, sx1, sy0, sy1 = max(0, -ax), min(c, c + 2 * b - ax), max(0, -ay), min(c, c + 2 * b - ay); A[sy0 + ay:sy1 + ay, sx0 + ax:sx1 + ax] = a[sy0:sy1, sx0:sx1]
+        _MO[kind, X, Y] = A
+    return _MO[kind, X, Y], m
+
 def ortho_tile(x0, y0, x1, y1, n, kind='pcrs'):
     """航空写真を任意の範囲で切り出す（250 m の升目から）"""
     import fetch_ortho as FO
-    res = FO.LAY[kind][1]; H, Wd = int(round((y1 - y0) / res)), int(round((x1 - x0) / res)); A = np.zeros((H, Wd, 3), np.uint8)
+    res = FO.LAY[kind][1]; H, Wd = int(round((y1 - y0) / res)), int(round((x1 - x0) / res)); X, Y = int((x0 + x1) / 2 // 250) * 250, int((y0 + y1) / 2 // 250) * 250
+    if x0 >= X - 20 and x1 <= X + 270 and y0 >= Y - 20 and y1 <= Y + 270 and Wd * res > 60:
+        A, m = mosaic(kind, X, Y); u, v = int(round((x0 - X + m) / res)), int(round((Y + 250 + m - y1) / res)); A = A[v:v + H, u:u + Wd]
+        if A.shape[:2] == (H, Wd): return cv2.resize(A, (n, n), interpolation=cv2.INTER_AREA) if n else A.copy()
+    A = np.zeros((H, Wd, 3), np.uint8)
     for X in range(int(x0 // 250) * 250, int(math.ceil(x1 / 250)) * 250, 250):
         for Y in range(int(y0 // 250) * 250, int(math.ceil(y1 / 250)) * 250, 250):
             f = FO.path(kind, X, Y)

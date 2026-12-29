@@ -8,7 +8,9 @@ import numpy as np, cv2
 from common import *
 import trees as T
 MG, R_ = 12, .2                                                                               # 升目のまわりの余白 [m]、20 cm 写真の 1 画素
-def gb(a, s): return cv2.GaussianBlur(a, (0, 0), s, borderType=cv2.BORDER_REFLECT)
+def gb(a, s):
+    if s <= 8: return cv2.GaussianBlur(a, (0, 0), s, borderType=cv2.BORDER_REFLECT)
+    h, w = a.shape[:2]; H, W = -(-h // 4) * 4, -(-w // 4) * 4; b = cv2.copyMakeBorder(a, 0, H - h, 0, W - w, cv2.BORDER_REPLICATE); b = cv2.GaussianBlur(cv2.resize(b, (W // 4, H // 4), interpolation=cv2.INTER_AREA), (0, 0), s / 4, borderType=cv2.BORDER_REFLECT); return cv2.resize(b, (W, H), interpolation=cv2.INTER_LINEAR)[:h, :w]      # 大きいぼかしは縮めて計算する
 def nb(a, w, s): k = gb(w, s) + 1e-5; return gb(a * (w[..., None] if a.ndim == 3 else w), s) / (k[..., None] if a.ndim == 3 else k), k
 el = lambda k: cv2.getStructuringElement(2, (k, k))
 

@@ -1,11 +1,12 @@
 """航空写真の影から、撮影したときの太陽の向きを逆算し、影の範囲を求める。
 使い方: python3 sun.py <pcrs|hr> <並列> <X,Y> [X,Y ...]   → $OUT/sun/<kind>.json"""
 import sys, os
-for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '1')
+for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'NUMBA_NUM_THREADS'): os.environ.setdefault(k, '1')
 import json, math, numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
 import facades as F, fetch_ortho as FO
+from numba import njit
 cv2.setNumThreads(1)
 SD = OUT + '/sun'
 
@@ -15,10 +16,16 @@ def surfaces(X, Y, m, T=250):
 
 def shadow(top, z, az, el, res, hmax=45.):
     """太陽 (az, el 度) のとき、面 z が top に隠されて影になる深さ（m、正なら影）"""
-    dx, dy = math.sin(math.radians(az)), -math.cos(math.radians(az)); te = math.tan(math.radians(el)); n = int(min(hmax / te, 140) / res); o = np.full(z.shape, -99., np.float32); H, W = z.shape
-    for k in range(1, n + 1):
-        i, j = int(round(dy * k)), int(round(dx * k)); s = np.s_[max(0, i):min(H, H + i), max(0, j):min(W, W + j)]; d = np.s_[max(0, -i):min(H, H - i), max(0, -j):min(W, W - j)]; np.maximum(o[d], top[s] - k * res * te, out=o[d])
-    return o - z
+    dx, dy = math.sin(math.radians(az)), -math.cos(math.radians(az)); te = math.tan(math.radians(el)); n = int(min(hmax / te, 140) / res); o = np.full(z.shape, -99., np.float32); _shadow(np.ascontiguousarray(top, np.float32), o, np.int64([round(dy * k) for k in range(1, n + 1)]), np.int64([round(dx * k) for k in range(1, n + 1)]), res * te); return o - z
+
+@njit(cache=True)
+def _shadow(top, o, I, J, dz):
+    H, W = o.shape
+    for k in range(len(I)):
+        i, j = I[k], J[k]; q = np.float32((k + 1) * dz)
+        for y in range(max(0, -i), min(H, H - i)):
+            a = o[y]; b = top[y + i]
+            for x in range(max(0, -j), min(W, W - j)): a[x] = max(a[x], b[x + j] - q)
 
 def at(t, lat=43.6, lon=1.44):
     """時刻（UTC の文字列）→ 太陽の方位（地図の北から時計回り、度）と高さ（度）"""
