@@ -124,7 +124,7 @@ def agree(J, V, U, Lb, nb, N):
         D[j] = np.where(hit, cv2.blur(np.minimum(e, 1.), (3, 3)), np.where(O[j], cv2.blur(one, (3, 3)), 0)).astype(np.float32)
     return D
 
-UB = [float(os.environ.get('UB0', .4)), float(os.environ.get('UB1', 5.))]                         # もとの絵の悪さの足し分: 5 cm 写真（2019 年）は古いので、路面では 360° 写真をまず使う。標示のちがい 1 につき
+UB = [float(os.environ.get(f'UB{k}', d)) for k, d in enumerate((.4, 5., .7, 1.2))]                         # もとの絵の悪さの足し分: 5 cm 写真（2019 年）は古いので、路面では 360° 写真をまず使う。標示のちがい 1 につき。日かげの 5 cm 写真（ざらざらでぼやけている）。もとの絵に無い白い標示
 def differ(Lb, LY, pave, nb, RL=.25):
     """もとの絵（航空写真と多数決）と、360° 写真だけの多数決とで、標示や塗り（まわり 2 m との差）がちがう度合い。航空写真のあとで引き直された線・塗り直された駐車ますなどが分かる"""
     w = sum(k for _, k in LY) if LY else np.zeros(pave.shape, np.float32)
@@ -132,6 +132,17 @@ def differ(Lb, LY, pave, nb, RL=.25):
     m = sum(l.astype(np.float32) * k[..., None] for l, k in LY) / np.maximum(w, 1e-4)[..., None]; q = np.where(pave, np.clip(w * 1.5, 0, 1), 0).astype(np.float32) + 1e-4; a, b = nb(m, q, .6)[0], nb(Lb, q, .6)[0]; d = a - b; f = nb(d, q, 2.4 / RL)[0]
     for _ in range(2): f = nb(d, q / (1 + (np.abs(d - f).max(-1) / .08) ** 4), 2.4 / RL)[0]
     e = np.abs(d - f).max(-1) * np.clip(w * 2, 0, 1) * pave; return cv2.GaussianBlur(cv2.dilate(cv2.morphologyEx(e.astype(np.float32), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8)), cv2.getStructuringElement(2, (5, 5))), (0, 0), 1.5)
+
+def fresh(J, V, U, B0, pave):
+    """もとの絵には無いのに、近い 360° 写真のどれにも写っている白い標示（引き直された線、「20」の丸、自転車の印）の度合い 0..1。木もれ日の点は数えない。B0: もとの絵の、まわりより明るい度合い"""
+    n = np.zeros(pave.shape, np.float32); k = n.copy(); s = n.copy(); c = n.copy()
+    for j in J:
+        v, u = V[j], U[j]; r = v['r'].astype(np.float32); o = (v['ok'].astype(np.float32) > .5) & (u['T'] == 0) & (u['thin'] == 0) & (r < 8.5)
+        if 'm' in v: o &= v['u'].astype(np.float32) < .3
+        if v.get('veg') is not None: o &= v['veg'] < .25
+        b = bright(v['L'] + u['f'], o.astype(np.float32)).astype(np.float32); sg, sl = v['sg'], v['sl']; o_ = o[sl]; b = b[sl]; k[sg] += o_; n[sg] += o_ & (b > .10); s[sg] += np.where(o_, b, 0); c[sg] = np.maximum(c[sg], o_ * np.clip((6.2 - r[sl]) / .5, 0, 1))
+    m = ((s / np.maximum(k, 1) - np.maximum(B0, 0)) > .07) & pave & ((n >= 2) & (n > .55 * k) | (k == 1) & (n == 1) & (c > .1)); m = cv2.morphologyEx(m.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)); q, lb, st_, _ = cv2.connectedComponentsWithStats(m, connectivity=8); g = st_[:, 4] >= 5; g[0] = False
+    return np.minimum(cv2.GaussianBlur(cv2.dilate(g[lb].astype(np.float32), cv2.getStructuringElement(2, (5, 5))), (0, 0), .8) * 1.2, 1)
 
 def unmark(im, M, w, pave, res, RL=.25):
     """もとの絵に残った古い標示（航空写真のあとで消された・引き直された線）を消す。M: 360° 写真だけの多数決（対数、25 cm）、w: その確かさ。M に写っていない明るい細い模様だけを、まわりの路面の明るさまで下げる"""
@@ -171,11 +182,11 @@ def calm(im, w, res):
         d = c - cl; a = np.abs(d).max(-1, keepdims=True); d = d * (.15 + .85 * st(a, .16, .30)); e = m - ml; e = e * (.45 + .55 * st(np.abs(e), .14, .32)); y = cl + d + ml + e; k = k[..., None] * v[..., None]; y = x * (1 - k) + y * k; o[e0:e1] = np.clip(np.exp(y) - 6, 0, 255)[e0 - f0:e1 - f0]
     return o
 
-def paint(im, cl, X, Y, V, kd, ft, src, tp, RF, dbg=None):
-    """im: 仕上げた地面の絵（4096²）、V: ground.py が位置と色を合わせた写真、src: もとの絵の出どころ（-2 5 cm, -3 20 cm, 0〜 360°, -1 写し取り）、tp: 5 cm 写真の日かげの度合い"""
+def paint(im, cl, X, Y, V, kd, ft, src, tp, RF, dbg=None, pm=None):
+    """im: 仕上げた地面の絵（4096²）、V: ground.py が位置と色を合わせた写真、src: もとの絵の出どころ（-2 5 cm, -3 20 cm, 0〜 360°, -1 写し取り）、tp: 5 cm 写真が当てにならない度合い、pm: 5 cm 写真の日かげの度合い"""
     import ground as G
     if os.environ.get('NRDUMP'):                                                               # 試し用: この段の材料だけを残す
-        import pickle; pickle.dump(dict(im=im, cl=cl, lab=src, kd=kd, ft=ft, RF=RF.astype(np.float16), tp=tp, V=[{k: v[k] for k in v if k not in ('a', 'L0', 'ok0', 'bw0', 'L')} for v in V]), open(os.environ['NRDUMP'], 'wb'), 4); return im, np.zeros((4, 4), bool)
+        import pickle; pickle.dump(dict(im=im, cl=cl, lab=src, kd=kd, ft=ft, RF=RF.astype(np.float16), tp=tp, pm=None if pm is None else np.float16(pm), V=[{k: v[k] for k in v if k not in ('a', 'L0', 'ok0', 'bw0', 'L')} for v in V]), open(os.environ['NRDUMP'], 'wb'), 4); return im, np.zeros((4, 4), bool)
     RL, MG, N, RH, NH = G.RL, G.MG, G.N, G.RH, G.NH; q = int(MG / RL); nb = G.nblur; gb = G.gb; x0, y1 = X - MG - E0, Y + 250 + MG - N0; t0 = time.time()
     wn = np.where(src == -3, .9, np.where(src == -2, .9 * np.clip(tp * 1.5, 0, 1), 0.)) * ((kd == 1) | (kd == 2)); im = calm(im, gb(wn.astype(np.float32), .3)[q:-q, q:-q], RH)
     Lb = RF.astype(np.float32).copy(); Lb[q:-q, q:-q] = np.log(cv2.resize(im, (N - 2 * q, N - 2 * q), interpolation=cv2.INTER_AREA).astype(np.float32) + 6); inn = np.zeros((N, N), bool); inn[q:-q, q:-q] = 1
@@ -218,6 +229,8 @@ def paint(im, cl, X, Y, V, kd, ft, src, tp, RF, dbg=None):
     # もとの絵の悪さ: 日なたの 5 cm 写真はそのままでもよく写っている。20 cm 写真・写し取った所はぼやけている
     ub = np.select([src == -2, src == -3, src >= 0], [.95 + .45 * tp, 1.9, 1.5], 2.5).astype(np.float32); az, el, _ = sun.best('pcrs', X, Y); ps = pole_shadows(TH, az, el, x0, y1, N, RL)
     for x, y, H, r in TH: cv2.circle(ps, (int((x - x0) / RL), int((y1 - y) / RL)), max(1, int((r + .3) / RL)), 1, -1)
+    if UB[2] and pm is not None: ub = ub + UB[2] * np.clip(pm.astype(np.float32) * 1.4 - .2, 0, 1) * (src == -2)
+    fr = fresh(J, V, U, BR[0][1].astype(np.float32), pave & inn) if UB[3] else 0.; ub = ub + UB[3] * fr
     ub = ub + .9 * ((ps > 0) & (src == -2)); df = differ(Lb, LY[1:], pave, nb); ub = ub + UB[0] * np.where(kd == 1, 1., .4) * (src == -2) + UB[1] * np.clip(df - .035, 0, .45); ub = np.where(kd == 3, .35, ub); ub = np.where(ft | ~inn, 0., ub); lab = np.full((N, N), -1, np.int32); cu = ub.copy(); cf = Lb.copy(); C_ = {}; AG = agree(J, V, U, Lb, nb, N)
     for j in J:
         v, u = V[j], U[j]; sg, sl = v['sg'], v['sl']; a = v['L'] + u['f']; dv = np.zeros((v['n'],) * 2, np.float32); dv[sl] = cv2.blur(np.abs(a[sl] - mu[sg]).max(-1), (3, 3)) * (nv_[sg] > 1); dk = np.zeros_like(dv); dk[sl] = cv2.blur((Lb[sg] - a[sl]).mean(-1), (3, 3)); dl = np.zeros_like(dv); dl[sl] = (mu[sg] - a[sl]).mean(-1); o = np.zeros_like(dv); o[sl] = pave[sg] * v['ok'][sl]; dl = nb(dl, o + 1e-4, .6 / RL)[0] * np.clip(gb(o, .6 / RL) * 3, 0, 1); w = lambda a_, z=0.: G.lerp_win(a_, v, z); c = cost(v, u['T'], u['thin'], dv, dl, dk, u['sm'], w(nw), P['kind'][v['i']]); c = np.where(c < 8, np.minimum(c + 2. * np.clip((AG[j] - .11) / .16, 0, 1), 7.9), c); c[sl] = np.where(pave[sg] | (kd[sg] == 0), c[sl], np.minimum(c[sl] + .6, 9.)); C_[j] = (c, a)
@@ -263,5 +276,5 @@ def paint(im, cl, X, Y, V, kd, ft, src, tp, RF, dbg=None):
         if not k.any(): continue
         b = np.log(im[e0:e1].astype(np.float32) + 6); vb = im[e0:e1].max(-1) > 0; w = np.where(vb, wl[e0:e1], 0); L = (out[e0:e1] + b * w[..., None]) / np.maximum(wo[e0:e1] + w, 1e-4)[..., None]; o[e0:e1] = np.where(k[..., None], np.clip(np.exp(L) - 6, 0, 255), im[e0:e1]).astype(np.uint8)
     print('relit', sum('m' in v for v in V), 'of', len(V), end=' '); print('near', X, Y, 'photos', len(V), len(J), 'used', len(use), 'share', round(float((lab >= 0)[pave & inn].mean()), 2), 't', round(t1 - t0, 1), round(time.time() - t1, 1), flush=True)
-    if dbg is not None: dbg.update(lab=lab, cu=cu, mu=mu, C=C_, U=U, ub=ub, J=J, df=df)
+    if dbg is not None: dbg.update(lab=lab, cu=cu, mu=mu, C=C_, U=U, ub=ub, J=J, df=df, fr=fr)
     return o, (lab >= 0)[q:-q, q:-q]

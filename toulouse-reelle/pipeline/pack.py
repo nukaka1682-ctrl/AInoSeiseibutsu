@@ -209,6 +209,10 @@ def party(W, C, L):
     def own(q): o = np.full(len(q), -1); a, b = T.query(shapely.points(q), predicate='within'); o[a] = b; return o
     a, b = own(P + n * .9), own(P - n * .9); k = ((a >= 0) & (b >= 0) & (a != b)).reshape(-1, 3).sum(1) >= 2; return {i for i, q in zip(L, k) if q}
 
+def foot_z(c):
+    """壁の 1.45 m 前の地面の高さ（岸壁の町がわ・川がわを取りちがえない所で測る）。測れていなければ None"""
+    Q, N = F.chart_points(c, np.linspace(.08, .92, 7) * c['len'], np.zeros(7)); z = ground_at(E0 + Q[:, 0] + N[:, 0] * 1.45, N0 + Q[:, 1] + N[:, 1] * 1.45); z = z[np.isfinite(z)]; return float(np.median(z)) - H0 if len(z) else None
+
 def cell_walls(X, Y, dens=(48., 28.)):
     """250 m の升目の壁 → タイルごとの (紙のリスト, 形)"""
     B, W, C = FR.charts_of(X, Y); f = f'{FR.FD}/{X}_{Y}.pkl'; CF.cut(B, W); R = pickle.load(open(f, 'rb')) if os.path.exists(f) else {}; tiles = {}
@@ -220,7 +224,7 @@ def cell_walls(X, Y, dens=(48., 28.)):
         if .04 < v[1] < .97 and v[2] > .1 and r['miss'] < .55: sc = sc or F.Scene(B, X, Y); r['sh'] = LT.gain(C[i], r, sc, rows(r)); r['lt'] = [v[0], .19 if r['sh'] is not None else v[1], v[2]]
     i0, j0 = int((X - E0) // TS), int((Y - N0) // TS); own_t = lambda q: (min(i0 + 1, max(i0, int(q[0] // TS))), min(j0 + 1, max(j0, int(q[1] // TS))))   # 升目をはみ出す建物の壁も、持ち主の升目のタイルに入れる
     fine = lambda r: bool(r) and 'b' in r and r['miss'] < .25 and r['q'] > .55                       # 写真がはっきり合っている低い壁は、写真のまま使う
-    LQ = {i for i, c in enumerate(C) if not fine(R.get(i)) and (lowq(B[c['b']], [W[k] for k in c['walls']]) or (B[c['b']]['rec'].get('attr') or {}).get('quay') and R.get(i) and R[i].get('zg') is not None and c['z1'] - float(np.median(R[i]['zg'])) < 1.7)}
+    LQ = {i for i, c in enumerate(C) if not fine(R.get(i)) and (lowq(B[c['b']], [W[k] for k in c['walls']]) or (B[c['b']]['rec'].get('attr') or {}).get('quay') and (lambda z: z is not None and c['z1'] - z < 1.7)(foot_z(c)))}
     for i in LQ:
         for k in C[i]['walls']: W[k]['lq'] = True
     LC = [(*F.chart_points(C[i], np.array([C[i]['len'] / 2]), np.array([0.]))[0][0, :2], C[i]['area'], v) for i in LQ for v in [lowtint(R.get(i))] if v is not None]
@@ -674,9 +678,10 @@ def flat_top(a, f):
     G = cv2.resize(np.clip(G, -1.2, 1.6), (a.shape[1], a.shape[0]), interpolation=cv2.INTER_LINEAR); return np.clip(T.soft_clip((a.astype(np.float32) + 6) * np.exp(G) - 6), 0, 255).astype(np.uint8)
 
 # ---------------------------------------------------------------- 書き出し
-def leafy(c):
-    """葉の色。航空写真で小さい木の色を測るとき、まわりの石畳や砂の明るい色を拾ってしまった物は、ふつうの緑に寄せる"""
-    c = np.array(c, float); s = lambda a, b, x: float(np.clip((x - a) / (b - a), 0, 1)); p = s(94, 124, c.mean()) * (1 - s(12, 32, 2 * c[1] - c[0] - c[2])); return [int(round(v)) for v in c + (np.array([78, 88, 74]) - c) * p]
+LEAF = {0: (68, 84, 73), 1: (68, 78, 74), 2: (59, 70, 69), 3: (56, 68, 68), 4: (60, 70, 69), 5: (66, 77, 75), 6: (62, 75, 71), 8: (66, 76, 73)}      # 種類ごとの、大きい木の葉の色（航空写真の中央値）
+def leafy(c, k=1, w=9.):
+    """葉の色（k = 種類、w = 樹冠の幅 m）。航空写真で小さい木の色を測るとき、まわりの石畳や砂の明るい色を拾ってしまった物は、ふつうの緑に寄せる"""
+    c = np.array(c, float); s = lambda a, b, x: float(np.clip((x - a) / (b - a), 0, 1)); m = c.mean(); q = s(4.6, 2.4, w) * s(72, 90, m); c = c + (np.array(LEAF.get(k, LEAF[1]), float) - c) * q; p = s(94, 124, c.mean()) * (1 - s(12, 32, 2 * c[1] - c[0] - c[2])); return [int(round(v)) for v in c + (np.array([78, 88, 74]) - c) * p]
 
 def trees(t):
     """タイルの木（trees.py の出力）。位置は cm"""
@@ -699,7 +704,7 @@ def trees(t):
             import votes, trees as TR; i = votes.unvox([k, x, y, z, h, d, vs, lo, D, ids])[0]; m = max(0, math.ceil((z + v) / (vs / 100) - lo[2] - .5)) * D[0] * D[1]; i = i[i >= m]
             if len(i) < 8: continue
             ids = TR.vint(np.diff(i, prepend=0))
-        r.append([k, round((x - x0) * 100), round((y - y0) * 100), round((z - H0) * 100), round(h * 10), d, vs, [round(lo[0] * vs - x0 * 100), round(lo[1] * vs - y0 * 100), round(lo[2] * vs - H0 * 100)], D, ids, leafy(c)])
+        r.append([k, round((x - x0) * 100), round((y - y0) * 100), round((z - H0) * 100), round(h * 10), d, vs, [round(lo[0] * vs - x0 * 100), round(lo[1] * vs - y0 * 100), round(lo[2] * vs - H0 * 100)], D, ids, leafy(c, k, max(D[0], D[1]) * vs / 100)])
     return r + CAP.trees(x0, y0, TS) + [shrub(q, x0, y0) for q in PJ.get('shrub', []) if x0 <= q[0] < x0 + TS and y0 <= q[1] < y0 + TS] + planted(X, Y, x0, y0, PJ.get('shrub', []))
 
 def planted(X, Y, x0, y0, sh):

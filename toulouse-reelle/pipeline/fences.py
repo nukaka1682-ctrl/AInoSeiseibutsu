@@ -7,7 +7,7 @@ for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '
 import json, time, math, pickle, numpy as np, cv2, shapely, shapely.wkb, shapely.geometry as sg, shapely.affinity, shapely.ops
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
-cv2.setNumThreads(1); FD = OUT + '/fen'; O = np.array([E0, N0], float); _D = {}
+cv2.setNumThreads(1); FD = OUT + '/fen'; O = np.array([E0, N0], float); _D = {}; LOW = False                  # LOW: 測量の点から見つけた低い塀（murets.py）を調べるとき
 
 def tree(name, fn):
     """L93 の形の一覧と索引（1 度だけ読み込む）"""
@@ -94,7 +94,7 @@ def cands(X, Y, ft):
 HS = np.arange(20) * .15 + .15                                                                # 高さの候補 .15 〜 3.0 m
 def feat(V, S, A, B, z0, z1, q):
     """線の一区間 A → B の手がかり。q = trace の行"""
-    L = float(np.hypot(*(B - A))); f = dict(L=L); ok = (q[:, 4] >= 3) & (q[:, 5] < .9 * q[:, 4]) & (q[:, 6] > .6) if len(q) else np.zeros(0, bool); f['lf'] = float(ok.mean()) if len(q) else 0.
+    L = float(np.hypot(*(B - A))); f = dict(L=L); ok = (q[:, 4] >= 3) & (q[:, 5] < .9 * q[:, 4]) & (q[:, 6] > (.25 if LOW else .6)) if len(q) else np.zeros(0, bool); f['lf'] = float(ok.mean()) if len(q) else 0.
     if ok.any(): f['lh'] = float(np.nanpercentile(q[ok, 6], 70)); f['lo'] = float(np.median(q[ok, 8]))
     f['st'] = S.piece(A, B, z0, z1) if S.on and L > .9 else None
     n = max(3, int(round(L / .3))); t = (np.arange(n) + .5) / n; p = A + (B - A) * t[:, None]; zg = z0 + (z1 - z0) * t; P = np.concatenate([np.c_[p, zg + h] for h in HS]); lb = V.labels(P, rmax=20., rmin=2., kmax=8, side=(A, B)); f['n'] = len(lb)
@@ -210,15 +210,15 @@ class Bars:
             T.append(o)
         return (np.percentile(np.array(T), 65, axis=0), len(T)) if T else None
 
-def lines(X, Y, m=6, dbg=False):
+def lines(X, Y, m=6, dbg=False, C=None):
     import facades as F, buildings as BL, civil as CV, votes, charts as CH
     P = points(X, Y, m); w = (X - m - 4, Y - m - 4, X + 254 + m, Y + 254 + m); g = F.fill_nan(ras_window('gnd', *w)).astype(np.float32); gz = lambda x, y: g[np.clip(((w[3] - np.asarray(y)) / .5).astype(int), 0, g.shape[0] - 1), np.clip(((np.asarray(x) - w[0]) / .5).astype(int), 0, g.shape[1] - 1)]
-    h = P[:, 2] - gz(P[:, 0], P[:, 1]); k = (h > .5) & (h < 4.2); P, h = P[k], h[k]; gs = 2.; ix = ((P[:, 0] - w[0]) / gs).astype(int); iy = ((P[:, 1] - w[1]) / gs).astype(int); nx = int((w[2] - w[0]) / gs) + 1; key = iy * nx + ix; od = np.argsort(key, kind='stable'); st = np.searchsorted(key[od], np.arange(nx * (nx + 1) + 1))
+    h = P[:, 2] - gz(P[:, 0], P[:, 1]); k = (h > (.22 if LOW else .5)) & (h < 4.2); P, h = P[k], h[k]; gs = 2.; ix = ((P[:, 0] - w[0]) / gs).astype(int); iy = ((P[:, 1] - w[1]) / gs).astype(int); nx = int((w[2] - w[0]) / gs) + 1; key = iy * nx + ix; od = np.argsort(key, kind='stable'); st = np.searchsorted(key[od], np.arange(nx * (nx + 1) + 1))
     def idx(lo, hi):
         a, b = np.maximum(((lo - w[:2]) / gs).astype(int), 0), np.minimum(((hi - w[:2]) / gs).astype(int), nx - 1); r = [od[st[y * nx + a[0]]:st[y * nx + b[0] + 1]] for y in range(a[1], b[1] + 1)]; return np.concatenate(r) if r else np.zeros(0, int)
     FP = BL._fp(); ft = [shapely.union_all([FP['p'][i] for i in FP['tree'].query(sg.box(X - 12, Y - 12, X + 262, Y + 262))]).buffer(.7)] + [sg.LineString(v['P'] + O).buffer(1.6) for v in CV.near_walls(X - E0, Y - N0, X + 250 - E0, Y + 250 - N0)]
-    B = [dict(T=np.concatenate([CH.tri([np.asarray(k, float) for k in q]) for m in r['meshes'] for q in m] or [np.zeros((0, 3, 3))])) for r in CH.load_cells(X, Y, fen=False) if r['meshes']]; V = votes.Votes(X, Y, B); S = Stereo(X, Y, V); BR = Bars(V); R = []
-    for src, osm, v in cands(X, Y, shapely.union_all(ft)):
+    B = [dict(T=np.concatenate([CH.tri([np.asarray(k, float) for k in q]) for m in r['meshes'] for q in m] or [np.zeros((0, 3, 3))])) for r in CH.load_cells(X, Y, fen=LOW) if r['meshes']]; V = votes.Votes(X, Y, B); S = Stereo(X, Y, V); BR = Bars(V); R = []
+    for src, osm, v in cands(X, Y, shapely.union_all(ft)) if C is None else C(shapely.union_all(ft)):
         Q = trace(v, P, h, idx); pc = []; s0 = 0.
         for i in range(len(v) - 1):
             a, b = v[i], v[i + 1]; l = np.hypot(*(b - a)); n = max(1, int(round(l / 2.6))); e = (b - a) / max(l, 1e-9); nr = np.array([e[1], -e[0]])
@@ -277,7 +277,7 @@ def solve(R):
                 if f['lf'] > .5 and abs(f['lh'] - H[q]) < .35 and not railtop(f): H[q] = f['lh']
             for q in range(1, len(H) - 1):
                 if abs(H[q - 1] - H[q + 1]) < .2 and abs(H[q] - H[q - 1]) < .35: H[q] = (H[q - 1] + H[q + 1]) / 2
-            if np.average(H, weights=L[g]) < .55 or H.max() < .7: continue
+            if np.average(H, weights=L[g]) < (.28 if LOW else .55) or H.max() < (.3 if LOW else .7): continue
             # ずれ: まっすぐな区間ごとに 1 つ。点群、つぎに視差、なければ 0
             sg_ = np.array([pc[i]['seg'] for i in g]); of = {}; al = []
             for t in np.unique(sg_):
@@ -332,7 +332,7 @@ def record(w):
 def run(a):
     X, Y = a; f = f'{FD}/{X}_{Y}.pkl'
     if os.path.exists(f): return a, 'skip'
-    t = time.time(); L = solve(lines(X, Y)); D = dict(L=L, rec=[r for w in L for r in record(w)]); pickle.dump(D, open(f + '.tmp', 'wb')); os.replace(f + '.tmp', f); return a, len(L), 'walls', round(sum(w['s'] for w in L)), 'm', len(D['rec']), 'rec', round(time.time() - t, 1), 's'
+    t = time.time(); L = solve(lines(X, Y)); D = dict(L=L, rec=[r for w in L for r in record(w)]); pickle.dump(D, open(f + '.tmp', 'wb')); os.replace(f + '.tmp', f); import murets as MU; print(*MU.run(a), flush=True); return a, len(L), 'walls', round(sum(w['s'] for w in L)), 'm', len(D['rec']), 'rec', round(time.time() - t, 1), 's'
 
 if __name__ == '__main__':
     from multiprocessing import Pool

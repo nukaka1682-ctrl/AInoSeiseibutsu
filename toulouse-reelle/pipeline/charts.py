@@ -10,7 +10,7 @@ import mapbox_earcut as ec
 BD = OUT + '/bld'
 
 def load_cells(X, Y, m=1, fen=True):
-    R = []
+    import boites as BO; R = []
     for i in range(-m, m + 1):
         for j in range(-m, m + 1):
             p = f'{BD}/{X + 250 * i}_{Y + 250 * j}.pkl'
@@ -20,6 +20,7 @@ def load_cells(X, Y, m=1, fen=True):
             p = f'{OUT}/civ/{X + 250 * i}_{Y + 250 * j}.pkl'                      # 護岸・橋の壁（civil.py）
             if os.path.exists(p):
                 for k, r in enumerate(pickle.load(open(p, 'rb'))['rec']): r['key'] = (X + 250 * i, Y + 250 * j, 'c', k); r['own'] = (i == 0 and j == 0); R.append(r)
+            for k, r in enumerate(BO.records(X + 250 * i, Y + 250 * j)): r['key'] = (X + 250 * i, Y + 250 * j, 'c', 900 + k); r['own'] = (i == 0 and j == 0); R.append(r)     # 手で組み立てた箱（boites.py）
             p = f'{OUT}/fen/{X + 250 * i}_{Y + 250 * j}.pkl'                      # 敷地の塀・柵（fences.py）
             if fen and os.path.exists(p):
                 for k, r in enumerate(pickle.load(open(p, 'rb'))['rec']): r['key'] = (X + 250 * i, Y + 250 * j, 'f', k); r['own'] = (i == 0 and j == 0); R.append(r)
