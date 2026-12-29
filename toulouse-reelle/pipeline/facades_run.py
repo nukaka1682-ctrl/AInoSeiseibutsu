@@ -17,6 +17,30 @@ def charts_of(X, Y):
     if not os.path.exists(p): r = CH.build(X, Y); t = f'{p}.{os.getpid()}'; open(t, 'wb').write(zlib.compress(pickle.dumps(r, 4), 1)); os.replace(t, p)
     b = open(p, 'rb').read(); return pickle.loads(zlib.decompress(b) if b[:1] == b'x' else b)
 
+def sig(C):
+    """壁の表の、番号によらない目印: 中央の位置、向き、長さ、下と上の高さ"""
+    r = np.zeros((len(C), 7), np.float32)
+    for i, c in enumerate(C): m, n = F.chart_points(c, np.array([c['len'] / 2]), np.array([0.])); r[i] = (*m[0, :2], *np.ravel(n)[:2], c['len'], c['z0'], c['z1'])
+    return r
+
+def realign(p, C, res):
+    """壁の表が変わったあと（塀を直した・足したなど）: 形の変わっていない壁の記録を、新しい番号へ移す。変わった物から 12 m 以内の壁は、写り方が変わるので作り直す"""
+    try: A = np.load(p[:-4] + '.sig.npy')
+    except (OSError, ValueError): A = None
+    S = sig(C)
+    if A is not None and (max(res) >= len(A) or any(abs(A[i, 4] - r['len']) > .02 for i, r in res.items() if r and 'len' in r)): A = None       # 記録と目印が合わない
+    if A is not None and A.shape == S.shape and np.abs(A - S).max() < .01: return res
+    if A is None: ok = max(res) < len(C) and all(abs(C[i]['len'] - r['len']) < .02 for i, r in res.items() if r and 'len' in r); return res if ok else {}
+    from scipy.spatial import cKDTree
+    w = np.float32([1, 1, 1, 1, 1, 1, 1]); d, j = cKDTree(A * w).query(S * w); used = {}; bad = []
+    for i in np.argsort(d):
+        if d[i] < .03 and j[i] not in used: used[int(j[i])] = int(i)
+        else: bad.append(S[i])
+    bad += [A[k] for k in range(len(A)) if k not in used]; q = [m[:2] + np.array([-m[3], m[2]]) * t for m in bad for t in np.arange(-m[4] / 2, m[4] / 2 + 1.5, 3.).clip(-m[4] / 2, m[4] / 2)]
+    new = {used[k]: r for k, r in res.items() if k in used}
+    if q: T = cKDTree(np.array(q)); e = np.array([[S[i, :2] + np.array([-S[i, 3], S[i, 2]]) * t * S[i, 4] / 2 for t in (-1, 0, 1)] for i in new]).reshape(-1, 2); near = (T.query(e)[0].reshape(-1, 3) < 12).any(1) if len(e) else []; new = {i: r for (i, r), k in zip(new.items(), near) if not k}
+    print('realign', os.path.basename(p), 'old', len(res), 'changed', len(bad), 'kept', len(new), flush=True); return new
+
 def bands_of(c, zg):
     if c.get('opt'): return [(c['z1'], c['z0'], c['opt']['D'])]
     lo, hi = float(np.min(zg)), float(np.max(zg)); zb = max(c['z0'], lo - .3); z1 = c['z1']
@@ -60,11 +84,14 @@ def morton(x, y):
 def cell(X, Y, n):
     p = f'{FD}/{X}_{Y}.pkl'; os.makedirs(FD, exist_ok=True)
     t0 = time.time(); B, W, C = charts_of(X, Y); k = []; res = pickle.load(open(p, 'rb')) if os.path.exists(p) else {}
+    if res: res = realign(p, C, res)
     for i, c in enumerate(C):
         if c['area'] < 1.5 or c['len'] < .5 or i in res or CH.rail(B[c['b']]) or (c['ring'] == -2 and (c['area'] < 5 or c['z1'] - c['z0'] < 1.8)): continue
         m, _ = F.chart_points(c, np.array([c['len'] / 2]), np.array([0.])); k.append((morton((m[0, 0] + E0 - X) / 8, (m[0, 1] + N0 - Y) / 8), i))
     k = [i for _, i in sorted(k)]; m = 40 if n == 1 else 12; ch = [k[j:j + m] for j in range(0, len(k), m)]
-    if not k: print('skip', X, Y, flush=True); return
+    if not k:
+        if res: pickle.dump(res, open(p + '.tmp', 'wb')); os.replace(p + '.tmp', p); np.save(p[:-4] + '.sig.npy', sig(C))
+        print('skip', X, Y, flush=True); return
     print(X, Y, 'charts', len(k), 'prep', round(time.time() - t0), 's', flush=True)
     slim()
     with Pool(n, init, (X, Y)) as pool:
@@ -82,6 +109,7 @@ def cell(X, Y, n):
             for o in pool.imap_unordered(work, [[(i, AV[i]) for i in k2[j:j + 6]] for j in range(0, len(k2), 6)]): res.update({i: r for i, r in o if r and 'b' in r})
         print(X, Y, 'people', len(AV), 'walls', nb, 'boxes', round(time.time() - t0), 's', flush=True)
     er = [r['err'] for r in res.values() if r and 'err' in r]; ok = [r for r in res.values() if r and 'b' in r]; pickle.dump(res, open(p + '.tmp', 'wb')); os.replace(p + '.tmp', p)
+    np.save(p[:-4] + '.sig.npy', sig(C))
     print(X, Y, 'DONE', round(time.time() - t0), 's ok', len(ok), 'none', sum(r is None for r in res.values()), 'err', len(er), er[:2], 'MB', round(sum(len(b['im']) for r in ok for b in r['b']) / 1e6, 1), 'Mpx', round(sum(b['sh'][0] * b['sh'][1] for r in ok for b in r['b']) / 1e6, 1), flush=True)
 
 if __name__ == '__main__':

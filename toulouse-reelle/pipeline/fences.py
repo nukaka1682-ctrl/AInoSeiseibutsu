@@ -102,6 +102,15 @@ def feat(V, S, A, B, z0, z1, q):
         a = np.stack([v[2] for v in lb]).reshape(len(lb), len(HS), n); u = (a < 11); w = u.mean((1, 2)); k = lambda *c: np.where(u.sum((0, 2)) > 0, (np.isin(a, c) & u).sum((0, 2)) / np.maximum(u.sum((0, 2)), 1), np.nan); f['g'] = k(0, 1, 9); f['w'] = k(3); f['f'] = k(4); f['b'] = k(2); f['v'] = k(8); f['s'] = k(10); f['o'] = float(u.mean()); f['days'] = len({v[0] for v in lb})
     return f
 
+def railtop(f):
+    """低い壁の上の、すき間の多い柵の上端（m）。点群には下の壁しか写らないが、写真の領域では、壁の上に「柵」の帯があって、その上で終わる。なければ 0"""
+    if not f['n']: return 0.
+    F_, S_ = np.nan_to_num(f['f']), np.nan_to_num(f['w']); k0 = int(round(f['lh'] / .15)); e = np.convolve(np.r_[F_[0], F_, F_[-1]], (.25, .5, .25), 'valid'); g = np.convolve(np.r_[S_[0], S_, S_[-1]], (.25, .5, .25), 'valid')
+    if not .3 < f['lh'] < 1.7 or k0 >= len(HS) - 2: return 0.
+    k = max(0, k0 - 1); k = k if e[k] > .18 else k + 1; k = k if e[k] > .18 else k + 1; t = k                    # 壁の上の端のすぐ上から始まる
+    while t < len(HS) and e[t] > .18 and e[t] + .8 * g[t] > .35: t += 1
+    return (t * .15) if t - k0 >= 2 and t * .15 < 2.6 and e[k:t].mean() > .27 else 0.
+
 def unary(f):
     """高さの候補 HS ごとの点数。領域（塀・柵 → 空・木）、視差、横の線、点群"""
     U = np.zeros(len(HS)); W = 0.
@@ -110,7 +119,7 @@ def unary(f):
     t = f['st']
     if t:
         a = np.interp(HS, (np.arange(NB) + .5) * BH, np.clip(t['p'] - np.maximum(t['q'], .22), -.3, .3)); U += .45 * np.cumsum(a); g = np.interp(np.arange(len(HS) * 4) * .0375 + .15, np.arange(len(t['g'])) / DP, t['g']); g = np.array([g[max(0, 4 * i - 2):4 * i + 3].max() for i in range(len(HS))]); U += .55 * np.minimum(g / max(.12, np.percentile(g, 97)), 1) * min(1, g.max() / .06)
-    if f['lf'] > .25: U += -np.minimum(np.abs(HS - f['lh']) * 2.2, 1.6) * min(1, f['lf'] * 1.5)
+    if f['lf'] > .25: h1 = railtop(f); U += -np.minimum(np.maximum(np.maximum(f['lh'] - HS, HS - max(h1, f['lh'])), 0) * 2.2, 1.6) * min(1, f['lf'] * 1.5) - .25 * (h1 > 0) * (HS < h1 - .2)
     U -= .10 * np.abs(HS - 1.5); return U
 
 def judge(f):
@@ -236,6 +245,13 @@ def split(pc, H):
         t = (t + 1) * .15 + .03; t = t if t < K * .15 - .2 else None
     return (0. if k < 2 else k * .15), t
 
+def level(h, l):
+    """柵の高さのでこぼこを、ならす。ほとんど同じなら、ひとつの高さに。ちがう高さの所があれば、前後 2 区間の中央値"""
+    if len(h) < 2: return h
+    o = np.argsort(h); w = np.cumsum(l[o]) / l.sum(); q = lambda t: h[o][min(np.searchsorted(w, t), len(h) - 1)]
+    if q(.85) - q(.15) < .45: m = q(.5); return np.where(np.abs(h - m) < .55, m, h)
+    e = np.r_[h[1::-1][:2] if len(h) > 1 else h[:1], h, h[:-3:-1]]; return np.array([np.median(e[i:i + 5]) for i in range(len(h))])
+
 def solve(R):
     """区間ごとの判定を、線に沿ってなめらかにつなぐ → 塀の一覧（折れ線と、区間ごとの高さ）"""
     out = []
@@ -258,7 +274,7 @@ def solve(R):
             H = HS[np.array(h[::-1])].copy()
             for q, i in enumerate(g):
                 f = pc[i]
-                if f['lf'] > .5 and abs(f['lh'] - H[q]) < .35: H[q] = f['lh']
+                if f['lf'] > .5 and abs(f['lh'] - H[q]) < .35 and not railtop(f): H[q] = f['lh']
             for q in range(1, len(H) - 1):
                 if abs(H[q - 1] - H[q + 1]) < .2 and abs(H[q] - H[q - 1]) < .35: H[q] = (H[q - 1] + H[q + 1]) / 2
             if np.average(H, weights=L[g]) < .55 or H.max() < .7: continue
@@ -282,8 +298,12 @@ def solve(R):
             for a in np.split(np.arange(len(g)), np.flatnonzero(np.diff(np.where(np.isinf(md), 99, md)) != 0) + 1):          # 壁だけ・柵だけ・壁の上に柵、で分ける
                 hl = md[a[0]]; d = dict(P=P[a[0]:a[-1] + 2], z=z[a], src=r['src'], osm=r['osm'], s=float(L[g[a]].sum()), sc=float(np.average([pc[i]['score'] for i in g[a]], weights=L[g[a]])), seen=int(sum(pc[i]['n'] > 0 for i in g[a])))
                 if np.isinf(hl): out.append(dict(d, H=H[a], kind=min(kd, 1))); continue
+                r_ = H[a] - hl; on_ = r_ > .25                                                          # 柵が半分より長く続く所の、写真が足りない切れ目は、両どなりの高さでつなぐ
+                if hl > .1 and on_.any() and np.average(on_, weights=L[g[a]]) > .5: x_ = np.arange(len(a)); H[a] = hl + np.where(on_, r_, np.interp(x_, x_[on_], r_[on_]))
                 if hl > .1: out.append(dict(d, H=np.minimum(H[a], hl), kind=1))
-                if (H[a] - hl).max() > .25: out.append(dict(d, H=np.maximum(H[a] - hl, .05), kind=2, zb=hl))
+                r_ = level(H[a] - hl, L[g[a]]); on_ = r_ > .25                                         # 柵の高さは、ひと続きの中ではだいたい同じ。低すぎる切れ目には立てない
+                for c_ in np.split(np.arange(len(a)), np.flatnonzero(np.diff(on_.astype(int))) + 1):
+                    if on_[c_[0]]: out.append(dict(d, P=P[a[c_[0]]:a[c_[-1]] + 2], z=z[a[c_]], s=float(L[g[a[c_]]].sum()), H=r_[c_], kind=2, zb=hl))
     return out
 
 def record(w):

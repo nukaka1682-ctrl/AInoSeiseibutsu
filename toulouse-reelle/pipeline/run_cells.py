@@ -88,7 +88,7 @@ def step(tag, X, Y, out):
         _ml.acquire(); roomy(tag); c, u = sh(tag, X, Y, *a, f'{X},{Y}', limit=2400, begun=_ml.release); t += u
         if c != -9: break                                                                     # -9 = メモリ不足で止められた。空いてからやり直す
     if tag == 'pack' and c == 7:                                                              # 建物の一覧が変わっていた: 壁の写真を作り直してから、もう一度
-        for q in (f'{OUT}/fac/{X}_{Y}.pkl', f'{OUT}/fac/{X}_{Y}.done', f'{OUT}/charts/{X}_{Y}.pkl'):
+        for q in (f'{OUT}/fac/{X}_{Y}.done', f'{OUT}/charts/{X}_{Y}.pkl'):                       # 形の変わっていない壁の記録は、番号を移して使う（facades_run.realign）
             if os.path.exists(q): os.remove(q)
         k, u = step('fac', X, Y, out); t += u
         if k: _ml.acquire(); roomy(tag); c, u = sh(tag, X, Y, *a, f'{X},{Y}', limit=2400, begun=_ml.release); t += u

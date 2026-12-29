@@ -190,6 +190,16 @@ def lendout(X, Y, L, B, W):
         o.append((r['q'] - r['miss'] - 2 * fr - bad + min(ar, 150) / 300, dict(im=cv2.imencode('.jpg', im, [1, 90])[1].tobytes(), len=round(c['len'], 2), ht=round(ht, 2), use=a.get('use'), date=a.get('date'), lv=a.get('lv'), mur=a.get('mur'), nat=a.get('nat'), foot=round(b['poly'].area), q=r['q'], miss=round(r['miss'], 3), fr=round(float(fr), 3), bad=round(float(bad), 3), at=(X, Y, i))))
     o.sort(key=lambda t: -t[0]); os.makedirs(OUT + '/lib', exist_ok=True); pickle.dump([d for _, d in o[:40]], open(f'{OUT}/lib/{X}_{Y}.pkl', 'wb'))
 
+def party(W, C, L):
+    """となりの敷地との境に立つ壁（窓のない側壁がほとんど）の番号。L: 調べる壁"""
+    import fences as FE
+    if not len(L): return set()
+    T = FE.parcels()[0]; P = []; n = []
+    for i in L: p = np.asarray(F.chart_points(C[i], np.array([.25, .5, .75]) * C[i]['len'], np.zeros(3))[0]).reshape(-1, 3)[:, :2] + [E0, N0]; P.append(p); n.append(np.repeat(np.asarray(W[C[i]['walls'][0]]['n'], float)[None, :2], 3, 0))
+    P, n = np.concatenate(P), np.concatenate(n)
+    def own(q): o = np.full(len(q), -1); a, b = T.query(shapely.points(q), predicate='within'); o[a] = b; return o
+    a, b = own(P + n * .9), own(P - n * .9); k = ((a >= 0) & (b >= 0) & (a != b)).reshape(-1, 3).sum(1) >= 2; return {i for i, q in zip(L, k) if q}
+
 def cell_walls(X, Y, dens=(48., 28.)):
     """250 m の升目の壁 → タイルごとの (紙のリスト, 形)"""
     B, W, C = FR.charts_of(X, Y); f = f'{FR.FD}/{X}_{Y}.pkl'; CF.cut(B, W); R = pickle.load(open(f, 'rb')) if os.path.exists(f) else {}; tiles = {}
@@ -222,15 +232,17 @@ def cell_walls(X, Y, dens=(48., 28.)):
     # 写真のない壁に貸す、本物の壁の候補（升目全体）。同じ建物・似た高さ・近い所を優先する
     hgt = lambda c, zg: c['z1'] - zg; mid = {i: F.chart_points(c, np.array([c['len'] / 2]), np.array([0.]))[0][0, :2] for L in tiles.values() for i, c, r in L}
     don = [(t, i, hgt(c, float(np.median(r['zg']))), c, *mid[i]) for t, L in tiles.items() for i, c, r in L if r is not None and c['base'] and not ('cut' in B[c['b']] and all(W[k]['vis'].is_empty for k in c['walls'])) and r['miss'] < .35 and c['len'] > 5 and r['q'] > .2 and not r.get('fin') and not holy(B[c['b']])]; bor = {}; ext = {}; bad = {d[1]: lendable(tiles_r[d[1]]) for tiles_r in [{i: r for L in tiles.values() for i, c, r in L}] for d in don}
+    BW = party(W, C, [i for L in tiles.values() for i, c, r in L if c['base'] and c['len'] > 1.2 and c['z1'] - c['z0'] > 3.2 and i not in RL and i not in LQ and (B[c['b']]['rec'].get('attr') or {}).get('src') != 'fen' and not holy(B[c['b']])])
     for t, L in tiles.items():
         for i, c, r in L:
             ht = c['z1'] - c['z0']
             if r is not None or not c['base'] or ht <= 3.2 or c['len'] <= 1.2 or i in LQ or i in RL or holy(B[c['b']]): continue
             best = None
             for d in don:
-                e = abs(math.log(max(d[2], 1) / ht)); same = d[3]['b'] == c['b']; far = d[0] != t
-                if e > (.62 if same else .5) or far and c['area'] < 25 or not same and 'cut' in B[d[3]['b']]: continue            # 市庁舎のしま模様の壁は、市庁舎の中だけで使い回す
-                v = e * 3 + math.hypot(d[4] - mid[i][0], d[5] - mid[i][1]) / (220 if same else 60) + .4 * max(0, c['len'] / d[3]['len'] - 1) - (.6 if same else 0) + (.35 if far and not same else 0) + bad[d[1]]
+                e = abs(math.log(max(d[2], 1) / ht)); same = d[3]['b'] == c['b']; far = d[0] != t; bl = i in BW; bd = d[1] in BW
+                if bl and not bd: continue                                                       # 側壁には、本物の側壁（窓のない壁）だけを貸す
+                if e > (.8 if bl else .62 if same else .5) or far and c['area'] < 25 or not same and 'cut' in B[d[3]['b']]: continue            # 市庁舎のしま模様の壁は、市庁舎の中だけで使い回す
+                v = e * 3 + math.hypot(d[4] - mid[i][0], d[5] - mid[i][1]) / (220 if same else 60) + .4 * max(0, c['len'] / d[3]['len'] - 1) - (.6 if same else 0) + (.35 if far and not same else 0) + bad[d[1]] + (.9 if bd and not bl else 0)
                 if best is None or v < best[0]: best = (v, d)
             if best: bor[i] = best[1]; (ext.setdefault(t, set()).add(best[1][1]) if best[1][0] != t else None)
     byi = {i: (c, r) for L in tiles.values() for i, c, r in L}
@@ -272,7 +284,7 @@ def cell_walls(X, Y, dens=(48., 28.)):
         for i, c, r in tiles.get(t, []):
             if r is not None: continue
             zg = c['z0']; ht = c['z1'] - zg; m = mid[i]; best = bor.get(i)
-            lb = FB.choose(B[c['b']], ht, bkey(B, c['b'])) if (best is None or best[1] not in own) and i not in RL and i not in LQ and c['base'] and ht > 2.3 and c['len'] > 1. and not holy(B[c['b']]) else None
+            lb = FB.choose(B[c['b']], ht, bkey(B, c['b'])) if (best is None or best[1] not in own) and i not in RL and i not in LQ and i not in BW and c['base'] and ht > 2.3 and c['len'] > 1. and not holy(B[c['b']]) else None
             if lb is None and (best is None or best[1] not in own):
                 later += [(gen, W[wi], O, c['base']) for wi in c['walls']]
                 if i not in RL: later.append((len(fr_), c['b'], mid[i])); fr_.append((t, c, None))
@@ -557,7 +569,7 @@ def top_tex(t, B):
     if g is None: return r
     g = undark(g, t, pc)
     # 屋根は建物の外形の中だけ。その外は、影と車を消した地面
-    k2 = cv2.dilate(f, np.ones((3, 3), np.uint8))[c:c + TOP, c:c + TOP].astype(np.float32); k2 = cv2.GaussianBlur(k2, (0, 0), .7)[..., None]; g = grade(g, road_tile(t)); g = edges(g, t); g = ZB.paint(g, t[0] * TS, (t[1] + 1) * TS); g = kerb_clean(np.clip(g, 0, 255).astype(np.uint8), t); g = CAP.paint(AL.paint(np.clip(g, 0, 255).astype(np.uint8), t[0] * TS, (t[1] + 1) * TS, TS / TOP), t[0] * TS, (t[1] + 1) * TS, TS / TOP); return (r * k2 + g * (1 - k2)).astype(np.uint8)
+    k2 = cv2.dilate(f, np.ones((3, 3), np.uint8))[c:c + TOP, c:c + TOP].astype(np.float32); k2 = cv2.GaussianBlur(k2, (0, 0), .7)[..., None]; g = grade(g, road_tile(t), asphalt(t)); g = edges(g, t); g = ZB.paint(g, t[0] * TS, (t[1] + 1) * TS); g = kerb_clean(np.clip(g, 0, 255).astype(np.uint8), t); g = CAP.paint(AL.paint(np.clip(g, 0, 255).astype(np.uint8), t[0] * TS, (t[1] + 1) * TS, TS / TOP), t[0] * TS, (t[1] + 1) * TS, TS / TOP); return (r * k2 + g * (1 - k2)).astype(np.uint8)
 
 def kerb_clean(g, t):
     """写真の縁石の白い帯が、立体の縁石のわきに二重に見えるのを消す。線にそって 2 m 以上続く明るい帯だけを、すぐ外側の路面で置きかえる（横断歩道のしまは残す）"""
@@ -591,9 +603,22 @@ def road_tile(t):
 
 # 航空写真は、街で撮った写真（くもりの日・日なたの両方）とくらべて、灰色の舗装が黄緑によっている。その分を戻す（B, G, R の対数）
 WB = np.float32([.018, 0., .012]) - .01
-def grade(g, road=None):
+GRAY = np.float32([-.075, .017, .058])                                                         # この街のアスファルトの色み（B, G, R の対数 − 平均。仕上げた地面の中央値）
+def asphalt(t):
+    """アスファルトの度合い（車道 1、歩道 0.7、16 分の 1 の細かさ）。敷石・赤や緑の舗装は 0"""
+    import kerbs as K
+    m = mat_tile(t); X, Y = int((t[0] * TS + E0) // 250) * 250, int((t[1] * TS + N0) // 250) * 250; a = K.classes(X, Y)
+    if a is None or m is None: return None
+    j = int(round((t[0] * TS + E0 - X) / TS)); i = 1 - int(round((t[1] * TS + N0 - Y) / TS)); a = a[i * 500:(i + 1) * 500, j * 500:(j + 1) * 500]; k = np.where(a == 1, 1., np.where(a == 2, .7, 0.)) * ((m if m.ndim == 2 else m[..., 0]) == 0); return cv2.resize(k.astype(np.float32), (TOP // 16, TOP // 16), interpolation=cv2.INTER_AREA)
+
+def degray(x, w):
+    """日かげを明るく直した所に残る、かべの照り返しのだいだい色などをおさえる。1.5 m くらいのひろがりの色みが、この街のアスファルトから少しずれている分だけ縮める（大きくちがう色は、塗装や色つきの舗装なのでそのまま）"""
+    n = w.shape[0]; lo = cv2.resize(x, (n, n), interpolation=cv2.INTER_AREA); c = lo - lo.mean(-1, keepdims=True); b = cv2.GaussianBlur(w, (0, 0), 1.5) + 1e-4; f = cv2.GaussianBlur(c * w[..., None], (0, 0), 1.5) / b[..., None]; d = f - GRAY; a = np.abs(d).max(-1); k = np.where(a > .015, (.015 + (a - .015) * .25) / np.maximum(a, 1e-4), 1.); k = 1 - (1 - k) * (1 - np.clip((a - .085) / .05, 0, 1)); g = d * ((1 - k) * np.clip(b, 0, 1) * np.clip(w * 1.5, 0, 1))[..., None]
+    return x - cv2.resize(cv2.GaussianBlur(g.astype(np.float32), (0, 0), .8), (x.shape[1], x.shape[0]), interpolation=cv2.INTER_LINEAR)
+
+def grade(g, road=None, asph=None):
     """地面の絵の調子を整える（航空写真のうすいもやを取り、日なたの明るさにする）。車道のアスファルトは、撮影車の写真と比べて明るすぎる分（約 1 割）だけ暗くする。白い標示はそのまま"""
-    x = np.log(g.astype(np.float32) + 6) + WB; m = x.mean(-1, keepdims=True); x = m + (x - m) * 1.12; x = 4.60 + (x - 4.66) * 1.25
+    x = np.log(g.astype(np.float32) + 6) + WB; x = x if asph is None else degray(x, asph); m = x.mean(-1, keepdims=True); x = m + (x - m) * 1.12; x = 4.60 + (x - 4.66) * 1.25
     if road is not None:
         y = m[..., 0]; s = 8; lo = cv2.resize(y, None, fx=1 / s, fy=1 / s, interpolation=cv2.INTER_AREA); f = cv2.resize(cv2.GaussianBlur(lo, (0, 0), 2.), (y.shape[1], y.shape[0]), interpolation=cv2.INTER_LINEAR); w = road * (1 - np.clip((y - f - .07) / .12, 0, 1)) * (1 - np.clip((np.abs(x[..., 2] - x[..., 0]) - .14) / .14, 0, 1)); x = x - .12 * w[..., None]
     return np.clip(np.exp(x) - 6, 0, 255)

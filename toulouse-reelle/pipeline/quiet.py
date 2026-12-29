@@ -36,8 +36,12 @@ def evidence(S, K):
     """S: [(絵 (対数 BGR, N,N,3), 確かさ (N,N))…] → [(まわりとの差 (float16), 確かさ (float16), 路面そのものの色 (float16))…]"""
     R = []
     for L, w in S:
-        Q = split(np.nan_to_num(L)); b = floor_(Q, w, K); R.append(((Q - b).astype(np.float16), w.astype(np.float16), b.astype(np.float16)))
+        Q = split(np.nan_to_num(L)); b = floor_(Q, w, K); R.append(((Q - b).astype(np.float16), (w * (1 - .97 * blob(Q[..., 0] - b[..., 0], w, .36) * (K < 3))).astype(np.float16), b.astype(np.float16)))
     return R
+
+def blob(y, w, t):
+    """まわりの路面より t 以上明るく、1.2 m より太いかたまり（消しきれなかった白い車の一部・日よけ・敷物など。路面の標示はもっと細い）と、そのまわり 75 cm"""
+    e = cv2.getStructuringElement(2, (5, 5)); return cv2.dilate(cv2.morphologyEx(((y > t) & (w > .02)).astype(np.uint8), cv2.MORPH_OPEN, e), cv2.getStructuringElement(2, (7, 7)))
 
 def tidy(cl, ft):
     """種類の図の、細かい島を消す"""
@@ -108,7 +112,7 @@ def quiet(im, cl, ft, ev, sun, src, eu, ref=None, dbg=None, shade=None):
     # 標示の濃さ: 日かげを直した絵では薄くなるので、日なたで写っている写真の濃さに合わせる。白い標示は、かたよった色も取る
     t0 = T[..., 0] * np.clip(st(tm, .05, .10) + st(T[..., 0], .02, .05), 0, 1); gain = np.ones((n, n), np.float32); cb = np.zeros((n, n), np.float32)
     for i in (0, 1):
-        y = ev[i][0][..., 0].astype(np.float32); w = (sw[i] > .5) * (K < 3); xy, xx, yy = (gb((a * w).astype(np.float32), .8 / RL) for a in (t0 * y, t0 * t0, y * y)); r = xy / np.sqrt(xx * yy + 1e-7); a = st(r, .45, .7) * st(yy, .001, .004) * np.clip(gb(w.astype(np.float32), .8 / RL) * 2, 0, 1); gain = np.maximum(gain, 1 + (np.clip(xy / (xx + 2e-4), 1, 3.2) - 1) * a); cb = np.maximum(cb, a)
+        y = ev[i][0][..., 0].astype(np.float32); w = (sw[i] > .5) * (K < 3) * (blob(y, np.ones((n, n), np.float32), .14) == 0); xy, xx, yy = (gb((a * w).astype(np.float32), .8 / RL) for a in (t0 * y, t0 * t0, y * y)); r = xy / np.sqrt(xx * yy + 1e-7); a = st(r, .45, .7) * st(yy, .001, .004) * np.clip(gb(w.astype(np.float32), .8 / RL) * 2, 0, 1); gain = np.maximum(gain, 1 + (np.clip(xy / (xx + 2e-4), 1, 3.2) - 1) * a); cb = np.maximum(cb, a)
     kf = np.maximum(kf, cb * st(t0, .03, .07)); gain = cv2.GaussianBlur((1 + (gain - 1) * (T[..., 0] > 0)).astype(np.float32), (0, 0), .7)
     sq = lambda D, h, l, c: (lambda s: np.stack([s(D[..., 0], np.where(D[..., 0] > 0, h, l)), s(D[..., 1], c), s(D[..., 2], c)], -1))(lambda a, k: k * np.tanh(a / k))
     pw = cv2.GaussianBlur(pv.astype(np.float32), (0, 0), .8); g_ = (g + (1 - g) * (1 - pw))[..., None]; lt = (K == 3)[..., None]; c_ = np.clip(c * pw - m_, 0, 1)[..., None]; T1 = np.where(lt, sq(T, .09, .11, .035), sq(T, .018, .024, .006)); mm = np.maximum(m_, 1 - pw)[..., None]; T1 = T1 * (1 - c_ - np.minimum(mm, 1 - c_)) + Tc * c_ + T * np.minimum(mm, 1 - c_); T1[..., 0] *= gain; B0 = B + (B0 - B) * pw[..., None]; wh = (st(T1[..., 0], .10, .25) * np.clip(kf, 0, 1) * (1 - st(ch, .06, .12)) * pw * (K != 3))[..., None]; T1[..., 1:] = T1[..., 1:] * (1 - .6 * wh) - .5 * B0[..., 1:] * wh; low = B0 + T1; o = im.copy(); up = lambda a, e0, e1: cv2.warpAffine(a.astype(np.float32), np.float32([[NH / n, 0, .5 * NH / n - .5], [0, NH / n, .5 * NH / n - .5 - e0]]), (NH, e1 - e0), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)

@@ -321,6 +321,8 @@ def apply(X, Y, out, V, gz1):
         if inn(x, y) and far(x, y, got.setdefault('horo', []), 2.): got['horo'].append((x, y)); put('horo', x, y, deg(f), (100, 100, 100))
     # ---- テラス: 見つけたテーブルと、テーブルのそばにないいすの集まり
     S = terrace(X, Y, R, th, [(q[1], q[2]) for q in new if q[0] == 'bench'])
+    if S:                                                                                      # 店（カフェ・レストランなど）から 22 m より離れた、3 つまでの小さな集まりは、柵や自転車などの見まちがい
+        C = cafes(X, Y, 160)[:, :2]; C = C if len(C) else np.full((1, 2), 9e9); Z = np.array([q[:2] for q in S]); dc = np.array([np.hypot(*(C - z).T).min() for z in Z]); S = [q for q, z, e in zip(S, Z, dc) if e < 22 or (np.hypot(*(Z - z).T) < 12).sum() >= 4]
     for x, y, cs in S:
         d = wall(x, y)[0]
         if inn(x, y) and d > .35 and cls(x, y) != 1 and far(x, y, [P2(q) for q in new if q[0] in ('jard', 'potr', 'bench')], .8): put('table', x, y, (int(x * 10) * 7 + int(y * 10) * 13) % 360, (100, 100, 100), cs)
