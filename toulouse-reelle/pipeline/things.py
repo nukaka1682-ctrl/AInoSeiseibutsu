@@ -234,7 +234,7 @@ def osmx():
             elif a == 'vending_machine': R.append((lon, lat, {'excrement_bags': 'canisac', 'public_transport_tickets': 'vending_machine'}.get(t.get('vending'), ''), 0))
             elif t.get('emergency') == 'fire_hydrant': R.append((lon, lat, '' if t.get('fire_hydrant:type') == 'underground' else 'fire_hydrant', 0))
         q = to_l93(np.float64([r[0] for r in R]), np.float64([r[1] for r in R])); _O.append((np.c_[q[0], q[1]], [r[2:] for r in R]))
-        J = json.load(open(RAW + '/vec/city_horodateurs.json'))['features']; q = np.float64([c for f in J if f['geometry'] for c in (f['geometry']['coordinates'] if f['geometry']['type'] == 'MultiPoint' else [f['geometry']['coordinates']])]); q = to_l93(q[:, 0], q[:, 1]); _O.append(np.c_[q[0], q[1]])
+        J = json.load(open(RAW + '/vec/city_horodateurs.json'))['features']; q = np.float64([[*c[:2], f['properties'].get('numero_horo') or 0] for f in J if f['geometry'] for c in (f['geometry']['coordinates'] if f['geometry']['type'] == 'MultiPoint' else [f['geometry']['coordinates']])]); e, n = to_l93(q[:, 0], q[:, 1]); _O.append(np.c_[e, n, q[:, 2]])
     return _O
 
 def apply(X, Y, out, V, gz1):
@@ -310,15 +310,17 @@ def apply(X, Y, out, V, gz1):
             if not (far(x, y, S, .8) and inn(x, y)): continue
             near = [v for k, v in sh.items() if math.hypot(k[0] - x, k[1] - y) < 14] or [me]; h = float(np.median([v[0] for v in near])); w = float(np.median([v[1] for v in near])); c = np.median([v[2] for v in near], 0); S.append((x, y)); put('borne2', x, y, 0, (100 * np.clip(w / .33, .75, 1.35), 100 * np.clip(h / .67, .75, 1.25), 100 * np.clip(w / .33, .75, 1.35)), np.clip(c, 60, 200))
     # ---- 券売機: 市の公式の位置を、写真で見えた所へ寄せる
-    for x, y in HO[(abs(HO[:, 0] - X - 125) < 130) & (abs(HO[:, 1] - Y - 125) < 130)]:
+    for x, y, hn in HO[(abs(HO[:, 0] - X - 125) < 130) & (abs(HO[:, 1] - Y - 125) < 130)]:        # hn: 機械の番号（1000 番からが黒い新型）
         k = [(q[1], q[2]) for _, c, q in keep if c == 'k'] or []; e = [q for q in k if math.hypot(q[0] - x, q[1] - y) < 5.5]; m = (R[:, 0] == NAMES.index('meter')) & (R[:, 4] > 1.4) & (R[:, 4] < 2.4) & (R[:, 5] < 1.05) & (R[:, 6] > .18) & (np.hypot(R[:, 1] + E0 - x, R[:, 2] + N0 - y) < 4.5)
         if e: x, y = min(e, key=lambda q: math.hypot(q[0] - x, q[1] - y))
+        elif not m.any(): dh = np.hypot(R[:, 1] + E0 - x, R[:, 2] + N0 - y); m = (R[:, 0] == NAMES.index('meter')) & (R[:, 4] > 1.55) & (R[:, 4] < 2.3) & (R[:, 5] < .72) & (R[:, 6] > .34 + .012 * dh) & (dh < 13); m[m] = [all(math.hypot(R[i, 1] + E0 - q[0], R[i, 2] + N0 - q[1]) > 3 for q in got.get('horo', [])) for i in np.nonzero(m)[0]]      # 市の位置が 10 m ほどずれている物もある
+        if e: pass
         elif m.any(): i = np.nonzero(m)[0]; i = i[np.argmax(R[i, 6])]; x, y = R[i, 1] + E0, R[i, 2] + N0
         else: x, y = side(x, y, .55)
         d, nv, al = wall(x, y)
         if d < .3 and nv is not None: x, y = x + nv[0] * (.3 - d), y + nv[1] * (.3 - d)
         rd = road(x, y); f = rd if rd is not None else nv if nv is not None else np.float64((0, -1))
-        if inn(x, y) and far(x, y, got.setdefault('horo', []), 2.): got['horo'].append((x, y)); put('horo', x, y, deg(f), (100, 100, 100))
+        if inn(x, y) and far(x, y, got.setdefault('horo', []), 2.): got['horo'].append((x, y)); put('horo' if hn < 1000 else 'horon', x, y, deg(f if d < 1.1 or rd is None else -rd), (100, 100, 100), (132, 134, 144) if hn < 1000 else (40, 40, 43))      # 画面は、壁ぎわなら道のほう、縁石ぎわなら歩道のほうを向く
     # ---- テラス: 見つけたテーブルと、テーブルのそばにないいすの集まり
     S = terrace(X, Y, R, th, [(q[1], q[2]) for q in new if q[0] == 'bench'])
     if S:                                                                                      # 店（カフェ・レストランなど）から 22 m より離れた、3 つまでの小さな集まりは、柵や自転車などの見まちがい

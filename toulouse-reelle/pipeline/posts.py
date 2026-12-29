@@ -268,10 +268,20 @@ def pick(X, Y, cls=None, near=(), cars=(), lid=()):
     F = np.flatnonzero(ok & ((S + C > .78) | lo)); K = []
     for a in F[np.argsort(-(S + C)[F])]:
         if all(np.hypot(*(A[a] - A[b])) > .55 for b in K): K.append(a)
-    for a in K:
+    hue = np.array([tinted(L[a]) for a in K], int); KA = A[K] if K else np.zeros((0, 2))        # 色つきの杭（学校の前の、青・黄・赤・緑の杭など）: 近くにも色つきの杭があるか、はっきり写っている物だけ
+    for n, a in enumerate(K):
         if X <= A[a, 0] < X + 250 and Y <= A[a, 1] < Y + 250:
-            b = [k for k in T.query_ball_point(A[a], 9.) if k in K]; h = float(np.median([H[k] for k in b])); o.append((float(A[a, 0]), float(A[a, 1]), round(float(np.clip(h, .6, 1.2)), 2), round(float(np.median([np.mean(L[k]['rgb']) for k in b])), 2)))
+            near_ = (np.hypot(*(KA - A[a]).T) < 14) & (hue > 0); near_[n] = False; col = hue[n] and ((near_.any() and S[a] > .5) if hue[n] == 1 else ((near_ & (hue == 1)).any() and S[a] > .65)) or hue[n] == 1 and L[a]['s'] > .8 and tinted(L[a], .6)
+            b = [k for k in T.query_ball_point(A[a], 9.) if k in K]; h = float(np.median([H[k] for k in b])); o.append((float(A[a, 0]), float(A[a, 1]), round(float(np.clip(h, .6, 1.2)), 2), 100 + pack5(L[a]['rgb']) if col else round(float(np.median([np.mean(L[k]['rgb']) for k in b])), 2)))
     return o
+
+def tinted(q, t=.48):
+    """杭の色（地面とくらべた明るさ r, g, b）が、はっきりした色か: 0 いいえ、1 はい、2 緑（草木かもしれない）"""
+    r, g, b = q['rgb']; mx, mn = max(r, g, b), min(r, g, b)
+    if not .35 < mx < 2.2 or (mx - mn) / mx < t: return 0
+    return 2 if g == mx and g > 1.2 * r and g > 1.12 * b else 1
+
+def pack5(c): r, g, b = (int(round(min(max(v * 118, 8), 235) / 255 * 31)) for v in c); return r << 10 | g << 5 | b
 
 def run(a):
     X, Y = a; p = f'{OUT}/post/{X}_{Y}.json'

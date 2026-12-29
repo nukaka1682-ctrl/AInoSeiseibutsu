@@ -342,7 +342,7 @@ def load(X, Y):
         if i: q['poly'] = [q['poly'][n] for n in i]; q['C'] = [q['C'][n] for n in i]; K.append(q)
     return K
 
-NEAR = dict(poster_box=1.1, morris=1.6, bus_stop=2.4, bus_stm=2.4, abri=2.4, arret=.9, vtot=.9, horo=.7, vending_machine=.8, toilets=2., table=.0)
+NEAR = dict(poster_box=1.1, morris=1.6, bus_stop=2.4, bus_stm=2.4, abri=2.4, arret=.9, vtot=.9, horo=.7, horon=.7, vending_machine=.8, toilets=2., table=.0)
 def free(X, Y):
     """load() から、広告板・バス停・貸し自転車の案内柱など、置いた物そのものの板を見つけただけの物を除く"""
     f = f'{OUT}/prop/{X}_{Y}.json'; I = [(q[1] - E0, q[2] - N0, NEAR[q[0]]) for q in json.load(open(f))['item'] if q[0] in NEAR] if os.path.exists(f) else []

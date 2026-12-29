@@ -21,7 +21,7 @@ def kind(n):
     if b >= max(w, m): return 0
     c = n.get('col'); red = c[0] / max(c[2], 1e-3) if c else 1.; return 1 if w * (1.8 if red > 1.55 else .7 if red < 1.25 else 1.) > m else 2
 
-BASE = (np.array([.335, .305, .255]), np.array([.150, .115, .085]), np.array([.300, .315, .320]))
+BASE = (np.array([.165, .150, .124]), np.array([.120, .092, .068]), np.array([.225, .235, .240]))   # 街の写真で、となりの壁の明るさとくらべて決めた反射の強さ
 def colour(n, k):
     """柱の色（sRGB）: 材料のふつうの色に、写真で見た色みを半分まぜる"""
     b = BASE[k]; c = n.get('col'); h = math.sin(n['x'] * 12.9898 + n['y'] * 78.233) * 43758.5453; h -= math.floor(h)

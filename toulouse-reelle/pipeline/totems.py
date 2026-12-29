@@ -114,7 +114,7 @@ def place(X, Y, out, gz, free, TW):
             x, y = float(E[0][0]), float(E[0][1]); a = math.degrees(math.atan2(u[0], u[1])) % 180
         if not (X <= x + E0 < X + 250 and Y <= y + N0 < Y + 250): continue
         for c, r in (('lamp', .8), ('mast', .8), ('post', .6)): out[c] = [q for q in out[c] if math.hypot(q[0] - E0 - x, q[1] - N0 - y) > r or c == 'lamp' and len(q) > 6 and q[6] == 1]
-        out['item'] = [q for q in out['item'] if q[0] not in ('vending_machine', 'horo', 'waste_basket', 'poster_box', 'street_cabinet') or math.hypot(q[1] - E0 - x, q[2] - N0 - y) > .9]
+        out['item'] = [q for q in out['item'] if q[0] not in ('vending_machine', 'horo', 'horon', 'waste_basket', 'poster_box', 'street_cabinet') or math.hypot(q[1] - E0 - x, q[2] - N0 - y) > .9]
         out['item'].append(['vtot', round(x + E0, 2), round(y + N0, 2), round(float(gz(x + E0, y + N0)), 2), round(a, 1), 1., 1., 1.]); n += 1
     return n
 

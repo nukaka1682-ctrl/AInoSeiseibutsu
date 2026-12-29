@@ -453,8 +453,11 @@ def mats(a, pmin=.35):
         for i in sorted(range(len(A)), key=lambda i: -(p2[i, :3].sum() + .5 * p2[i, 3] + .3 * A[i]['q'] + (.2 if A[i].get('las', 0) > 4 else 0))):      # 写真の中の同じ 1 本を、2 本の柱に使わない（電柱らしい物を先に）
             k = A[i]; new = [v for v in k['hit'] if not any(v[0] == u[0] and abs(wrap(v[1] - u[1])) < .02 and abs(v[2] - u[2]) < .05 for u in C_)]
             if len(new) < (1 if k.get('las', 0) > 5 else max(2, len(k['hit']) / 2)): continue
-            C_ += k['hit']
-            if X <= k['x'] + E0 < X + 250 and Y <= k['y'] + N0 < Y + 250: keep.append(i)
+            C_ += k['hit']; keep.append(i)
+        rank = lambda i: .5 * p2[i, :3].sum() + .3 * A[i]['q'] + (.6 if A[i].get('las', 0) > 3 else 0) + .25 * min(A[i]['top'], 12.) + 1e-6 * i
+        near_ = lambda i, j: i != j and math.hypot(A[i]['x'] - A[j]['x'], A[i]['y'] - A[j]['y']) < 1.7 and not (A[i].get('las', 0) > 4 and A[j].get('las', 0) > 4)
+        keep = [i for i in keep if not any(near_(i, j) and rank(j) > rank(i) and p2[j, :3].sum() > .3 for j in keep)]      # 柱のそばの、腕木に付いた縦の棒（がいしの金具）を、もう 1 本の柱と数えない
+        keep = [i for i in keep if X <= A[i]['x'] + E0 < X + 250 and Y <= A[i]['y'] + N0 < Y + 250]
         N = []; pic = pic[keep]
         if keep:
             np.save(o + '.npy', f[keep].astype(np.float32))

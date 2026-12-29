@@ -141,6 +141,19 @@ def unmark(im, M, w, pave, res, RL=.25):
     if p.any(): o[p] = np.clip(np.exp(np.log(im[p].astype(np.float32) + 6) - e[p][:, None]) - 6, 0, 255).astype(np.uint8)
     return o
 
+def vivid(im, Lb, M, w, pave, res, nb, RL=.25, top=3.5):
+    """航空写真の塗り（緑の自転車レーン・青い駐車ます・駐車禁止マーク）は、かすんで色が薄い。M: 360° 写真だけの多数決（対数、25 cm）で見えた濃さまで、まわりの舗装からの色のずれを大きくする（形は、もとの絵のこまかさのまま）"""
+    if (w > .3).sum() < 50: return im
+    ch = lambda a: a - a.mean(-1, keepdims=True); cM, cB = ch(M), ch(Lb); o = (pave & (w > .3)).astype(np.float32) + 1e-4; f = nb(cM, o, 3. / RL)[0]
+    for _ in range(3): q = o / (1 + (np.abs(cM - f).max(-1) / .045) ** 4); f = nb(cM, q, 4. / RL)[0]
+    fB = nb(cB, q, 4. / RL)[0]; dM = nb(cM - f, o, .6)[0]; dB = nb(cB - fB, o, .6)[0]; nM, nB = np.linalg.norm(dM, axis=-1), np.linalg.norm(dB, axis=-1); co = (dM * dB).sum(-1) / np.maximum(nM * nB, 1e-4)
+    k = st(nM, .07, .15) * st(co, .55, .85) * st(nB, .010, .030) * np.clip((w - .10) / .22, 0, 1) * pave; g = np.clip(nM * co / np.maximum(nB, .02), 1, top)
+    if k.max() < .1: return im
+    k = cv2.GaussianBlur(cv2.morphologyEx(k.astype(np.float32), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)), (0, 0), .7); g = nb((g - 1).astype(np.float32), k + 1e-4, 1.)[0] * k; yM, yB = M.mean(-1), Lb.mean(-1); dl = np.clip((yM - nb(yM, q, 4. / RL)[0]) - (yB - nb(yB, q, 4. / RL)[0]), -.45, .3) * k * .8; dl = cv2.GaussianBlur(dl.astype(np.float32), (0, 0), .8)
+    H = im.shape[0]; up = lambda a: cv2.resize(a.astype(np.float32), (H, H), interpolation=cv2.INTER_LINEAR); G_ = up(g); p = G_ > .03
+    if not p.any(): return im
+    L = np.log(im.astype(np.float32) + 6); c = cv2.GaussianBlur(ch(L), (0, 0), .9) - np.stack([up(fB[..., j]) for j in range(3)], -1); L = L + G_[..., None] * c + up(dl)[..., None]; out = im.copy(); out[p] = np.clip(np.exp(L[p]) - 6, 0, 255).astype(np.uint8); return out
+
 def paint_outliers(p, v, mu, nv, kd, vl, st_=(.07, .15)):
     """手すり・色つきの柱など、地面の上の物が細く写りこんだ所をならす。本番の細かさの絵 p（対数）の色みが、ほかの写真との多数決 mu（25 cm）の色みと大きくちがう所（歩道では、多数決よりずっと暗い所 = 柱やその影も）だけ、多数決の色にする。ほかの写真が 1 枚もない所はそのまま"""
     sg, sl = v['sg'], v['sl']; q = np.zeros((v['n'], v['n'], 3), np.float32); k = np.zeros((v['n'],) * 2, np.float32); q[sl] = mu[sg]; k[sl] = nv[sg] > 1; hi, lo = (lambda c: (cv2.dilate(c, np.ones((3, 3), np.uint8)), cv2.erode(c, np.ones((3, 3), np.uint8))))(q - q.mean(-1, keepdims=True)); s = cv2.GaussianBlur(p, (0, 0), .8); c = s - s.mean(-1, keepdims=True); d = np.maximum(np.maximum(c - vl3(hi, vl), vl3(lo, vl) - c), 0).max(-1); w = np.clip((d - st_[0]) / (st_[1] - st_[0]), 0, 1) * vl(k); ql = q.mean(-1); f = np.zeros_like(k); f[sl] = kd[sg] == 2; w = np.maximum(w, np.clip((vl(cv2.erode(ql, np.ones((3, 3), np.uint8))) - s.mean(-1) - .22) / .16, 0, 1) * vl(f * k))
@@ -243,7 +256,7 @@ def paint(im, cl, X, Y, V, kd, ft, src, tp, RF, dbg=None):
         if v.get('veg') is not None and float(v['veg'][v['sl']].max()) > .25: p = flecks(p, raw, v, a, [z for d, z in BR if d != str(v['t'])[:10]], vl)
         p = paint_outliers(p, v, mu, nv_, kd, vl); w = mk(lw(gb((lab == j).astype(np.float32), .6), a0, a1, e0, e1)); out[e0:e1, a0:a1] += p * w[..., None]; wo[e0:e1, a0:a1] += w
     wp_ = sum(k for _, k in LY[1:]) if len(LY) > 1 else None
-    if wp_ is not None and (wp_ > .3).any(): im = unmark(im, (sum(l.astype(np.float32) * k[..., None] for l, k in LY[1:]) / np.maximum(wp_, 1e-4)[..., None])[q:-q, q:-q], wp_[q:-q, q:-q], pave[q:-q, q:-q], RH)
+    if wp_ is not None and (wp_ > .3).any(): M_ = (sum(l.astype(np.float32) * k[..., None] for l, k in LY[1:]) / np.maximum(wp_, 1e-4)[..., None])[q:-q, q:-q]; im = unmark(im, M_, wp_[q:-q, q:-q], pave[q:-q, q:-q], RH); im = vivid(im, Lb[q:-q, q:-q], M_, wp_[q:-q, q:-q], pave[q:-q, q:-q], RH, nb)
     wl = mk(lw(gb((lab == -1).astype(np.float32), .6), 0, NH, 0, NH))
     for e0 in range(0, NH, 512):
         e1 = min(NH, e0 + 512); k = wo[e0:e1] > 1e-3

@@ -627,7 +627,8 @@ def classes(X, Y, cl, In, p, h):
     import props as PR
     R = PR.roads(); R = R[(np.abs(R[:, 0] - X - 125) < 160) & (np.abs(R[:, 1] - Y - 125) < 160) & (R[:, 3] > 0)]; rd = np.zeros((N, N), np.uint8)
     for x, y, a, w, _ in R: cv2.circle(rd, (int((x - X + MG) / RL), int((Y + 250 + MG - y) / RL)), max(2, int((w / 2 - .2) / RL)), 1, -1)
-    ir = PK.ortho_tile(X - MG, Y - MG, X + 250 + MG, Y + 250 + MG, N, 'irc').astype(np.float32); nd = gb((ir[..., 2] - ir[..., 1]) / (ir[..., 2] + ir[..., 1] + 8), 1.); seen = (h['base'] > 0) & (h['near'] < .5); k = cl > 0; lo = {c: np.median(In[cl == c]) if (cl == c).sum() > 400 else v for c, v in ((1, 95.), (2, 135.), (3, 195.))}
+    ir = PK.ortho_tile(X - MG, Y - MG, X + 250 + MG, Y + 250 + MG, N, 'irc').astype(np.float32); nd = gb((ir[..., 2] - ir[..., 1]) / (ir[..., 2] + ir[..., 1] + 8), 1.); seen = (h['base'] > 0) & (h['near'] < .5); gr = lambda a: (a['base'] > .2) & (a['Lc'][..., 1] - a['Lc'][..., 2] > .06) & (a['Lc'][..., 1] - a['Lc'][..., 0] > .03); gp = (cl == 3) & seen & (nd < .07) & (gr(p) | gr(h)) & (cv2.dilate(rd, np.ones((17, 17), np.uint8)) > 0); gp = cv2.morphologyEx(gp.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8)) > 0; cl = np.where(gp & (cl == 3), 1, cl)      # 緑にぬった自転車レーンは、草に見えても、赤外線では暗い
+    k = cl > 0; lo = {c: np.median(In[cl == c]) if (cl == c).sum() > 400 else v for c, v in ((1, 95.), (2, 135.), (3, 195.))}
     g = np.where(seen, nd > .10, False) | (In > max(172., .5 * (lo[2] + lo[3]))); road = (rd > 0) & ~g | (~g & (In < .5 * (lo[1] + lo[2]) - 4) & (cv2.dilate(rd, np.ones((25, 25), np.uint8)) > 0)); o = np.where(g, 3, np.where(road, 1, 2)).astype(np.uint8); o = cv2.medianBlur(o, 5); return np.where(k, cl, o).astype(np.uint8)
 
 def cut(U, cu, d, l0, border):

@@ -229,12 +229,20 @@ def cell_walls(X, Y, dens=(48., 28.)):
         if q:
             w_ = np.array([v[2] / (8 + math.hypot(v[0] - m[0], v[1] - m[1])) for v in q]); K = np.array([v[3] for v in q]); o = np.argsort(K, 0); col = [float(K[o[:, j], j][np.searchsorted(np.cumsum(w_[o[:, j]]), w_.sum() / 2)]) for j in range(3)]
             for k in C[i]['walls']: W[k]['lc'] = col
-    HB = {i for i, b in enumerate(B) if CAP.hit(b['rec'])}
+    HB = {i for i, b in enumerate(B) if CAP.hit(b['rec'])}; SH_ = {}; import halfwall as HW
+    def half(i, c, r):
+        """半分より多くがかくれている壁: 写っている本物の部分だけを使えるか（halfwall.py）"""
+        if not r or 'b' not in r or r['q'] is None or r['miss'] < .55 or not c['base'] or c['area'] < 8 or c['z1'] - c['z0'] < 2.3 or (B[c['b']]['rec'].get('attr') or {}).get('src') == 'fen' or 'cut' in B[c['b']] or holy(B[c['b']]): return None
+        if c['b'] not in SH_: v = [q for q in (shade(R[k]) for k in bc.get(c['b'], [])[:6]) if q is not None]; SH_[c['b']] = np.median(v, 0) if v else None
+        return HW.trim(r, c['len'], c['z1'], SH_[c['b']])
+    bc = {}
+    for i, c in enumerate(C):
+        if fine(R.get(i)) and c['base']: bc.setdefault(c['b'], []).append(i)
     for w in W: w['own'] = w['own'] and w['b'] not in HB
     for i in HB: B[i]['hit'] = True
     for i, c in enumerate(C):
         if c['b'] in HB: continue
-        m, _ = F.chart_points(c, np.array([c['len'] / 2]), np.array([0.])); t = own_t(m[0]); r = nosky(tarp(R.get(i))) if i not in LQ and not CH.rail(B[c['b']]) else None; r = r if r and 'b' in r and r['miss'] < .55 and r['q'] > .12 else None; tiles.setdefault(t, []).append((i, c, r))
+        m, _ = F.chart_points(c, np.array([c['len'] / 2]), np.array([0.])); t = own_t(m[0]); r = nosky(tarp(R.get(i))) if i not in LQ and not CH.rail(B[c['b']]) else None; r = r if r and 'b' in r and r['miss'] < .55 and r['q'] > .12 else half(i, c, r); tiles.setdefault(t, []).append((i, c, r))
     RL = {i for i, c in enumerate(C) if CH.rail(B[c['b']])} | {i for L in tiles.values() for i, c, r in L if r is None and CH.was(B[c['b']])}; nr = {}      # 透ける柵: 写真を貼らず、棒で描く（透けない柵も、写真がなければ同じ）
     for i, w in enumerate(W):                                               # どのチャートにも入らない小さな壁
         if w['own'] and w['b'] not in HB and not w['vis'].is_empty and w['vis'].area > .02 and w.get('ring', -1) == -1: q = w['q'][0][:, :2].mean(0); nr.setdefault(own_t(q), []).append(w)
@@ -259,11 +267,12 @@ def cell_walls(X, Y, dens=(48., 28.)):
         for i, c, r in L:
             ht = c['z1'] - c['z0']
             if r is not None or not c['base'] or ht <= 3.2 or c['len'] <= 1.2 or i in LQ or i in RL or holy(B[c['b']]): continue
-            best = plain(i, c, t, ht) if i in BW else None
+            best = plain(i, c, t, ht) if i in BW else None; hs = [v for v in (hue_(k) for k in sorted(byb.get(c['b'], []), key=lambda k: math.hypot(mid[k][0] - mid[i][0], mid[k][1] - mid[i][1]))[:3]) if v is not None]; h0 = np.median(hs, 0) if hs else None
+            if i not in BW and h0 is not None and (c['len'] < 3.4 or c['area'] < 15): continue
             for d in don if i not in BW else ():
                 e = abs(math.log(max(d[2], 1) / ht)); same = d[3]['b'] == c['b']; far = d[0] != t; bd = d[1] in BW
                 if e > (.62 if same else .5) or far and c['area'] < 25 or not same and 'cut' in B[d[3]['b']]: continue            # 市庁舎のしま模様の壁は、市庁舎の中だけで使い回す
-                v = e * 3 + math.hypot(d[4] - mid[i][0], d[5] - mid[i][1]) / (220 if same else 60) + .4 * max(0, c['len'] / d[3]['len'] - 1) - (.6 if same else 0) + (.35 if far and not same else 0) + bad[d[1]] + (.9 if bd else 0)                       # 窓のない側壁は、ふつうの壁には貸さない
+                v = e * 3 + math.hypot(d[4] - mid[i][0], d[5] - mid[i][1]) / (220 if same else 60) + .4 * max(0, c['len'] / d[3]['len'] - 1) - (.6 if same else 0) + (.35 if far and not same else 0) + bad[d[1]] + (.9 if bd else 0) + (min(1.4, 4.5 * math.hypot(*(hue_(d[1]) - h0)[:2]) + .4 * abs(hue_(d[1])[2] - h0[2])) if h0 is not None and not same and hue_(d[1]) is not None else 0)                       # 窓のない側壁は、ふつうの壁には貸さない
                 if best is None or v < best[0]: best = (v, d)
             if best: bor[i] = best[1]; (ext.setdefault(t, set()).add(best[1][1]) if best[1][0] != t else None)
     byi = {i: (c, r) for L in tiles.values() for i, c, r in L}
@@ -272,9 +281,9 @@ def cell_walls(X, Y, dens=(48., 28.)):
         O = np.array([t[0] * TS, t[1] * TS]); P = []; gen = Geo(); own = {}
         for i, c, r, mine in [(*q, True) for q in tiles.get(t, [])] + [(i, *byi[i], False) for i in sorted(ext.get(t, ()))]:
             if r is None: continue
-            covs = [cv2.imdecode(np.frombuffer(b['cov'], np.uint8), 0) for b in r['b']]; ims = toned(r); tc = tint(ims, covs, r['b'], float(np.median(r['zg']))) if mine else None; tn.append((c['b'], *mid[i], c['area'], tc)) if tc is not None and 'cut' not in B[c['b']] else None; ims, fr = complete(ims, covs, r['b'], r['zg']); own[i] = q = dict(c=c, r=r, P=[], fr=fr, zg=float(np.median(r['zg'])), mine=mine, fim=FL.small(ims, r['b'], c['len'])); LO.append((i, q, [cv2.resize(a, None, fx=min(1, 34. / b['D']), fy=min(1, 34. / b['D']), interpolation=cv2.INTER_AREA) for a, b in zip(ims, r['b'])], fr)) if mine else None; (fr_.append((t, c, q['fim'])) if mine else None)
+            covs = [cv2.imdecode(np.frombuffer(b['cov'], np.uint8), 0) for b in r['b']]; ims = toned(r); tc = tint(ims, covs, r['b'], float(np.median(r['zg']))) if mine else None; tn.append((c['b'], *mid[i], c['area'], tc)) if tc is not None and 'cut' not in B[c['b']] else None; ims, fr = HW.fill(ims, covs, r['b'], r['zg'], i) if r.get('half') else complete(ims, covs, r['b'], r['zg']); own[i] = q = dict(c=c, r=r, P=[], fr=fr, zg=float(np.median(r['zg'])), mine=mine, fim=FL.small(ims, r['b'], c['len'])); LO.append((i, q, [cv2.resize(a, None, fx=min(1, 34. / b['D']), fy=min(1, 34. / b['D']), interpolation=cv2.INTER_AREA) for a, b in zip(ims, r['b'])], fr)) if mine else None; (fr_.append((t, c, q['fim'])) if mine else None)
             for b, im in zip(r['b'], ims):
-                D = min(b['D'], (dens[0] if b['D'] > 40 else dens[1]) if mine else 20.); wpx, hpx = int(round(c['len'] * D)), max(4, int(round((b['zt'] - b['zb']) * D))); mx = SH - 2 * PAD; k = max(1, math.ceil(wpx / mx)); e = np.linspace(0, c['len'], k + 1)
+                D = min(b['D'], (dens[0] if b['D'] > 40 else dens[1]) if mine else 20., 22. if r.get('half') else 99.); wpx, hpx = int(round(c['len'] * D)), max(4, int(round((b['zt'] - b['zb']) * D))); mx = SH - 2 * PAD; k = max(1, math.ceil(wpx / mx)); e = np.linspace(0, c['len'], k + 1)
                 if D < b['D']: im = cv2.resize(im, (max(4, wpx), hpx), interpolation=cv2.INTER_AREA)
                 f = im.shape[1] / c['len']; vf = im.shape[0] / (b['zt'] - b['zb'])
                 for s0, s1 in zip(e[:-1], e[1:]):
@@ -599,7 +608,7 @@ def top_tex(t, B):
     k2 = cv2.dilate(f, np.ones((3, 3), np.uint8))[c:c + TOP, c:c + TOP].astype(np.float32); k2 = cv2.GaussianBlur(k2, (0, 0), .7)[..., None]; g = grade(g, road_tile(t), asphalt(t)); g = edges(g, t); g = ZB.paint(g, t[0] * TS, (t[1] + 1) * TS); g = kerb_clean(np.clip(g, 0, 255).astype(np.uint8), t); g = TRL.clean(g, np.array([t[0] * TS, t[1] * TS], float), TS); g = CAP.paint(AL.paint(np.clip(g, 0, 255).astype(np.uint8), t[0] * TS, (t[1] + 1) * TS, TS / TOP), t[0] * TS, (t[1] + 1) * TS, TS / TOP); return (r * k2 + g * (1 - k2)).astype(np.uint8)
 
 def kerb_clean(g, t):
-    """写真の縁石の白い帯が、立体の縁石のわきに二重に見えるのを消す。線にそって 2 m 以上続く明るい帯だけを、すぐ外側の路面で置きかえる（横断歩道のしまは残す）"""
+    """写真の縁石の白い帯が、立体の縁石のわきに二重に見えるのを消す。線にそって 2 m 以上続く明るい帯だけを、すぐ外側の路面で置きかえる（横断歩道のしまと、車道に書いた文字 = 線にそって明暗がくり返す物は残す）"""
     R = kerb_runs(t); n = g.shape[0]; r = TS / n
     if not R: return g
     S = []; W = []; ts = np.arange(-.96, .961, .06); L = np.log(g.astype(np.float32).mean(-1) + 6); sat = (g.max(-1).astype(np.float32) - g.min(-1)) / (g.max(-1).astype(np.float32) + 6); L = np.where(sat < .30, L, L - .5 * (sat - .30))
@@ -607,7 +616,7 @@ def kerb_clean(g, t):
     for P, N, _, _ in R:
         d = np.r_[0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]
         if d[-1] < 1.5: continue
-        u = np.arange(0, d[-1], .12); f = lambda a: np.interp(u, d, a); p = np.c_[f(P[:, 0]), f(P[:, 1])]; q = np.c_[f(N[:, 0]), f(N[:, 1])]; q /= np.maximum(np.hypot(*q.T), 1e-6)[:, None]; X = p[:, :1] + q[:, :1] * ts; Y = p[:, 1:] + q[:, 1:] * ts; v = cv2.remap(L, (X / r - .5).astype(np.float32), ((TS - Y) / r - .5).astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE); lo, hi = v[:, ts < -.50], v[:, ts > .50]; k = lambda a: cv2.blur(np.median(a, 1).astype(np.float32)[:, None], (1, 9)); e = np.where(ts < 0, k(lo), k(hi)); m = percentile_filter(v, 30, size=(min(19, len(u) | 1), 1)); w = np.clip((m - e - .06) / .08, 0, 1) * (np.abs(ts) < .5); i0 = int(np.searchsorted(ts, .08)); b_ = cv2.morphologyEx((w > .15).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((11, 5), np.uint8), borderType=cv2.BORDER_REPLICATE); w[:, i0:] *= 1 - cv2.blur(np.cumprod(b_[:, i0:], 1).astype(np.float32), (1, 7)); w = np.maximum(w, np.maximum(np.roll(w, 1, 1), np.roll(w, -1, 1)) * .9 * (np.abs(ts) > .02) * (ts < .1)); S.append(np.c_[p, q]); W.append(w)      # 立体の縁石のすぐ内がわに続く明るい帯は、幅の広い縁石なので残す
+        u = np.arange(0, d[-1], .12); f = lambda a: np.interp(u, d, a); p = np.c_[f(P[:, 0]), f(P[:, 1])]; q = np.c_[f(N[:, 0]), f(N[:, 1])]; q /= np.maximum(np.hypot(*q.T), 1e-6)[:, None]; X = p[:, :1] + q[:, :1] * ts; Y = p[:, 1:] + q[:, 1:] * ts; v = cv2.remap(L, (X / r - .5).astype(np.float32), ((TS - Y) / r - .5).astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE); lo, hi = v[:, ts < -.50], v[:, ts > .50]; k = lambda a: cv2.blur(np.median(a, 1).astype(np.float32)[:, None], (1, 9)); e = np.where(ts < 0, k(lo), k(hi)); k_ = (min(19, len(u) | 1), 1); m = percentile_filter(v, 30, size=k_); w = np.clip((m - e - .06) / .08, 0, 1) * (np.abs(ts) < .5); k2 = (min(9, len(u) | 1), 1); bl = lambda a: cv2.blur(a.astype(np.float32), (1, 9)); tx = bl(percentile_filter(v, 80, size=k2) - percentile_filter(v, 20, size=k2)) / np.maximum(bl(percentile_filter(v, 50, size=k_) - e), .05); wr = w * (ts < -.1); tx = (tx * wr).sum(1) / np.maximum(wr.sum(1), 1e-3); tx = cv2.dilate(np.clip((tx - .76) / .08, 0, 1).astype(np.float32)[:, None], np.ones((9, 1), np.uint8)); w *= np.where(ts < -.1, 1 - tx, 1); i0 = int(np.searchsorted(ts, .08)); b_ = cv2.morphologyEx((w > .15).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((11, 5), np.uint8), borderType=cv2.BORDER_REPLICATE); w[:, i0:] *= 1 - cv2.blur(np.cumprod(b_[:, i0:], 1).astype(np.float32), (1, 7)); w = np.maximum(w, np.maximum(np.roll(w, 1, 1), np.roll(w, -1, 1)) * .9 * (np.abs(ts) > .02) * (ts < .1)); S.append(np.c_[p, q]); W.append(w)      # 立体の縁石のすぐ内がわに続く明るい帯は、幅の広い縁石なので残す
     if not S: return g
     S = np.concatenate(S); W = np.concatenate(W).astype(np.float32)
     if W.max() < .2: return g
