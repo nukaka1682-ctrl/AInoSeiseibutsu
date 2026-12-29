@@ -71,7 +71,7 @@ def solid(LK, A, B, z, H):
             if v is not None: b.append(v)
     b.sort(reverse=True); return None if not b else float(np.mean(b[:2])) if len(b) > 2 else b[0], float(np.average([a for a, _ in O], weights=[w for _, w in O])) if O else None, len(G)
 
-def bars(LK, A, B, z, H):
+def bars(LK, A, B, z, H, cnt=None):
     """たての棒の色: [(はっきりさ, 向き(+1 棒が明るい), 棒の色 rgb（線形、地面の明るさ = .22 でそろえた）, すき間の色)]"""
     X = grid(A, B, z, H, FINE); o = []; b = int(.15 / FINE); e = (B - A) / np.hypot(*(B - A)); n = np.array([e[1], -e[0]])
     for j, d, t in LK.near(A, B, 4, 8.):
@@ -79,6 +79,7 @@ def bars(LK, A, B, z, H):
         g = LK.cut(j, X.astype(np.float32))
         if g is None: continue
         s_ = np.sign(d); lo = [grid(A + n * s_ * k, B + n * s_ * k, z, .05, .05) for k in (.5, .8, 1.1)]; fl = np.concatenate([LK.cut(j, q.astype(np.float32)).reshape(-1, 3) for q in lo]); ref = float(np.median(LIN[fl] @ WY)); G = LIN[g]
+        if cnt is not None: cnt.append(G.shape[0] // b)
         for k in range(G.shape[0] // b):
             x = G[k * b:(k + 1) * b].mean(0); y = np.log(x @ WY + .004); v = y - cv2.blur(y[None], (17, 1), borderType=cv2.BORDER_REFLECT)[0]; s = float(v.std())
             if s < .04 or len(v) < 40: continue
@@ -87,17 +88,40 @@ def bars(LK, A, B, z, H):
             sk = float((c ** 3).mean()); od = np.argsort(v); m = max(3, len(v) // 9); D_, L_ = x[od[:m]].mean(0), x[od[-m:]].mean(0); o.append((per, sk, D_[::-1] / max(ref, .01) * .22, L_[::-1] / max(ref, .01) * .22))
     return o
 
-PAL = {'black': (.018, .019, .021), 'dark': (.045, .047, .05), 'grey': (.14, .145, .15), 'light': (.34, .34, .34), 'white': (.68, .67, .64), 'green': (.022, .060, .036), 'lgreen': (.10, .24, .13), 'brown': (.075, .044, .028), 'rust': (.15, .062, .036), 'blue': (.05, .12, .27), 'beige': (.42, .34, .24)}
+def comb(b, n):
+    """たての棒がそろって並ぶ強さ 0〜1（bars の結果 b と、調べた帯の数 n から）。棒とすき間の明るさの差が小さい物（たて溝の板戸など）は数えない"""
+    return min(1., len(b) / max(n, 1) / .3) * min(1., float(np.mean([math.log((q[3].mean() + .004) / (q[2].mean() + .004)) for q in b])) / .8) if b else 0.
+
+PAL = {'black': (.018, .019, .021), 'dark': (.045, .047, .05), 'grey': (.14, .145, .15), 'light': (.34, .34, .34), 'white': (.68, .67, .64), 'green': (.022, .060, .036), 'lgreen': (.10, .24, .13), 'vgreen': (.045, .27, .10), 'brown': (.075, .044, .028), 'rust': (.15, .062, .036), 'blue': (.05, .12, .27), 'beige': (.42, .34, .24)}
+GROUP = {'light': 'white', 'dark': 'black', 'lgreen': 'vgreen', 'rust': 'brown'}
+def tint(q):
+    """棒 1 か所の測り → (塗料の色の名前, 確かさ)。細い棒は背景と混ざっているので、すき間との差をのばして戻す"""
+    per, sk, D_, L_ = q; up = sk > 0; c, g = (L_, D_) if up else (D_, L_); c = np.maximum(g + (c - g) * (1.5 if up else 1.25), .004); y = float(c @ WY[::-1]); r = c / max(c.mean(), 1e-6); w = per * min(1., abs(sk) / .5); green = r[1] > r[0] * 1.3 and r[1] > r[2] * .85
+    if y > .22: return ('vgreen' if green else ('white' if y > .42 else 'light') if r.max() - r.min() < .55 else 'blue' if r[2] > r[0] * 1.25 else 'beige' if r[0] > r[2] * 1.3 else 'light'), w
+    if green and r[1] > r[2] * 1.05: return ('vgreen' if y > .11 and r[1] > 1.7 * r[0] else 'lgreen' if y > .11 else 'green'), w
+    if r[2] > r[0] * 1.45 and r[2] > r[1] * 1.12 and y > .03: return 'blue', w
+    if r[0] > r[2] * 1.7 and r[0] > r[1] * 1.2: return ('rust' if y > .055 else 'brown'), w
+    return ('black' if y < .032 else 'dark' if y < .085 else 'grey'), w
+
 def paint(o):
-    """棒の色の集まり → いちばん近い塗料の色（線形 rgb）。はっきりしなければ None"""
-    if len(o) < 3: return None
-    w = np.array([q[0] for q in o]); sk = float(np.average([q[1] for q in o], weights=w)); up = sk > 0; c = np.median([q[3 if up else 2] for q in o], axis=0); g = np.median([q[2 if up else 3] for q in o], axis=0); y, h = float(c @ WY[::-1]), float(g @ WY[::-1])
-    c = np.clip(g + (c - g) * (1.5 if up else 1.25), .004, .9); y = float(c @ WY[::-1]); r = c / max(c.mean(), 1e-6)                                                                             # 細い棒は背景と混ざっている
-    if y > .22: return ('white' if y > .42 else 'light') if r.max() - r.min() < .55 else 'blue' if r[2] > r[0] * 1.25 else 'beige' if r[0] > r[2] * 1.3 else 'light'
-    if r[2] > r[0] * 1.45 and r[2] > r[1] * 1.12 and y > .03: return 'blue'
-    if r[1] > r[0] * 1.22 and r[1] > r[2] * 1.05: return 'lgreen' if y > .11 else 'green'
-    if r[0] > r[2] * 1.7 and r[0] > r[1] * 1.2: return 'rust' if y > .055 else 'brown'
-    return 'black' if y < .032 else 'dark' if y < .085 else 'grey'
+    """棒の測りの集まり → 塗料の色の名前（重みつきの多数決）。はっきりしなければ None"""
+    v = {}
+    for q in o: a, w = tint(q); v[a] = v.get(a, 0.) + w
+    if sum(v.values()) < .45: return None
+    g = {}
+    for a, w in v.items(): g[GROUP.get(a, a)] = g.get(GROUP.get(a, a), 0.) + w
+    b = max(g, key=g.get); return max((a for a in v if GROUP.get(a, a) == b), key=v.get)
+
+def hues(PB, pc):
+    """区間ごとの棒の色。となりの家との境で色が変わることがあるので、前後の区間と合わせて決め、1 区間だけの切り替わりは、まわりに合わせる"""
+    n = len(PB); h = [paint(PB[i] * 2 + (PB[i - 1] if i else []) + (PB[i + 1] if i + 1 < n else [])) for i in range(n)]
+    for i in range(n):
+        if h[i] is None: j = [k for d in range(1, n) for k in (i - d, i + d) if 0 <= k < n and h[k] is not None and len(PB[k])][:1]; h[i] = h[j[0]] if j else pc
+    for i in range(1, n - 1):
+        if h[i] != h[i - 1] and h[i] != h[i + 1]: h[i] = h[i - 1]
+    if n > 1 and h[0] != h[1] and (n < 3 or h[1] == h[2]): h[0] = h[1]
+    if n > 2 and h[-1] != h[-2] and h[-2] == h[-3]: h[-1] = h[-2]
+    return h
 
 def walls(X, Y):
     """fences.py の記録の番号 → もとの塀の、その区間だけの辞書"""
@@ -121,21 +145,21 @@ def cell(X, Y, dbg=False):
     if not T and not Q: return {}, {}
     B = [dict(T=np.concatenate([CH.tri([np.asarray(k, float) for k in q]) for g in r['meshes'] for q in g] or [np.zeros((0, 3, 3))])) for r in L if r['meshes']]; V = votes.Votes(X, Y, B); LK = Look(V); R = {}; I = {}
     for k in T:
-        w = W[k]; P = w['P']; zb = w.get('zb') or 0.; q = []; col = []
+        w = W[k]; P = w['P']; zb = w.get('zb') or 0.; q = []; col = []; PB = []
         for i in range(len(P) - 1):
-            z = [float(w['z'][i][0]) + zb, float(w['z'][i][1]) + zb]; H = float(w['H'][i]); l = np.hypot(*(P[i + 1] - P[i])); s, o, c = solid(LK, P[i], P[i + 1], z, H) if l > .7 and H > .3 else (None, None, 0)
-            v = None if o is None and s is None else (.75 if s is None else .15 + .85 * s) - 1.7 * max(0, (o or 0) - .04); q.append((v, s, o, c, l)); col += bars(LK, P[i], P[i + 1], z, H) if l > .7 and H > .3 else []
+            z = [float(w['z'][i][0]) + zb, float(w['z'][i][1]) + zb]; H = float(w['H'][i]); l = np.hypot(*(P[i + 1] - P[i])); s, o, c = solid(LK, P[i], P[i + 1], z, H) if l > .7 and H > .3 else (None, None, 0); cn = []; bb = bars(LK, P[i], P[i + 1], z, H, cn) if l > .7 and H > .3 else []; k_ = comb(bb, sum(cn))
+            v = None if o is None and s is None and not k_ else (.75 - .5 * k_ if s is None else .15 + .85 * s - .3 * k_) - 1.7 * max(0, (o or 0) - .04); q.append((v, s, o, c, l)); col += bb; PB.append(bb)      # 見くらべる 2 枚がない所は、棒の並びで決める
         v = np.array([a[0] is not None for a in q]); s = np.array([.5 if a[0] is None else a[0] for a in q]); L = np.array([a[4] for a in q]); e = np.where(v, s, np.nan)
         if v.any() and not v.all(): e = np.interp(np.cumsum(L) - L / 2, (np.cumsum(L) - L / 2)[v], s[v])
         if len(e) > 2: e = np.convolve(np.r_[e[0], e, e[-1]], (.2, .6, .2), 'valid')
         on = np.nan_to_num(e, nan=0.) > .46                                                    # 透けない区間。1 区間だけの切り替わりは、まわりに合わせる
         for i in range(1, len(on) - 1):
             if on[i] != on[i - 1] and on[i - 1] == on[i + 1] and L[i] < 1.4: on[i] = on[i - 1]
-        pc = paint(col); I[k] = (np.round(e, 2).tolist(), [(None if a[1] is None else round(a[1], 2), None if a[2] is None else round(a[2], 2), a[3]) for a in q], pc, len(col)); o = []
-        for g in np.split(np.arange(len(on)), np.flatnonzero(np.diff(on.astype(int))) + 1):
+        pc = paint(col); ph = hues(PB, pc); I[k] = (np.round(e, 2).tolist(), [(None if a[1] is None else round(a[1], 2), None if a[2] is None else round(a[2], 2), a[3]) for a in q], ph, len(col)); o = []
+        for g in np.split(np.arange(len(on)), [i for i in range(1, len(on)) if on[i] != on[i - 1] or ph[i] != ph[i - 1]]):
             d = dict(w, P=P[g[0]:g[-1] + 2], z=w['z'][g], H=w['H'][g], kind=1 if on[g[0]] else 2)
             for r in FE.record(d):
-                if pc: r['attr']['col'] = PAL[pc]
+                if ph[g[0]]: r['attr']['col'] = PAL[ph[g[0]]]
                 if on[g[0]]: r['attr']['was'] = 2                                               # 写真が貼れなければ、棒で描く
                 o.append(r)
         R[k] = o
@@ -161,7 +185,7 @@ def run(a):
     X, Y = a; f = f'{RD}/{X}_{Y}.pkl'
     if os.path.exists(f): return a, 'skip'
     t = time.time(); R, I = cell(X, Y); pickle.dump(R, open(f + '.tmp', 'wb')); os.replace(f + '.tmp', f); n = [r['attr']['kind'] for q in R.values() if isinstance(q, list) for r in q]; import collections
-    return a, len(I), 'rails ->', n.count(1), 'solid', n.count(2), 'open', dict(collections.Counter(i[2] for i in I.values())), round(time.time() - t, 1), 's'
+    return a, len(I), 'rails ->', n.count(1), 'solid', n.count(2), 'open', dict(collections.Counter(c for i in I.values() for c in (i[2] if isinstance(i[2], list) else [i[2]]))), round(time.time() - t, 1), 's'
 
 if __name__ == '__main__':
     from multiprocessing import Pool
