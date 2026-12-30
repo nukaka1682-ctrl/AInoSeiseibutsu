@@ -408,8 +408,8 @@ def cell(X, Y, V=None):
     return out
 
 def ground(X, Y, m=12):
-    """地面の標高（L93 の位置から）"""
-    g = F.fill_nan(ras_window('gnd', X - m, Y - m, X + 250 + m, Y + 250 + m)).astype(np.float32); return lambda x, y: float(map_coordinates(g, [[(Y + 250 + m - y) / .5 - .5], [(x - X + m) / .5 - .5]], order=1, mode='nearest')[0])
+    """道の面の標高、橋の上は床（L93 の位置から）"""
+    g = F.fill_nan(ras_window('top', X - m, Y - m, X + 250 + m, Y + 250 + m)).astype(np.float32); return lambda x, y: float(map_coordinates(g, [[(Y + 250 + m - y) / .5 - .5], [(x - X + m) / .5 - .5]], order=1, mode='nearest')[0])
 
 def run(a):
     X, Y = a; p = f'{OUT}/prop/{X}_{Y}.json'

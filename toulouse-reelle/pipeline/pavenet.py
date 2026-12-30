@@ -41,7 +41,7 @@ def geo(a):
     w = np.minimum(np.fft.fftfreq(S) * S, 1e9); r = np.hypot(np.abs(w)[:, None], np.arange(S // 2 + 1)[None]); T = F_[r > 2].sum(); o += [float(F_[(r >= a_) & (r < b_)].sum() / T) for a_, b_ in ((3, 7), (7, 13), (13, 22), (22, 45), (45, 110))]; m = L.reshape(-1, 3).mean(0); return np.float32([*o, m[0] / 50, m[1] - 128, m[2] - 128, float(L[..., 1].std()), float(L[..., 2].std())])
 
 def ground_z(X, Y, m=20):
-    g = F.fill_nan(ras_window('gnd', X - m, Y - m, X + 250 + m, Y + 250 + m)).astype(np.float32) - H0; from_ = (X - m - E0, Y + 250 + m - N0)
+    g = F.fill_nan(ras_window('top', X - m, Y - m, X + 250 + m, Y + 250 + m)).astype(np.float32) - H0; from_ = (X - m - E0, Y + 250 + m - N0)
     return lambda x, y: cv2.remap(g, ((np.asarray(x) - from_[0]) / .5 - .5).astype(np.float32).reshape(-1, 1), ((from_[1] - np.asarray(y)) / .5 - .5).astype(np.float32).reshape(-1, 1), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE).ravel()
 
 # ---------------------------------------------------------------- 見分け

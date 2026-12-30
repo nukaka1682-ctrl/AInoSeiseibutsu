@@ -104,6 +104,7 @@ def solid(bx):
             Q = [(c - bw, HW), (c - bw, HW + .8), (c, HW + bl), (c + bw, HW + .8), (c + bw, HW)]            # 水面すれすれの低い台
             ring(Q, ZB, 132.95)
             for (a0, n0), (a1, n1) in zip(Q[:-1], Q[1:]): l = math.hypot(a1 - a0, n1 - n0); quad([(a0, s * n0, 132.95), (a1, s * n1, 132.95), (c, s * HW, 132.96), (c, s * HW, 132.96)], [0, l], [0, 3.], 105, (0, 0, 1))
+        for a0, a1 in zip(np.arange(CUT[0], CUT[-1] - .1, 4.5), np.arange(CUT[0] + 4.5, CUT[-1] + 4.4, 4.5)): p, q = [(a, float(mid(a)) + s * 4.965) for a in (a0, min(a1, CUT[-1]))]; quad([(*p, deck(p[0]) - .11), (*q, deck(q[0]) - .11), (*q, deck(q[0]) + .042), (*p, deck(p[0]) + .042)], [0, 4.5], [0, .15], KERB, (0, -s, 0))      # 縁石の立った面
         k = np.unique(np.r_[np.arange(CUT[0], 97, 12.), FN])                                                # 軒の下の面と、東の端の張り出し（れんが）
         for a0, a1 in zip(k[:-1], k[1:]):
             z0, z1 = deck(a0) + ZW, deck(a1) + ZW; quad([(a0, s * (HW + flare(side, a0)), z0), (a1, s * (HW + flare(side, a1)), z1), (a1, s * sec(side, 3, a1), z1), (a0, s * sec(side, 3, a0), z0)], [0, a1 - a0], [0, .5], 105, (0, 0, -1))
@@ -112,6 +113,7 @@ def solid(bx):
             for i in range(5): quad([p[i], q[i], q[i + 1], p[i + 1]], [a0, a1], [p[i][2] - 134, p[i + 1][2] - 134], 104, (0, s, -.3))
     return R
 
+KERB = -1 - (18 << 10 | 17 << 5 | 15)                                                                     # 縁石の色（ベージュの石。壁の種類の番号の負の数 = 無地）
 TD = 24.; TA = (-114.5, 112.5); TZ = (131.2, 148.4)                                                      # 側面の絵の細かさ (px/m)、範囲
 def texture(side):
     """側面全体の絵（左 = 西 = A が小さい方、上 = TZ[1]）。pontneuf_side.py が作って $OUT/pontneuf_N.png に置く"""
@@ -127,6 +129,23 @@ def chart_image(c, side, z0, z1, D):
 def floor():
     """橋の床の形（胸壁の内の面まで。東の端は広がる）"""
     k = np.unique(np.r_[CUT[0], CUT[-2], FN]); return sg.Polygon([xy(a, -float(sec('S', 0, a))) for a in k] + [xy(a, float(sec('N', 0, a))) for a in k[::-1]])
+
+# 床の横の断面（LiDAR の点の中央の値）: 車道の中心からの横 w（北が +）, 軸の床からの高さ。車道はまん中が高く、歩道は 12 cm 高い。車道の中心は、東へ行くほど少し北へ寄る
+PROF = np.array([(-14, .10), (-9.5, .062), (-7, .050), (-4.97, .020), (-4.97, -.098), (-4.3, -.098), (-3.3, -.068), (-2, -.038), (-.8, -.015), (.1, -.003), (1, -.022), (2.2, -.050), (3.5, -.072), (4.3, -.092), (4.96, -.092), (4.96, .028), (5.5, .050), (7.5, .060), (9.5, .072), (14, .10)])
+mid = lambda a: -.155 + .0022 * np.asarray(a, float)
+def zt(x, y):
+    """床の面の高さ（標高）。x, y は L93"""
+    d = np.stack([np.asarray(x, float) - C0[0], np.asarray(y, float) - C0[1]], -1); a, w = d @ D, d @ N; p = PROF; return deck(a) + np.interp(w - mid(a), p[:, 0] + np.r_[0, np.diff(p[:, 0]) == 0] * 1e-6, p[:, 1])
+
+def strips(bx, m=.25):
+    """床の面を、断面の帯に分けて [(V (n,3), I)]（原点から）"""
+    import civil as CV; O = np.array([E0, N0]); g = shapely.affinity.translate(floor().buffer(m, join_style='mitre'), -E0, -N0); R = []; k = np.linspace(CUT[0] - 1, CUT[-1] + 1, 20)
+    if not g.intersects(sg.box(*bx)): return R
+    for (w0, z0), (w1, z1) in zip(PROF[:-1], PROF[1:]):
+        if w1 - w0 < 1e-6: continue
+        q = g.intersection(sg.Polygon([xy(a, w0 + mid(a)) - O for a in k] + [xy(a, w1 + mid(a)) - O for a in k[::-1]]))
+        for V, I in CV.grid_cut(q, bx, 6.25) if not q.is_empty else []: d = V + O - C0; a = d @ D; w = d @ N - mid(a); R.append((np.c_[V, deck(a) - H0 + z0 + (z1 - z0) * np.clip((w - w0) / (w1 - w0), 0, 1) + .015], I))
+    return R
 
 def guards(bx):
     """胸壁の内側の線（自転車が落ちないように）"""

@@ -6,14 +6,14 @@ for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np, shapely, shapely.wkb, shapely.affinity, shapely.geometry as sg
 from common import *
-CR = OUT + '/crail'; _D = {}; PH = .55
+CV_ = os.environ.get('CIV', 'civ'); CR = OUT + '/crail' + CV_[3:]; _D = {}; PH = .55
 
 HAND = {(574500, 6279000, 0): 1}                                                                 # 写真で確かめて決めた物（サン・テティエンヌ通りの駐車場の入口）
 _E = {}
 def raw(X, Y):
     """升目の胸壁の一覧 {番号: (両はしと 3 m おきの点 (n, 2), 判定か None)}"""
     if (X, Y) not in _E:
-        f = f'{CR}/{X}_{Y}.json'; p = f'{OUT}/civ/{X}_{Y}.pkl'; J = json.load(open(f)) if os.path.exists(f) else {}; D = {}
+        f = f'{CR}/{X}_{Y}.json'; p = f'{OUT}/{CV_}/{X}_{Y}.pkl'; J = json.load(open(f)) if os.path.exists(f) else {}; D = {}
         for k, r in enumerate(pickle.load(open(p, 'rb'))['rec'] if os.path.exists(p) else []):
             e = edge(r)
             if e is not None: D[k] = (e[0][[0, -1], :2], J.get(str(k)))
@@ -87,7 +87,7 @@ def cell(a):
     import votes, charts as CH
     X, Y = a; f = f'{CR}/{X}_{Y}.json'
     if os.path.exists(f): return a, 'skip'
-    t = time.time(); p = f'{OUT}/civ/{X}_{Y}.pkl'; R = pickle.load(open(p, 'rb'))['rec'] if os.path.exists(p) else []; K = [k for k, r in enumerate(R) if edge(r) is not None]; D = {}
+    t = time.time(); p = f'{OUT}/{CV_}/{X}_{Y}.pkl'; R = pickle.load(open(p, 'rb'))['rec'] if os.path.exists(p) else []; K = [k for k, r in enumerate(R) if edge(r) is not None]; D = {}
     if K:
         import fences as FE; V = votes.Votes(X, Y, [dict(T=np.concatenate([CH.tri([np.asarray(k, float) for k in q]) for m in r['meshes'] for q in m] or [np.zeros((0, 3, 3))])) for r in CH.load_cells(X, Y, fen=False) if r['meshes']]); BR = FE.Bars(V) if V.on else None
         for k in K if V.on else []:

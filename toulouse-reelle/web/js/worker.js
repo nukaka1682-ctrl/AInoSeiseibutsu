@@ -1,4 +1,4 @@
-// 街のタイルを読む裏方: JSON → 頂点の列、WebP → GPU 用の圧縮テクスチャ（BC1 / ETC1）
+// 街のタイルを読む裏方: JSON → 頂点の列、WebP → GPU 用の圧縮テクスチャ（BC7 / ASTC、なければ BC1 / ETC1）
 import { trees } from './trees.js';
 // 座標の入れ物。升目を 320 m 以上はみ出す大きな建物だけ、小数の配列にする
 const posArr = (p, n) => { let m = 0; for (let i = 0; i < p.length; i++) m = Math.max(m, Math.abs(p[i])); return m > 32700 ? new Float32Array(n * 4) : new Int16Array(n * 4); };
@@ -80,11 +80,49 @@ function etc1(s, w, h) {
   }
   return out;
 }
+// 高画質の圧縮（1 画素 1 バイト前後）。升目の色を、いちばん色の変わる向きの線の上に並べ、両端の 2 色と、線の上の位置を持つ
+const FT = new Float32Array(75), FE = new Float32Array(6), FI = new Uint8Array(25);
+function fit(s, w, h, x0, y0, n, lv) {
+  let mr = 0, mg = 0, mb = 0, k = 0; const N = n * n;
+  for (let y = 0; y < n; y++) { const r = (y0 + y < h ? y0 + y : h - 1) * w; for (let x = 0; x < n; x++, k += 3) { const q = (r + (x0 + x < w ? x0 + x : w - 1)) * 4, a = s[q], b = s[q + 1], c = s[q + 2]; FT[k] = a; FT[k + 1] = b; FT[k + 2] = c; mr += a; mg += b; mb += c; } }
+  mr /= N; mg /= N; mb /= N; let rr = 0, rg = 0, rb = 0, gg = 0, gb = 0, bb = 0;
+  for (k = 0; k < N * 3; k += 3) { const a = FT[k] - mr, b = FT[k + 1] - mg, c = FT[k + 2] - mb; rr += a * a; rg += a * b; rb += a * c; gg += b * b; gb += b * c; bb += c * c; }
+  let x = .55, y = .65, z = .52; for (let i = 0; i < 4; i++) { const a = rr * x + rg * y + rb * z, b = rg * x + gg * y + gb * z, c = rb * x + gb * y + bb * z, m = Math.max(Math.abs(a), Math.abs(b), Math.abs(c)); if (m < 1e-6) break; x = a / m; y = b / m; z = c / m; }
+  const l = Math.hypot(x, y, z) || 1; x /= l; y /= l; z /= l; if (x + y + z < 0) { x = -x; y = -y; z = -z; } let t0 = 1e9, t1 = -1e9;
+  for (k = 0; k < N * 3; k += 3) { const t = (FT[k] - mr) * x + (FT[k + 1] - mg) * y + (FT[k + 2] - mb) * z; if (t < t0) t0 = t; if (t > t1) t1 = t; }
+  // 両端を仮に決めて番号をふり、その番号に最もよく合う両端を計算し直す（最小二乗）
+  let ar = mr + x * t0, ag = mg + y * t0, ab = mb + z * t0, br = mr + x * t1, bg = mg + y * t1, b_ = mb + z * t1;
+  if (t1 - t0 > 1.5) { const q = lv / (t1 - t0); let aa = 0, ab2 = 0, bb2 = 0, r0 = 0, g0 = 0, b0 = 0, r1 = 0, g1 = 0, b1 = 0; for (k = 0; k < N * 3; k += 3) { const t = Math.round(((FT[k] - mr) * x + (FT[k + 1] - mg) * y + (FT[k + 2] - mb) * z - t0) * q) / lv, u = 1 - t; aa += u * u; ab2 += u * t; bb2 += t * t; r0 += u * FT[k]; g0 += u * FT[k + 1]; b0 += u * FT[k + 2]; r1 += t * FT[k]; g1 += t * FT[k + 1]; b1 += t * FT[k + 2]; } const D = aa * bb2 - ab2 * ab2; if (D > 1e-3) { const i = 1 / D; ar = (r0 * bb2 - r1 * ab2) * i; ag = (g0 * bb2 - g1 * ab2) * i; ab = (b0 * bb2 - b1 * ab2) * i; br = (r1 * aa - r0 * ab2) * i; bg = (g1 * aa - g0 * ab2) * i; b_ = (b1 * aa - b0 * ab2) * i; } }
+  const c = v => v < 0 ? 0 : v > 255 ? 255 : v; FE[0] = c(ar); FE[1] = c(ag); FE[2] = c(ab); FE[3] = c(br); FE[4] = c(bg); FE[5] = c(b_);
+}
+// 量子化した後の両端に合わせて、番号を付け直す
+function index(n, lv, r0, g0, b0, r1, g1, b1) { const x = r1 - r0, y = g1 - g0, z = b1 - b0, d = x * x + y * y + z * z; if (!d) { FI.fill(0); return; } const q = lv / d, o = r0 * x + g0 * y + b0 * z; for (let i = 0, k = 0; i < n * n; i++, k += 3) { const t = ((FT[k] * x + FT[k + 1] * y + FT[k + 2] * z) - o) * q + .5; FI[i] = t < 0 ? 0 : t > lv ? lv : t; } }
+// BC7（モード 6）: 両端 7 bit + 1、16 段。パソコン用
+function bc7(s, w, h) {
+  const bw = Math.max(1, w + 3 >> 2), bh = Math.max(1, h + 3 >> 2), o = new Uint32Array(bw * bh * 4), e = v => { const q = Math.round((v - 1) / 2); return q < 0 ? 0 : q > 127 ? 127 : q; }; let p = 0;
+  for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++, p += 4) {
+    fit(s, w, h, x * 4, y * 4, 4, 15); let a = e(FE[0]), b = e(FE[1]), c = e(FE[2]), d = e(FE[3]), f = e(FE[4]), g = e(FE[5]); index(4, 15, a * 2 + 1, b * 2 + 1, c * 2 + 1, d * 2 + 1, f * 2 + 1, g * 2 + 1);
+    let v = 0; if (FI[0] > 7) { let t = a; a = d; d = t; t = b; b = f; f = t; t = c; c = g; g = t; v = 15; }
+    o[p] = (0x40 | a << 7 | d << 14 | b << 21 | f << 28) >>> 0; o[p + 1] = (f >>> 4 | c << 3 | g << 10 | 127 << 17 | 127 << 24 | 1 << 31) >>> 0; let q = 1 | (FI[0] ^ v) << 1; for (let i = 1; i < 8; i++) q |= (FI[i] ^ v) << 4 * i; o[p + 2] = q >>> 0; q = 0; for (let i = 8; i < 16; i++) q |= (FI[i] ^ v) << 4 * (i - 8); o[p + 3] = q >>> 0;
+  }
+  return new Uint8Array(o.buffer);
+}
+// ASTC: 8 段。n = 4: 両端 8 bit（1 画素 1 バイト）、n = 5: 両端 6 bit（1 画素 0.64 バイト）。携帯用
+const RV = [0, 4, 2, 6, 1, 5, 3, 7];
+function astc(s, w, h, n) {
+  const bw = Math.max(1, Math.ceil(w / n)), bh = Math.max(1, Math.ceil(h / n)), o = new Uint32Array(bw * bh * 4), N = n * n, hi = n === 4, m = hi ? 255 : 63, W = hi ? 8 : 6, e = v => Math.round(v * m / 255), u = hi ? v => v : v => v << 2 | v >> 4, B = [0, 0, 0, 0], put = (v, b) => { const i = b >> 5, k = b & 31; B[i] |= v << k; if (k > 24) B[i + 1] |= v >>> 32 - k; }; let p = 0;
+  for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++, p += 4) {
+    fit(s, w, h, x * n, y * n, n, 7); let a = e(FE[0]), b = e(FE[1]), c = e(FE[2]), d = e(FE[3]), f = e(FE[4]), g = e(FE[5]); if (u(a) + u(b) + u(c) > u(d) + u(f) + u(g)) { let t = a; a = d; d = t; t = b; b = f; f = t; t = c; c = g; g = t; } index(n, 7, u(a), u(b), u(c), u(d), u(f), u(g));
+    B[0] = hi ? 0x10053 : 0x100f3; B[1] = B[2] = B[3] = 0; put(a, 17); put(d, 17 + W); put(b, 17 + 2 * W); put(f, 17 + 3 * W); put(c, 17 + 4 * W); put(g, 17 + 5 * W); for (let i = 0; i < N; i++) put(RV[FI[i]], 125 - 3 * i);
+    o[p] = B[0] >>> 0; o[p + 1] = B[1] >>> 0; o[p + 2] = B[2] >>> 0; o[p + 3] = B[3] >>> 0;
+  }
+  return new Uint8Array(o.buffer);
+}
 let cv = null, cx = null;
 function pixels(bm, w, h, sx = 0, sy = 0, sw = bm.width, sh = bm.height) { if (!cv || cv.width < w || cv.height < h) { cv = new OffscreenCanvas(Math.max(w, cv ? cv.width : 0), Math.max(h, cv ? cv.height : 0)); cx = cv.getContext('2d', { willReadFrequently: true, alpha: false }); cx.imageSmoothingQuality = 'medium'; } cx.drawImage(bm, sx, sy, sw, sh, 0, 0, w, h); return cx.getImageData(0, 0, w, h).data; }
 function half(s, w, h) { const W = w >> 1, H = h >> 1, o = new Uint8ClampedArray(W * H * 4); for (let y = 0, k = 0; y < H; y++) { let a = y * 2 * w * 4, b = a + w * 4; for (let x = 0; x < W; x++, k += 4, a += 8, b += 8) { o[k] = s[a] + s[a + 4] + s[b] + s[b + 4] + 2 >> 2; o[k + 1] = s[a + 1] + s[a + 5] + s[b + 1] + s[b + 5] + 2 >> 2; o[k + 2] = s[a + 2] + s[a + 6] + s[b + 2] + s[b + 6] + 2 >> 2; o[k + 3] = 255; } } return o; }
 function pack(d, w, h, fmt) {                               // 縮小版（ミップ）も作る
-  const f = fmt === 'bc1' ? bc1 : fmt === 'etc1' ? etc1 : (s => new Uint8Array(s.buffer, s.byteOffset, s.byteLength)), M = []; for (;;) { M.push({ data: f(d, w, h), width: w, height: h }); if (w === 1 && h === 1) break; if (w >= 2 && h >= 2) { d = half(d, w, h); w >>= 1; h >>= 1; } else break; }
+  const f = { bc7, bc1, etc1, astc4: (s, w, h) => astc(s, w, h, 4), astc5: (s, w, h) => astc(s, w, h, 5) }[fmt] || (s => new Uint8Array(s.buffer, s.byteOffset, s.byteLength)), M = []; for (;;) { M.push({ data: f(d, w, h), width: w, height: h }); if (w === 1 && h === 1) break; if (w >= 2 && h >= 2) { d = half(d, w, h); w >>= 1; h >>= 1; } else break; }
   return M;
 }
 const BO = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }, get = async u => { const r = await fetch(u); if (!r.ok) throw new Error(u + ' ' + r.status); return r; }, bitmap = async u => createImageBitmap(await (await get(u)).blob(), BO);

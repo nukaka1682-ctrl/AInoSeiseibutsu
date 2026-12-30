@@ -340,7 +340,7 @@ def record(w):
     N.append(P[-1]); T.append(L[-1]); N = np.array(N); T = np.array(T); e = np.diff(N, axis=0); e /= np.maximum(np.hypot(*e.T), 1e-9)[:, None]; nn = np.c_[-e[:, 1], e[:, 0]]; M = np.zeros_like(N)
     for i in range(len(N)):                                                 # 内側の線（留め継ぎ）
         a = nn[max(i - 1, 0)]; b = nn[min(i, len(nn) - 1)]; c = a + b; c = c / max(np.hypot(*c), 1e-6); M[i] = N[i] + c * min(TH / max(c @ a, .35), 1.1)
-    zu, zl = prof(w, T); top = zu + (w['ph'] if w['ph'] else .03); bot = zl - .9; out = []; k0 = 0
+    zu, zl = prof(w, T); top = zu + (np.interp(T, w['t'], w['pt']) if 'pt' in w else w['ph'] if w['ph'] else .03); bot = zl - .9; out = []; k0 = 0
     while k0 < len(N) - 1:
         k1 = k0 + 1
         while k1 < len(N) - 1 and T[k1 + 1] - T[k0] <= 62: k1 += 1
@@ -379,6 +379,51 @@ def outer(R0=2900., R1=5300., S=2500, m=500):
             if d > R1: continue
             B = bridges(R1, (a[0] - m, a[1] - m, a[0] + S + m, a[1] + S + m)); B = [b for b in B if a[0] <= b['c'][0] < a[0] + S and a[1] <= b['c'][1] < a[1] + S and R0 < b['dist'] <= R1]; O += B; print(i, j, len(B), len(O), flush=True)
     pickle.dump(O, open(f + '~', 'wb')); os.replace(f + '~', f)
+
+_TOPB = {}
+def on_top(b):
+    """この橋では、上の面（床）の写真を地面の絵に使うか。線路だけの橋は、下の道の方を使う（名前のある橋は、トラムと道がいっしょに通る）。歩道橋は、下がおもに水の時だけ床を使う"""
+    k = tuple(b['c'])
+    if k not in _TOPB: p = shapely.make_valid(b['poly']); _TOPB[k] = b['clear'] >= .8 and (b['type'] == 'road' or b['type'] == 'rail' and (b['name'] or '').startswith('PONT') or b['type'] == 'foot' and sum(p.intersection(w).area for w in waters() if w.intersects(p)) > .4 * p.area)
+    return _TOPB[k]
+
+def top(x0, y0, x1, y1):
+    """道の面の高さ（標高、.5 m の格子、行 0 = 北）: 橋の床がある所は床、ほかは地面。路面の写真を投影する時や、橋の上の物の足もとに使う"""
+    g = ras_window('gnd', x0, y0, x1, y1); H, W = g.shape
+    for b in all_bridges():
+        a = b['a']
+        if a[0] >= x1 or a[2] <= x0 or a[1] >= y1 or a[3] <= y0 or not on_top(b): continue
+        m = fill_poly(b['poly'].buffer(.25, join_style='mitre'), x0, y1, .5, H, W) > 0
+        if not m.any(): continue
+        i, j = np.nonzero(m); z = b['z'] + H0; q = z[np.clip(i + int(round((a[3] - y1) / .5)), 0, z.shape[0] - 1), np.clip(j + int(round((x0 - a[0]) / .5)), 0, z.shape[1] - 1)]; o = g[i, j]; ex, ny = x0 + (j + .5) * .5, y1 - (i + .5) * .5; import rivers as RV; rv = RV.of(b)
+        if rv is not None: t = np.stack([ex - E0, ny - N0], -1) @ rv['d'] - rv['o'] @ rv['d']; q = np.where((t > rv['t0']) & (t < rv['t1']), RV.zt(rv, b, ex, ny, .3) + H0, q)                  # 歩道が大きく高くなっている橋（サン＝ピエール橋）。12 cm ほどの縁石は、写真を投影する時は無い物とする方が、線が波うたない
+        g[i, j] = np.where(np.isfinite(o), np.fmax(o, q), q)
+    return g
+
+def rim(x, y, r=.8):
+    """点（L93）が、橋の床の長い方のふち（手すりの線）から r m 以内か。手すりの子柱を、車止めと見まちがえないため"""
+    x, y = np.atleast_1d(np.asarray(x, float)), np.atleast_1d(np.asarray(y, float)); o = np.zeros(len(x), bool)
+    if not len(x): return o
+    P = shapely.points(x, y)
+    for b in all_bridges():
+        a = b['a']
+        if a[0] - 3 > x.max() or a[2] + 3 < x.min() or a[1] - 3 > y.max() or a[3] + 3 < y.min() or not on_top(b): continue
+        u = np.asarray(b['u'], float)[:2]; u = u / max(np.hypot(*u), 1e-9); L = []
+        for g in getattr(b['poly'], 'geoms', [b['poly']]):
+            q = np.array(g.exterior.coords)[:, :2]; e = np.diff(q, axis=0); k = np.abs(e @ u) > .8 * np.maximum(np.hypot(e[:, 0], e[:, 1]), 1e-9); L += [shapely.LineString(q[i:i + 2]) for i in np.flatnonzero(k)]
+        if L: o |= shapely.distance(shapely.MultiLineString(L), P) < r
+    return o
+
+def deck_class(x, y):
+    """橋の床の種類の図: 0 分からない・橋ではない 1 車道 2 歩道（横の断面を測った、川の 4 本の橋だけ）。x, y は L93 の格子"""
+    import rivers as RV, pontneuf as PN; c = np.zeros(np.shape(x), np.uint8)
+    for b in all_bridges():
+        a, rv = b['a'], RV.of(b)
+        if not (b.get('special') or rv is not None) or a[0] >= np.max(x) or a[2] <= np.min(x) or a[1] >= np.max(y) or a[3] <= np.min(y): continue
+        if b.get('special'): d = np.stack([x - PN.C0[0], y - PN.C0[1]], -1); t, w = d @ PN.D, d @ PN.N; m = shapely.contains_xy(PN.floor().buffer(.6), x, y); w0, w1 = PN.mid(t) - 4.965, PN.mid(t) + 4.965
+        else: d = np.stack([x - E0, y - N0], -1) - rv['o']; t, w = d @ rv['d'], d @ rv['n']; m = (t > rv['t0']) & (t < rv['t1']) & (np.abs(w) < rv['W'] + .6); w0, w1 = rv['road']
+        c[m] = np.where((w > w0) & (w < w1), 1, 2)[m]
+    return c
 
 def bridges(R=2900., win=None):
     """点群の「橋」の点のかたまり → 床版の形・高さ・下の地面。全体を 1 度に作って $OUT/bridges.pkl に置く"""
@@ -447,7 +492,7 @@ def clip(w, bx):
     o = sg.LineString(w['P']); g = o.intersection(bx); R = []
     for l in (g.geoms if hasattr(g, 'geoms') else [g]):
         if l.is_empty or l.geom_type != 'LineString' or l.length < 1.: continue
-        n = max(2, int(math.ceil(l.length))); t = (np.arange(n) + .5) / n * l.length; q = [o.project(l.interpolate(v)) for v in t]; P = np.array(l.coords); P = P if o.project(sg.Point(P[-1])) > o.project(sg.Point(P[0])) else P[::-1]; q = np.sort(q); R.append(dict(w, P=P, s=l.length, t=t, zu=np.interp(q, w['t'], w['zu']), zl=np.interp(q, w['t'], w['zl'])))
+        n = max(2, int(math.ceil(l.length))); t = (np.arange(n) + .5) / n * l.length; q = [o.project(l.interpolate(v)) for v in t]; P = np.array(l.coords); P = P if o.project(sg.Point(P[-1])) > o.project(sg.Point(P[0])) else P[::-1]; q = np.sort(q); R.append(dict(w, P=P, s=l.length, t=t, zu=np.interp(q, w['t'], w['zu']), zl=np.interp(q, w['t'], w['zl']), **({'pt': np.interp(q, w['t'], w['pt'])} if 'pt' in w else {})))
     return R
 
 def meet(W, bs):
@@ -487,7 +532,7 @@ def open_up(W, C):
         g = s.difference(shapely.union_all(h))
         for p in (g.geoms if hasattr(g, 'geoms') else [g]):
             if p.length < 1.: continue
-            n = max(2, int(math.ceil(p.length))); t = (np.arange(n) + .5) / n * p.length; q = np.array([s.project(p.interpolate(v)) for v in t]); R.append(dict(w, P=np.array(p.coords), s=p.length, t=t, zu=np.interp(q, w['t'], w['zu']), zl=np.interp(q, w['t'], w['zl'])))
+            n = max(2, int(math.ceil(p.length))); t = (np.arange(n) + .5) / n * p.length; q = np.array([s.project(p.interpolate(v)) for v in t]); R.append(dict(w, P=np.array(p.coords), s=p.length, t=t, zu=np.interp(q, w['t'], w['zu']), zl=np.interp(q, w['t'], w['zl']), **({'pt': np.interp(q, w['t'], w['pt'])} if 'pt' in w else {})))
     return R
 
 def fit(W, X, Y, m=45):
@@ -504,7 +549,7 @@ def cell(a):
     """升目 1 つ分の壁を作って保存"""
     import buildings as BL
     X, Y = a; f = f'{CD}/{X}_{Y}.pkl'; t0 = time.time(); os.makedirs(CD, exist_ok=True); FP = BL._fp(); ft = [FP['p'][k].buffer(.4) for k in FP['tree'].query(sg.box(X - 40, Y - 40, X + 290, Y + 290))]; W = meet(fit([refine(w) for w in dedupe(walls(X, Y, ft)) if not handed(w)], X, Y), [b['poly'] for b in all_bridges() if b['clear'] >= .8 and b['poly'].intersects(sg.box(X - 40, Y - 40, X + 290, Y + 290))]); bx = sg.box(X - E0, Y - N0, X - E0 + 250, Y - N0 + 250); W = [q for w in W for q in clip(w, bx)]; bs = [b['poly'] for b in all_bridges() if b['poly'].intersects(sg.box(X, Y, X + 250, Y + 250))]
-    W = [w for w in W if not any(sg.LineString(w['P'] + O).within(b.buffer(-.8)) for b in bs)]; W += hand(X, Y); import pontneuf as PN, arches as AR; W = open_up(W, AR.cuts()); pickle.dump(dict(walls=W, rec=[r for w in W for r in record(w)] + PN.records().get((X, Y), []) + AR.records().get((X, Y), [])), open(f, 'wb')); return X, Y, len(W), round(sum(w['s'] for w in W)), 'm', round(time.time() - t0, 1), 's'
+    W = [w for w in W if not any(sg.LineString(w['P'] + O).within(b.buffer(-.8)) for b in bs)]; W += hand(X, Y); import saintpierre as SP; W = [w for w in W if not SP.dropped(w['P'])] + [q for w in SP.walls() for q in clip(w, bx)]; import pontneuf as PN, arches as AR; W = open_up(W, AR.cuts()); pickle.dump(dict(walls=W, rec=[r for w in W for r in record(w)] + PN.records().get((X, Y), []) + AR.records().get((X, Y), [])), open(f, 'wb')); return X, Y, len(W), round(sum(w['s'] for w in W)), 'm', round(time.time() - t0, 1), 's'
 
 _CC = {}
 def load(X, Y):
@@ -561,6 +606,7 @@ def shelves(x0, y0, x1, y1, wd=2.0):
     """壁の上の縁の床（地形の段差のすき間をふさぐ）: [(4 隅 (4,3))]"""
     R = []
     for w in near_walls(x0, y0, x1, y1, 0.):
+        if w.get('nog'): continue
         P = w['P']; l = np.r_[0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]; e = np.diff(P, axis=0); e /= np.maximum(np.hypot(*e.T), 1e-9)[:, None]; n = np.c_[-e[:, 1], e[:, 0]]
         for i in range(len(P) - 1):
             ln = l[i + 1] - l[i]; k = max(1, int(math.ceil(ln / 3.)))
@@ -605,6 +651,7 @@ def decks(bx):
         if b['clear'] < .8: continue
         g = local(b)
         if not g.intersects(sg.box(*bx)): continue
+        if b.get('special'): import pontneuf as PN; R += PN.strips(bx); continue
         import rivers as RV; dk, g = RV.deck(b, g.buffer(.25, join_style='mitre'), bx) if RV.of(b) else ([], g.buffer(.25, join_style='mitre')); R += dk                # 川の 3 本の橋は、測った断面で
         for V, I in grid_cut(g, bx, 6.25): R.append((np.c_[V, _bil(b, V[:, 0], V[:, 1]) + .015], I))
     return R
@@ -635,7 +682,7 @@ def style(b):
 def sides(bx):
     """橋の側面・欄干・底 → [(V (4,3), 横 m, 高さ m, 種類)], 落ちないための線 [(x0, y0, x1, y1, z)]。
     種類 100 コンクリート 101 石の胸壁 102 柵 103 鉄の桁 105 切り石 106 れんがの天井 107 抜き穴の中（奥ほど暗い）"""
-    import pontneuf as PN; import ruin as RU; import arches as AR; R = PN.solid(bx) + RU.faces(bx); GD = PN.guards(bx); X0 = sg.box(*bx); a_, g_ = AR.solid(bx); R += a_; GD += g_; import porches as PO; a_, g_ = PO.solid(bx); R += a_; GD += g_; import canopy as CN; a_, g_ = CN.solid(bx); R += a_; GD += g_; import rivers as RV; a_, g_ = RV.solid(bx); R += a_; GD += g_; import capitole as CAP; GD += CAP.guards(bx)
+    import pontneuf as PN; import ruin as RU; import arches as AR; R = PN.solid(bx) + RU.faces(bx); GD = PN.guards(bx); X0 = sg.box(*bx); a_, g_ = AR.solid(bx); R += a_; GD += g_; import porches as PO; a_, g_ = PO.solid(bx); R += a_; GD += g_; import canopy as CN; a_, g_ = CN.solid(bx); R += a_; GD += g_; import rivers as RV; a_, g_ = RV.solid(bx); R += a_; GD += g_; import capitole as CAP; GD += CAP.guards(bx); import saintpierre as SP; a_, g_ = SP.solid(bx); R += a_; GD += g_
     for b in all_bridges():
         if b['clear'] < 1.2 or b.get('special'): continue
         g = local(b); ar = AR.table(b); rv = RV.of(b)

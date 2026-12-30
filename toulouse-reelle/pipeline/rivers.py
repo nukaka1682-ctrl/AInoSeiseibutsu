@@ -14,11 +14,11 @@ def bars(r, g, b, t=1):
 
 # 床の断面 [(w, 中心線からの高さ)…]（同じ w が 2 つ続く所は段）、街灯 [t…]（LiDAR と市の街灯データが一致）
 T = {
-    'PONT SAINT-PIERRE': dict(a=(-486.8, 233.4), b=(-348.2, 485.2), t0=48., t1=286., W=6.55, prof=[(-6.6, .62), (-4.42, .59), (-4.42, -.09), (0, 0), (4.55, .06), (4.55, .77), (6.65, .81)],
+    'PONT SAINT-PIERRE': dict(a=(-486.8, 233.4), b=(-348.2, 485.2), t0=48., t1=286., W=6.55, road=(-4.42, 4.55), prof=[(-6.6, .62), (-4.42, .59), (-4.42, -.09), (0, 0), (4.55, .06), (4.55, .77), (6.65, .81)],
                               lamp=[48.0, 64.6, 78.6, 91.4, 105.4, 119.5, 133.5, 146.4, 160.4, 174.4, 188.5, 201.4, 215.3, 229.5, 243.6, 256.3, 270.4, 286.8]),
-    'PONT DES CATALANS': dict(a=(-947.8, 622.71), b=(-964.66, 384.07), t0=-30., t1=280., W=11.45, prof=[(-11.5, .17), (-10.9, .17), (-10.9, .02), (-9.62, .01), (-9.62, .13), (-9., .13), (-9., -.03), (-7.5, -.06), (-6.45, 0), (-6.45, -.155), (0, 0), (6.32, -.165), (6.32, -.02), (7., 0), (7.5, -.06), (8.88, -.04), (8.88, .12), (9.6, .12), (9.6, 0), (10.85, 0), (10.85, .18), (11.5, .18)],
+    'PONT DES CATALANS': dict(a=(-947.8, 622.71), b=(-964.66, 384.07), t0=-30., t1=280., W=11.45, road=(-6.45, 6.32), prof=[(-11.5, .17), (-10.9, .17), (-10.9, .02), (-9.62, .01), (-9.62, .13), (-9., .13), (-9., -.03), (-7.5, -.06), (-6.45, 0), (-6.45, -.155), (0, 0), (6.32, -.165), (6.32, -.02), (7., 0), (7.5, -.06), (8.88, -.04), (8.88, .12), (9.6, .12), (9.6, 0), (10.85, 0), (10.85, .18), (11.5, .18)],
                               lamp=[13.6, 33.1, 57.5, 78.8, 105.1, 130.3, 157., 180.7, 203.5, 222.2]),
-    'PONT SAINT-MICHEL': dict(a=(-399.88, -679.35), b=(-42.68, -728.75), t0=-30., t1=380., W=13.35, prof=[(-13.5, 0), (-12.5, -.03), (-9.6, -.04), (-9.6, -.21), (-6., -.16), (-6., 0), (2.95, 0), (2.95, -.14), (6.65, -.19), (6.65, -.03), (7.2, -.08), (10, -.07), (13.5, -.02)],
+    'PONT SAINT-MICHEL': dict(a=(-399.88, -679.35), b=(-42.68, -728.75), t0=-30., t1=380., W=13.35, road=(-9.6, 6.65), prof=[(-13.5, 0), (-12.5, -.03), (-9.6, -.04), (-9.6, -.21), (-6., -.16), (-6., 0), (2.95, 0), (2.95, -.14), (6.65, -.19), (6.65, -.03), (7.2, -.08), (10, -.07), (13.5, -.02)],
                               lamp=[82.6, 115.2, 147.9, 180.4, 213.1, 245.9, 278.3, 311., 343.6])}
 for q in T.values(): a, b = np.array(q['a']), np.array(q['b']); q['L'] = float(np.hypot(*(b - a))); q['o'] = a; q['d'] = (b - a) / q['L']; q['n'] = np.array([-q['d'][1], q['d'][0]]); q['prof'] = np.array(q['prof'], float)
 
@@ -29,7 +29,7 @@ def of(b):
     c = np.array(b['c']) - [E0, N0] - q['o']; t, w = c @ q['d'], c @ q['n']; return q if 0 < t < q['L'] and abs(w) < 8 else None
 def mine(q, p):
     """橋のふちの点 p を、ここで描くか"""
-    t = (np.asarray(p) - q['o']) @ q['d']; return q['t0'] < t < q['t1']
+    t = (np.asarray(p) - q['o']) @ q['d']; return -9. < t < q['L'] + 9. if q.get('lamp', [0])[0] == 48. else q['t0'] < t < q['t1']                 # サン＝ピエール橋は、たもとの高架もふくめて saintpierre.py が描く
 
 def line(q, b):
     """中心線の床の高さ → t の列, 高さ（6 m でならす）"""
@@ -38,12 +38,17 @@ def line(q, b):
         t = np.arange(0, q['L'] + .1, 2.); Z = np.stack([CV._bil(b, *(q['o'] + q['d'] * t[:, None] + q['n'] * w).T) for w in (-.7, 0., .7)]); z = np.nanmedian(Z, 0); ok = np.isfinite(z); z = np.interp(t, t[ok], z[ok]); q['z'] = t, np.convolve(np.pad(z, 3, mode='edge'), np.ones(7) / 7, 'valid')
     return q['z']
 
+def zt(q, b, x, y, cut=0.):
+    """床の面の高さ（原点から。cut より大きい歩道の段もふくむ）。x, y は L93"""
+    T_, Z = line(q, b); d = np.stack([np.asarray(x, float) - E0, np.asarray(y, float) - N0], -1) - q['o']; p = q['prof']; f = lambda v: np.where(np.abs(v) > cut, v, 0.); return np.interp(d @ q['d'], T_, Z) + f(np.interp(d @ q['n'], p[:, 0] + np.r_[0, np.diff(p[:, 0]) == 0] * 1e-6, p[:, 1]))
+
 def rect(q, t0, t1, w0, w1): return sg.Polygon([q['o'] + q['d'] * t + q['n'] * w for t, w in ((t0, w0), (t1, w0), (t1, w1), (t0, w1))])
 def deck(b, g, bx):
     """床の面を、測った断面で描く → ([(V, I)], 残りの床の形)。g = 橋の形（原点から）"""
     import civil as CV
     q = of(b)
     if q is None: return [], g
+    if q is T['PONT SAINT-PIERRE']: import saintpierre as SP; return SP.decks(bx), sg.Polygon()
     c = np.array(g.exterior.coords); t = (c - q['o']) @ q['d']; t0, t1 = max(q['t0'], t.min()), min(q['t1'], t.max()); P = q['prof']; R = []; T_, Z = line(q, b)
     for (w0, z0), (w1, z1) in zip(P[:-1], P[1:]):
         w0, w1 = max(w0, -q['W'] + .03), min(w1, q['W'] - .03)
@@ -74,8 +79,8 @@ def props(X, Y, o):
             for w in {14: (-6.55, 6.72), 15: (-9.32, 9.28), 13: (-1.35,)}[ty]:
                 p = q['o'] + q['d'] * t + q['n'] * w
                 if not (X - E0 <= p[0] < X - E0 + 250 and Y - N0 <= p[1] < Y - N0 + 250): continue
-                z = float(np.interp(t, T_, Z)); z += {14: 1.74 if w < 0 else 1.92, 15: .12, 13: 0.}[ty]; h = {14: 3.85, 15: 6.8, 13: 12.}[ty]; e = q['n'] if ty == 13 else q['d']
-                o['lamp'].append([round(float(p[0]) + E0, 2), round(float(p[1]) + N0, 2), round(z + H0, 2), h, round(.3 * float(e[0]), 2), round(.3 * float(e[1]), 2), ty, 0, {14: 6, 15: 1, 13: 7}[ty]])
+                import saintpierre as SP; z = SP.lampz(t, w) if ty == 14 else float(np.interp(t, T_, Z)) + {15: .12, 13: 0.}[ty]; h = {14: 3.85, 15: 6.8, 13: 12.}[ty]; e = q['n'] if ty == 13 else q['d']
+                o['lamp'].append([round(float(p[0]) + E0, 2), round(float(p[1]) + N0, 2), round(z + H0, 2), h, round(.3 * float(e[0]), 2), round(.3 * float(e[1]), 2), ty, 0, {14: 8, 15: 1, 13: 7}[ty]])
     return o
 
 class Kit:
@@ -127,12 +132,10 @@ class Kit:
 
 def pierre(s):
     """サン＝ピエール橋（1987）: 弓形の下弦をもつ、うす青緑の鉄のトラス。れんがの土台に、床より高い塔が 2 本ずつ。歩道は車道より 0.7 m 高く、柵が内と外にある"""
-    st, st2, tw, tw2, br, dk = code(150, 176, 174), code(120, 146, 146), code(170, 142, 112), code(150, 126, 100), code(140, 88, 66), code(168, 160, 138); rail = bars(84, 166, 148); PI = [85., 140., 195., 250.]; D = lambda t: np.interp(np.min([np.abs(t - p) for p in PI], axis=0), [0, 1.6, 3, 5, 8, 11, 14, 18, 22, 27.5, 37], [3.4, 3.3, 3.05, 2.65, 2.2, 1.9, 1.62, 1.32, 1.16, 1.08, 1.04]); zl = lambda t: s.zd(t) - D(t) - .16; t0, t1 = 48., 285.6; cc = code(160, 152, 136)
-    for w in (-6.55, 6.55): s.edge(t0, t1, w, -.42, .12, code(196, 188, 168), rail, 1., .1)
-    kerbs(s, t0, t1, cc); t = np.linspace(t0, t1, 61)
-    for a, b in zip(t[:-1], t[1:]):                                                                # 車道と歩道の間の柵
-        for w, o in ((-4.52, 1), (4.65, -1)): za, zb = s.zt(a, w), s.zt(b, w); s.quad((a, w, za + .03), (b, w, zb + .03), (b, w, zb + 1.02), (a, w, za + 1.02), (0, o, 0), rail, [a, b], [1., 0.])
-        for w in (-4.38, 4.5): p, q = s.P(a, w, s.zd(a)), s.P(b, w, s.zd(b)); m = (p + q) / 2; s.bx[0] <= m[0] < s.bx[2] and s.bx[1] <= m[1] < s.bx[3] and s.GD.append((p[0], p[1], q[0], q[1], float(m[2])))
+    import saintpierre as SP
+    st, st2, tw, tw2, br, dk = code(150, 176, 174), code(120, 146, 146), code(170, 142, 112), code(150, 126, 100), code(140, 88, 66), code(168, 160, 138); s.zd = SP.zc; PI = [85., 140., 195., 250.]; D = lambda t: np.interp(np.min([np.abs(t - p) for p in PI], axis=0), [0, 1.6, 3, 5, 8, 11, 14, 18, 22, 27.5, 37], [3.4, 3.3, 3.05, 2.65, 2.2, 1.9, 1.62, 1.32, 1.16, 1.08, 1.04]); zl = lambda t: s.zd(t) - D(t) - .16; t0, t1 = 48., 285.6
+    for a, b in zip(np.linspace(t0, t1, 61)[:-1], np.linspace(t0, t1, 61)[1:]):                       # 床のふちの帯（柵・縁石・街灯の台は saintpierre.py）
+        for w, h in ((-6.63, .61), (6.80, .82)): za, zb = s.zd(a) + h, s.zd(b) + h; s.quad((a, w, za - .42), (b, w, zb - .42), (b, w, zb + .02), (a, w, za + .02), (0, np.sign(w), 0), code(196, 188, 168), [a, b])
     n = 70; t = np.linspace(t0 + .3, t1 - .3, n + 1); up = lambda t, w: s.zt(t, 6. * np.sign(w)) - .42
     for a, b in zip(t[:-1], t[1:]):
         m = (a + b) / 2; s.box(a, b, -5.76, 5.76, (s.zd(a) - .42, s.zd(b) - .42), (s.zd(a), s.zd(b)), dk, 'z')
@@ -141,8 +144,6 @@ def pierre(s):
             for p, q in ((a, m), (b, m)): s.bar(p, zl(p) + .1, q, up(q, w0) - .3, w0 + .08, w1 - .08, .26, st)
         for o in (-1, 1): v0, v1 = sorted((o * 6.2, o * 6.5)); s.box(a, b, v0, v1, (up(a, o) + .02, up(b, o) + .02), (0, 0), dk, 'z')
     for i in range(0, n, 2): s.box(t[i] - .14, t[i] + .14, -5.8, 5.8, s.zd(t[i]) - 1.05, s.zd(t[i]) - .42, st2, 'tTz')
-    for v in s.q['lamp'][:-1]:                                                                     # 街灯の台: らんかんの間の、青緑の箱
-        for w in (-6.62, 6.75): z = s.zt(v, w * .98); s.box(v - .46, v + .46, w - .26, w + .26, z - .95, z + 1.02, code(112, 158, 148), 'tTwW'); s.box(v - .52, v + .52, w - .32, w + .32, z + 1.02, z + 1.13, code(140, 180, 170), 'tTwWzZ')
     for p in PI:
         hi = 17.3 if 100 < p < 230 else 16.25; sh = float(s.zd(p)) - 3.4
         f = lambda a, w, tip: [(p - a, -w), (p, -w - tip), (p + a, -w), (p + a, w), (p, w + tip), (p - a, w)]
@@ -153,7 +154,7 @@ def pierre(s):
             for v in (-1, 1): s.quad((p + v * .42, o * 8.66, 7.6), (p + v * .30, o * 8.66, 7.6), (p + v * .30, o * 8.66, sh - .3), (p + v * .42, o * 8.66, sh - .3), (0, o, 0), tw2)
             c = [(p - 1.1, o * 6.62), (p + 1.1, o * 6.62), (p + 1.1, o * 8.12), (p - 1.1, o * 8.12)]; s.prism(c, sh, c, hi, tw, tw2)
         for a in (-1, 1): s.quad((p + a * 1.7, -6.3, 5.6), (p + a * 1.7, 6.3, 5.6), (p + a * .2, 6.3, 6.5), (p + a * .2, -6.3, 6.5), (a, 0, .6), tw2)
-    for t_, a in ((t0, 1), (t1, -1)): s.quad((t_, -6.5, 1.5), (t_, 6.5, 1.5), (t_, 6.5, s.zd(t_) + .3), (t_, -6.5, s.zd(t_) + .3), (a, 0, 0), code(160, 104, 78))
+    for t_, a in ((t0, 1), (t1, -1)): s.quad((t_, -6.5, 1.5), (t_, 6.5, 1.5), (t_, 6.5, s.zd(t_) - .1), (t_, -6.5, s.zd(t_) - .1), (a, 0, 0), code(160, 104, 78))
 
 def catalans(s):
     """カタラン橋（ポール・セジュルネ、1908）: 間をあけて並ぶ 2 列の石のアーチ 5 連。橋脚の上に、貝の形の抜き穴。床は張り出しのうで木で受ける"""

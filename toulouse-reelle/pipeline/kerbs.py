@@ -238,7 +238,7 @@ def current(X, Y):
     o = [snap(G, q) for q in k_]; J = [(1, q) for q in o if np.hypot(*np.diff(q[:, :2], axis=0).T).sum() > 1.5]
     if N:
         import facades as F, pack as PK
-        g_ = F.fill_nan(ras_window('gnd', X - 8, Y - 8, X + 258, Y + 258)).astype(np.float32); g_ = PK.smooth_ground(g_, np.zeros(g_.shape, bool)); A = np.concatenate([q[:, :2] for q in bad]) if bad else np.full((1, 2), 1e9); BT = cKDTree(A)
+        g_ = F.fill_nan(ras_window('top', X - 8, Y - 8, X + 258, Y + 258)).astype(np.float32); g_ = PK.smooth_ground(g_, np.zeros(g_.shape, bool)); A = np.concatenate([q[:, :2] for q in bad]) if bad else np.full((1, 2), 1e9); BT = cKDTree(A)
         EL = np.array([np.r_[v[i, :2], (v[i, :2] - v[k, :2]) / max(np.hypot(*(v[i, :2] - v[k, :2])), 1e-6)] for v in o for i, k in ((0, min(3, len(v) - 1)), (-1, max(-4, -len(v))))]).reshape(-1, 4)
         for n_, q in enumerate(N):                                                              # 点群の縁石の端が 2.6 m 以内の、同じ向きの所にあれば、そこまでのばす
             for i, k in ((0, min(4, len(q) - 1)), (-1, max(-5, -len(q)))):
@@ -285,7 +285,7 @@ def bridge(X, Y, dbg=None):
     O.sort(key=lambda o: o[0]); ua, ub, R = set(), set(), []
     if O:
         import facades as F, props as PRP
-        C = cv2.imread(f, -1); n = C.shape[0]; r = 250 / n; g_ = F.fill_nan(ras_window('gnd', X - 20, Y - 20, X + 270, Y + 270)).astype(np.float32); RD = PRP.roads(); RD = RD[(abs(RD[:, 0] - X - 125) < 165) & (abs(RD[:, 1] - Y - 125) < 165)]; RT = cKDTree(RD[:, :2]) if len(RD) else None; G = Pic(X, Y)
+        C = cv2.imread(f, -1); n = C.shape[0]; r = 250 / n; g_ = F.fill_nan(ras_window('top', X - 20, Y - 20, X + 270, Y + 270)).astype(np.float32); RD = PRP.roads(); RD = RD[(abs(RD[:, 0] - X - 125) < 165) & (abs(RD[:, 1] - Y - 125) < 165)]; RT = cKDTree(RD[:, :2]) if len(RD) else None; G = Pic(X, Y)
         gz = lambda p: cv2.remap(g_, ((p[:, 0] + E0 - X + 20) / .5 - .5).astype(np.float32), ((Y + 270 - N0 - p[:, 1]) / .5 - .5).astype(np.float32), cv2.INTER_LINEAR).ravel() - H0
     if O: D_ = [np.c_[(lambda d, q: (lambda w: (np.interp(w, d, q[:, 0]), np.interp(w, d, q[:, 1])))(np.arange(0, d[-1] + .1, .2)))(np.r_[0, np.cumsum(np.hypot(*np.diff(q[:, :2], axis=0).T))], q)] for q in Q]; DT = cKDTree(np.concatenate(D_)); DI = np.concatenate([np.full(len(a), i) for i, a in enumerate(D_)]); NEW = []
     for _, g, c, b, k, k2, u, v in O:

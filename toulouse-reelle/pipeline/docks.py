@@ -71,7 +71,7 @@ def merge(O):
 def shots(x, y, R=24., nmax=12):
     """駅のまわりの写真（2024 年 8 月から: 今の柱になってから）を、近い順に、同じ日・同じ所を重ねずに選んで読む → ([(番号, 絵…)], 地面の高さ gz(x, y))"""
     P = F.poses(); D = PL.panos(); d = np.hypot(P['C'][:, 0] - x, P['C'][:, 1] - y); q = [i for i in np.nonzero(P['use'] & (d < R))[0] if str(D['M'][D['idx'][P['ids'][i]]]['t'])[:7] >= '2024-08']; S = []
-    x0, x1, y0, y1 = int(x + E0 - R) // 2 * 2 - 20, int(x + E0 + R) // 2 * 2 + 20, int(y + N0 - R) // 2 * 2 - 20, int(y + N0 + R) // 2 * 2 + 20; g_ = cv2.blur(F.fill_nan(ras_window('gnd', x0, y0, x1, y1)).astype(np.float32), (3, 3)); h, w = g_.shape
+    x0, x1, y0, y1 = int(x + E0 - R) // 2 * 2 - 20, int(x + E0 + R) // 2 * 2 + 20, int(y + N0 - R) // 2 * 2 - 20, int(y + N0 + R) // 2 * 2 + 20; g_ = cv2.blur(F.fill_nan(ras_window('top', x0, y0, x1, y1)).astype(np.float32), (3, 3)); h, w = g_.shape
     gz = lambda a, b: float(g_[min(max(int((y1 - N0 - b) / .5), 0), h - 1), min(max(int((a + E0 - x0) / .5), 0), w - 1)]) - H0
     for i in sorted(q, key=lambda i: d[i]):
         m = D['M'][D['idx'][P['ids'][i]]]; day = str(m['t'])[:10]
@@ -267,7 +267,7 @@ def apply(X, Y, J):
     import totems as TT, zlib; T = table(); S = [(x, y, k) for x, y, k in TT.stations() if X - 45 < x + E0 < X + 295 and Y - 45 < y + N0 < Y + 295]
     if not S: return J
     from scipy.ndimage import map_coordinates
-    g = F.fill_nan(ras_window('gnd', X - 10, Y - 10, X + 260, Y + 260)).astype(np.float32); gz = lambda x, y: float(map_coordinates(g, [[(Y + 260 - y) / .5 - .5], [(x - X + 10) / .5 - .5]], order=1, mode='nearest')[0]); hs = lambda *a: zlib.crc32(repr(a).encode()) / 2 ** 32
+    g = F.fill_nan(ras_window('top', X - 10, Y - 10, X + 260, Y + 260)).astype(np.float32); gz = lambda x, y: float(map_coordinates(g, [[(Y + 260 - y) / .5 - .5], [(x - X + 10) / .5 - .5]], order=1, mode='nearest')[0]); hs = lambda *a: zlib.crc32(repr(a).encode()) / 2 ** 32
     P = np.array([q[:2] for q in S]) + (E0, N0); I = []; new = []; seen = {q[5]: q for q in TT.table() if q[3]}; tot = {}
     for q in J.get('item', []):
         if q[0] not in ('dock', 'velib', 'vtot'): I.append(q); continue

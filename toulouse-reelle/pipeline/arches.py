@@ -21,8 +21,8 @@ T = [
         dict(line=(112.1, -134.7, 85.1, -139.03), top=1.0, z0=4.6, hole=[par(.8, 10.5, .0397, 2.5, .15, 7.8, 4.6), par(22.1, 10.0, .079, 2, 14.4, 27.0, 4.6)])],
         link=[(0, 0, 1, 1), (0, 1, 1, 0)], pier=[((99.5, -144.2), (105.5, -143.2), (102.3, -147.9), 10.7, 4.6), ((104.1, -136.), (98.0, -136.95), (100.4, -132.9), 10.4, 4.6)]),
     dict(n='R DU PONT SAINT-PIERRE', at=(-483, 241), kind=106, face=[
-        dict(line=(-480.9, 232.9, -460.6, 275.6), top=1.15, z0=3.6, hole=[seg(5.0, 8.9, 4.3, 7.2, 3.6)]),
-        dict(line=(-467.6, 283., -492.6, 236.6), top=1.15, z0=3.6, hole=[seg(46.2, 9.0, 4.3, 7.3, 3.6)])], link=[(0, 0, 1, 0)], cut=[(-484.5, 231.2, -473., 245.)]),
+        dict(line=(-481.18, 230.30, -458.03, 272.35), top=.15, sp=1, z0=3.6, hole=[seg(7.4, 8.9, 4.3, 7.2, 3.6)]),
+        dict(line=(-469.0, 279.42, -492.49, 236.53), top=.15, sp=1, z0=3.6, hole=[seg(42.4, 9.0, 4.3, 7.3, 3.6)])], link=[(0, 0, 1, 0)], cut=[(-484.5, 231.2, -473., 245.)]),
     dict(n='PONT SAINT-MICHEL', at=(141, -754), kind=100, face=[
         dict(line=(106.6, -762.85, 141.6, -767.05), top=.1, z0=5.6, rail=1, hole=[seg(26.0, 11.7, 8.1, 10.05, 5.6)]),
         dict(line=(159.4, -741.95, 109.4, -735.8), top=.1, z0=5.6, rail=1, hole=[seg(8.7, 11.3, 6.5, 10., 5.6)])], link=[(0, 0, 1, 0)]),
@@ -74,7 +74,9 @@ def P3(f, q, o=0.): q = np.asarray(q, float); return np.c_[f['a'] + q[:, :1] * f
 
 def tops(f):
     """壁の上の端の折れ線 (t, z)"""
-    t = np.linspace(0, f['len'], max(2, int(math.ceil(f['len'] / 3.)) + 1)); return np.array([[u, deck(*(f['a'] + u * f['d'] - f['n'] * .6)) + f['top']] for u in t])
+    t = np.linspace(0, f['len'], max(2, int(math.ceil(f['len'] / 3.)) + 1))
+    if f.get('sp'): import saintpierre as SP; return np.c_[t, SP.zc(SP.tw(*(f['a'][:, None] + f['d'][:, None] * t))[0]) + f['top']]
+    return np.array([[u, deck(*(f['a'] + u * f['d'] - f['n'] * .6)) + f['top']] for u in t])
 
 def records():
     """建物と同じ形の記録 {(X, Y): [記録]}"""

@@ -7,7 +7,7 @@ for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 from common import *
-GD = OUT + '/garde'; BZ = np.arange(-.3, 1.71, .05)
+GD = OUT + '/garde' + os.environ.get('CIV', 'civ')[3:]; BZ = np.arange(-.3, 1.71, .05)
 
 def measure(X, Y):
     """升の擁壁ごとの (番号, 壁, 0.5 m ごとの位置, 高さ 5 cm ごとの点の数 (n, 40), 1.55 m より上の点の数)"""
@@ -18,6 +18,7 @@ def measure(X, Y):
     A = MU.cloud(X, Y, 3.); x, y, z = A[:, 0] - E0, A[:, 1] - N0, A[:, 2] - H0; T = cKDTree(np.c_[x, y]) if len(x) else None; R = []
     if T is None: return []
     for i, w in enumerate(W):
+        if w.get('nog'): continue
         P = np.asarray(w['P'], float); L = np.r_[0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]; n = int(L[-1] / .5)
         if n < 4: continue
         s = (np.arange(n) + .5) / n * L[-1]; at = lambda v: np.c_[np.interp(v, L, P[:, 0]), np.interp(v, L, P[:, 1])]; Q = at(s); e = at(np.minimum(s + .1, L[-1])) - at(np.maximum(s - .1, 0)); e /= np.maximum(np.hypot(*e.T), 1e-9)[:, None]; zu, zl = CV.prof(w, s); N = np.zeros((n, len(BZ) - 1)); up = np.zeros(n); gd = np.zeros(n)
@@ -99,6 +100,7 @@ def plan(X, Y):
     import civil as CV
     W = CV.load(X, Y)['walls']; f = f'{GD}/{X}_{Y}.json'; R = []; done = set()
     for i, w in enumerate(W):
+        if w.get('nog'): continue
         P = np.asarray(w['P'], float); L = float(np.hypot(*np.diff(P, axis=0).T).sum()); m = along(w, np.array([L / 2]))[0][0]
         for x, y, r, lo, hi, st, col, wc in LOOK:
             if math.hypot(m[0] - x, m[1] - y) < r: R.append((w, 0., L, lo, hi, st, col, wc, w['ph'] or 0)); done.add(i); break
@@ -113,7 +115,7 @@ def plan(X, Y):
 
 def ensure(X, Y):
     """まだ測っていなければ、ここで測る（6〜10 秒）"""
-    f, c = f'{GD}/{X}_{Y}.json', f'{OUT}/civ/{X}_{Y}.pkl'
+    f, c = f'{GD}/{X}_{Y}.json', OUT + '/' + os.environ.get('CIV', 'civ') + f'/{X}_{Y}.pkl'
     if not os.path.exists(f) or os.path.exists(c) and os.path.getmtime(f) < os.path.getmtime(c): job((X, Y))
 
 def trim(X, Y, B, W):

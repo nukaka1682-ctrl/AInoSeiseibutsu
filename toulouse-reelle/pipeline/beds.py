@@ -26,7 +26,7 @@ def votes3(X, Y, V, zg, skip):
 
 def setup(X, Y):
     import charts as CH, ghosts as GH, votes
-    B = CH.load_cells(X, Y, fen=False); V = votes.Votes(X, Y, GH._tab(B, set()), m=15, n=30); g = ras_window('gnd', X, Y, X + 250, Y + 250) - H0; n = g.shape[0]; bl = np.zeros((n, n), np.uint8)
+    B = CH.load_cells(X, Y, fen=False); V = votes.Votes(X, Y, GH._tab(B, set()), m=15, n=30); g = ras_window('top', X, Y, X + 250, Y + 250) - H0; n = g.shape[0]; bl = np.zeros((n, n), np.uint8)
     for b in B:
         p = b['poly']; p = shapely.from_wkb(p) if isinstance(p, bytes) else p
         for q in getattr(p, 'geoms', [p]):

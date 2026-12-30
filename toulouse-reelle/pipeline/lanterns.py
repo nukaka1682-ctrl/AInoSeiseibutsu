@@ -42,7 +42,7 @@ def cell(X, Y, dbg=None):
     import props as PP, poles as PO
     B = FR.charts_of(X, Y)[0]; V = votes.Votes(X, Y, B); K = PP.lamps(); K = K[(abs(K[:, 0] - X - 125) < 129) & (abs(K[:, 1] - Y - 125) < 129)]
     if not V.on or not len(K): return []
-    mt = PO.match(K - [E0, N0], PO.load(X, Y)); T = K[mt < 0] - [E0, N0]; mg = 12; GR = F.fill_nan(ras_window('gnd', X - mg, Y - mg, X + 250 + mg, Y + 250 + mg)); U = shapely.STRtree([shapely.transform(shapely.make_valid(shapely.Polygon(p)), lambda q: q - [E0, N0]) for p in PO.foot(X, Y)])
+    mt = PO.match(K - [E0, N0], PO.load(X, Y)); T = K[mt < 0] - [E0, N0]; mg = 12; GR = F.fill_nan(ras_window('top', X - mg, Y - mg, X + 250 + mg, Y + 250 + mg)); U = shapely.STRtree([shapely.transform(shapely.make_valid(shapely.Polygon(p)), lambda q: q - [E0, N0]) for p in PO.foot(X, Y)])
     G = lambda x, y: float(GR[int(np.clip((Y + 250 + mg - y - N0) / .5, 0, GR.shape[0] - 1)), int(np.clip((x + E0 - X + mg) / .5, 0, GR.shape[1] - 1))]) - H0; RY = []; seen = []; im_ = {}
     for t, (x, y) in enumerate(T):
         w = U.query_nearest(shapely.Point(x, y), return_distance=True)[1]; w = float(w[0]) if len(w) else 99.

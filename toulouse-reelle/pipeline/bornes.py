@@ -70,7 +70,7 @@ def cell(X, Y):
     import facades_run as FR, pack as PK
     B = FR.charts_of(X, Y)[0]; V = votes.Votes(X, Y, B, m=11, n=4)
     if not V.on: return []
-    n = int((250 + 2 * MG) / ST) + 1; x0, y0 = X - E0 - MG, Y - N0 - MG; g = F.fill_nan(ras_window('gnd', X - MG, Y - MG, X + 250 + MG, Y + 250 + MG)).astype(np.float32); gx = ((np.arange(n) * ST) / .5 - .5).astype(np.float32); gy = ((250 + 2 * MG - np.arange(n) * ST) / .5 - .5).astype(np.float32); Z = cv2.remap(g, np.broadcast_to(gx, (n, n)).copy(), np.broadcast_to(gy[:, None], (n, n)).copy(), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE) - H0
+    n = int((250 + 2 * MG) / ST) + 1; x0, y0 = X - E0 - MG, Y - N0 - MG; g = F.fill_nan(ras_window('top', X - MG, Y - MG, X + 250 + MG, Y + 250 + MG)).astype(np.float32); gx = ((np.arange(n) * ST) / .5 - .5).astype(np.float32); gy = ((250 + 2 * MG - np.arange(n) * ST) / .5 - .5).astype(np.float32); Z = cv2.remap(g, np.broadcast_to(gx, (n, n)).copy(), np.broadcast_to(gy[:, None], (n, n)).copy(), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE) - H0
     fm = PK.foot_mask(X - MG, Y - MG, X + 250 + MG, Y + 250 + MG, .25, B)[::-1]; dw = cv2.distanceTransform((fm == 0).astype(np.uint8), cv2.DIST_L2, 5) * .25; ok = (cv2.resize(dw, (n, n), interpolation=cv2.INTER_LINEAR) > .3).astype(np.uint8); A = np.zeros((5, n, n), np.float32); DK = np.ones((3, 3), np.uint8); keep = {}
     for j in range(len(V.C)):
         c = V.C[j]
@@ -137,7 +137,9 @@ def cands(X, Y):
     from scipy.spatial import cKDTree
     A = [q for q in cell(X, Y) if q[3] >= .32]; p = f'{OUT}/post/{X}_{Y}.json'; B = [[q['x'], q['y'], q['z'], q['s'], .08, q['n']] for q in (json.load(open(p)) if os.path.exists(p) else []) if q['s'] >= .42 and .5 <= q['h'] <= 1.5]
     if A and B: d, i = cKDTree([b[:2] for b in B]).query([a[:2] for a in A]); A = [a for a, e, k in zip(A, d, i) if e > .22 or a[3] > B[k][3] + .1]; d, _ = cKDTree([a[:2] for a in A] or [(1e9, 1e9)]).query([b[:2] for b in B]); B = [b for b, e in zip(B, d) if e > .22]
-    return A + B
+    A += B
+    if A: import civil; k = civil.rim([q[0] + E0 for q in A], [q[1] + N0 for q in A]); A = [q for q, u in zip(A, k) if not u]                                     # 橋の手すりの子柱
+    return A
 
 def run(a):
     X, Y = a; p = f'{OUT}/borne/{X}_{Y}.json'

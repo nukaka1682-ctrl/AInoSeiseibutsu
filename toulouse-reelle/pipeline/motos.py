@@ -28,7 +28,7 @@ def apply(X, Y, J, say=None):
                 d = np.r_[0, np.cumsum(np.hypot(*np.diff(q[:, :2], axis=0).T))]; s = np.arange(0, d[-1], .25)
                 if len(s) > 4: p = np.c_[np.interp(s, d, q[:, 0]), np.interp(s, d, q[:, 1])] + (E0, N0); e = np.gradient(p, axis=0); kp.append(p); kd.append(e / np.maximum(np.hypot(*e.T), 1e-9)[:, None])
             if not kp: break
-            kp, kd = np.concatenate(kp), np.concatenate(kd); kt = cKDTree(kp); C = KB.classes(X, Y); r_ = 250 / C.shape[0]; g = F.fill_nan(ras_window('gnd', X - 10, Y - 10, X + 260, Y + 260)).astype(np.float32); road = lambda p: C[int(np.clip((Y + 250 - p[1]) / r_, 0, C.shape[0] - 1)), int(np.clip((p[0] - X) / r_, 0, C.shape[1] - 1))] == 1; gz = lambda p: float(map_coordinates(g, [[(Y + 260 - p[1]) / .5 - .5], [(p[0] - X + 10) / .5 - .5]], order=1, mode='nearest')[0])
+            kp, kd = np.concatenate(kp), np.concatenate(kd); kt = cKDTree(kp); C = KB.classes(X, Y); r_ = 250 / C.shape[0]; g = F.fill_nan(ras_window('top', X - 10, Y - 10, X + 260, Y + 260)).astype(np.float32); road = lambda p: C[int(np.clip((Y + 250 - p[1]) / r_, 0, C.shape[0] - 1)), int(np.clip((p[0] - X) / r_, 0, C.shape[1] - 1))] == 1; gz = lambda p: float(map_coordinates(g, [[(Y + 260 - p[1]) / .5 - .5], [(p[0] - X + 10) / .5 - .5]], order=1, mode='nearest')[0])
         d, i = kt.query((x, y))
         if d > 7: say and say((x, y, n, '縁石が遠い', round(d, 1))); continue
         K0, e = kp[i], kd[i]; v = np.array([-e[1], e[0]]); f = [np.mean([road(K0 + s * v * w) for w in (.8, 1.3, 1.8)]) for s in (1, -1)]; v = v if f[0] >= f[1] else -v; L = max(2, min(int(n * .75 + .5), 9)); c = 0

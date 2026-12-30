@@ -78,6 +78,7 @@ class Scene:
         g = fill_nan(ras_window('gnd', x0, y0, x1, y1)[::st, ::st]); n, k = g.shape; s.g = g - H0; s.x0, s.y1, s.k = x0 - E0, y1 - N0, st * .5
         xs = s.x0 + .25 + np.arange(k) * s.k; ys = s.y1 - .25 - np.arange(n) * s.k; XX, YY = np.meshgrid(xs, ys); s.g = civil.shape_ground(XX, YY, s.g.astype(np.float32), cut=1.2)[0]; V = np.stack([XX, YY, s.g], -1).astype(np.float32)
         a, b, c, d = V[:-1, :-1], V[:-1, 1:], V[1:, :-1], V[1:, 1:]; T += [np.stack([a, c, b], -2).reshape(-1, 3, 3), np.stack([b, c, d], -2).reshape(-1, 3, 3)]
+        import saintpierre as SP; T += SP.screen(x0 - E0, y0 - N0, x1 - E0, y1 - N0)
         s.tri = np.concatenate(T).astype(np.float32); s.sc = rtcs.EmbreeScene(); s.mesh = TriangleMesh(s.sc, s.tri)
     def ground(s, x, y):
         u = np.clip((x - s.x0 - .25) / s.k, 0, s.g.shape[1] - 1.01); v = np.clip((s.y1 - .25 - y) / s.k, 0, s.g.shape[0] - 1.01); i, j = v.astype(int), u.astype(int); a, b = v - i, u - j; g = s.g
@@ -308,6 +309,11 @@ def depth(c, V, w, h, z1, near=5):
     return float(d)
 
 HOOK = None                                                                                 # 調べもの用: 位置合わせの結果を受け取る関数（tools/shiftstat.py）
+CLP = float(os.environ.get('CLP', 1.6))
+def burnt(lo):
+    """白とび（明るすぎて色が消えた所）の度合い 0..1。赤だけが振り切れても色みが変わるので、弱く数える"""
+    a = np.sort(lo, -1); return cv2.GaussianBlur(.35 * (a[..., 2] >= 252).astype(np.float32) + .65 * (a[..., 1] >= 247).astype(np.float32), (0, 0), .45 * DL)
+
 def plan(c, scene, img, D=48, dbg=None):
     """小さい写真だけで、どの写真のどこを使うかを決める。戻り値は render に渡す dict（使える写真がなければ None）"""
     P = poses(); L, z0, z1 = c['len'], c['z0'], c['z1']; w, h = max(6, int(round(L * DL))), max(6, int(round((z1 - z0) * DL))); V = []; rz = lambda a: cv2.resize(a.astype(np.float32)[::-1], (w, h), interpolation=cv2.INTER_LINEAR)
@@ -368,6 +374,7 @@ def plan(c, scene, img, D=48, dbg=None):
     lum = [float(np.median(v['y'][v['m']])) if v['m'].any() else 0 for v in V]; U = np.zeros((n, h, w), np.float32)
     for k, v in enumerate(V):
         al = 0. if k == 0 or v['nm'] >= 6 else (.25 if v['nm'] >= 3 else (.45 if v['H'] is not None else .9)); U[k] = 1.3 * (1 - v['q']) + .9 * np.clip(.7 - sup[k], 0, 1) + 2.4 * np.clip(v['b1'], 0, 1) + 5. * (1 - v['m0']) + .9 * v['hz'] + al + .5 * max(0., 60 - lum[k]) / 60 + .3 * max(0., lum[k] - 190) / 60
+        v['cl'] = burnt(v['lo']); U[k] += CLP * v['cl']
     kr = int(np.argmin((U * need).reshape(n, -1).sum(1))); acc = V[kr]['lo'].astype(np.float32); accm = V[kr]['m'].astype(np.float32); Gf = {kr: np.zeros((h, w, 3), np.float32)}; F = [None] * n; F[kr] = np.log(acc + 8); s1 = 2.0 * DL
     for k in sorted(range(n), key=lambda k: float((U[k] * need).sum())):
         if k == kr: continue

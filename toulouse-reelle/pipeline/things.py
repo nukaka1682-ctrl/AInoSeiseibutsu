@@ -104,7 +104,7 @@ def nms_(r):
 TH = []                                                                                      # spots の行ごとの小さな絵
 def spots(X, Y, m=14):
     """この升目とまわり m m の検出を、地面の上の位置に直す → 配列 [組, x, y, z, 高さ, 幅, 点数, 言葉, 距離, 写真の番号, 日付の番号, ほかの言葉の点数]"""
-    g = F.fill_nan(ras_window('gnd', X - 40, Y - 40, X + 290, Y + 290)); G = lambda x, y: g[np.clip(((Y + 290 - y - N0) / .5).astype(int), 0, g.shape[0] - 1), np.clip(((x + E0 - X + 40) / .5).astype(int), 0, g.shape[1] - 1)] - H0; R = []; ids = []; days = []; TH.clear()
+    g = F.fill_nan(ras_window('top', X - 40, Y - 40, X + 290, Y + 290)); G = lambda x, y: g[np.clip(((Y + 290 - y - N0) / .5).astype(int), 0, g.shape[0] - 1), np.clip(((x + E0 - X + 40) / .5).astype(int), 0, g.shape[1] - 1)] - H0; R = []; ids = []; days = []; TH.clear()
     for a in (-250, 0, 250):
         for b in (-250, 0, 250):
             for o in rawf(X + a, Y + b):

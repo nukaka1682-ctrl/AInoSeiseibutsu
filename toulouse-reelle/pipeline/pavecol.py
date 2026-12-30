@@ -69,8 +69,11 @@ def mosaic(X, Y, f, h, d, v0=0):
     return O
 
 CH, BR = 1.4, 1.25                                                                           # 仕上げ（pack.grade）が色みと明るさの差を広げる倍率
-PR = {0: (-.034, -.007, .041), 1: (-.045, -.004, .049), 2: (-.030, -.007, .037), 3: (-.030, 0., .030), 4: (-.020, -.004, .024)}   # 写真のない所の歩道: 車道との色みの差（種類ごと）
-PB = {0: .05, 1: .0, 2: .02, 3: .0, 4: .06}
+# 写真のない所の歩道の、車道との差（種類ごと）。航空写真から来た色みの差 x と明るさの差 y から当てる: 色み = A + B·x、明るさ = P + Q·y（224 升で測った関係）
+PR = {0: (-.013, 0., .013), 1: (-.024, -.003, .027), 2: (-.002, 0., .002), 3: (-.021, -.001, .022), 4: (-.034, -.003, .037)}
+PX = {0: 1.25, 1: .3, 2: .1, 3: .3, 4: .3}
+PB = {0: (-.045, .55), 1: (-.03, .5), 2: (-.06, .8), 3: (-.04, .3), 4: (-.03, .5)}
+G0 = np.float32([-.086, .019, .065])                                                         # 仕上げた地面のアスファルトの色み（まわりにアスファルトがない所で使う）
 PV = {1: (-.031, -.002, .035), 2: (-.015, 0., .015), 3: (-.011, 0., .013)}                     # 車道が石だたみの所: 日なたのアスファルトとの差（撮影車の写真の中央値）
 SC = (70, 24, 8, 2.4, .8)                                                                    # ひろげる幅（0.5 m のます）
 
@@ -96,27 +99,29 @@ def spread(v, w, scales, est, l0):
     return est
 
 def street(out, cl, W):
-    """写真に写った道とつながっている、建物の外の舗装（中庭などは入れない）と、証拠までの近さ（1 → .45）"""
+    """写真に写った道とつながっている、建物の外の舗装（中庭などは入れない）と、証拠までの近さ（1 → .6）"""
     a = (out & ((cl == 1) | (cl == 2))).astype(np.uint8); k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)); e = cv2.erode(a, k); n, lb, st, _ = cv2.connectedComponentsWithStats(e, connectivity=8); m = np.bincount(lb.ravel(), (cv2.dilate(W, k)).ravel(), n); ok = m > 25; ok[0] = False
-    g = cv2.dilate(ok[lb].astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))) * a; d = cv2.distanceTransform((W < .03).astype(np.uint8), cv2.DIST_L2, 5) * R_; return g > 0, .45 + .55 * np.exp(-(d / 22) ** 2)
+    g = cv2.dilate(ok[lb].astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))) * a; d = cv2.distanceTransform((W < .03).astype(np.uint8), cv2.DIST_L2, 5) * R_; return g > 0, .6 + .4 * np.exp(-(d / 22) ** 2)
 
-def shift(X, Y, h=80, dbg=None):
+def shift(X, Y, h=80, dbg=None, drop=None):
     """仕上げた後の地面に足す量（対数、500 × 500 × 3。行 0 = 北）。写真で見える道の歩道（種類 2）だけ。
     写真の差 − ゲームの差、を写っている所で測り、同じ種類の舗装の中で広げる（写っていない所でも、地面の絵にある小さなちがいは残る）"""
     L = mosaic(X, Y, low, h, 0, 0.); M = mosaic(X, Y, seen, h, 0, 0.)
     if L is None or M is None: return None
     g, cl, kd, out = L[..., :3], L[..., 3], L[..., 4], L[..., 5] > 0; y = g.mean(-1); C = g - y[..., None]; D = np.zeros_like(g); bl = lambda a, s: cv2.GaussianBlur(a.astype(np.float32), (0, 0), s); W = M[..., 4] * out
+    if drop is not None: W = W * ~drop
     # 車道の明るさ（ゲームの地面）と色み（舗装の種類ごと）
     r = (cl == 1) & out; r_ = r.astype(np.float32); b = float(np.median(y[r])) if r.sum() > 400 else float(np.median(y[(cl == 2) & out]) - .1 if ((cl == 2) & out).any() else 4.6); base = np.full(y.shape, b, np.float32); q = np.clip(y, b - .5, b + .5)
     for s, l in ((60, .004), (16, .02)): d = bl(r_, s); base = (bl(q * r_, s) + l * base) / (d + l)
-    G = np.float32([-.075, .017, .058]); tr = np.zeros_like(g); d = bl(r_, 16) + 1e-4
+    r0 = r & (kd == 0); d = bl(r0, 30) + .01; G = np.dstack([bl(C[..., j] * r0, 30) + .01 * G0[j] for j in range(3)]) / d[..., None]      # まわりのアスファルトの色み（ゲームの地面）
+    tr = np.zeros_like(g); d = bl(r_, 16) + 1e-4
     for k, p in PV.items(): tr += (bl(r & (kd == k), 16) / d)[..., None] * np.float32(p)
     tr *= np.clip(d / .03, 0, 1)[..., None]; st, near = street(out, cl, W)
     for k in range(5):
         a = (cl == 2) & (kd == k) & st
         if a[h:-h, h:-h].sum() < 4: continue
-        w = a.astype(np.float32); n1 = bl(w, 1.2) + 1e-3; n4 = bl(w, 8) + 1e-3; c0 = bl(C * w[..., None], 1.2) / n1[..., None]; y0 = bl(np.clip(y, base - .6, base + .6) * w, 8) / n4; c1 = np.median(c0[a], 0); y1 = float(np.median((y0 - base)[a]))
-        e = np.float32(PR[k]); v = CH * (G + tr + M[..., :3]) - c0; u = base + BR * M[..., 3] - y0; v = spread(v, W * a, SC, (CH * (G + tr + e) - c1).astype(np.float32), .6); u = spread(u[..., None], W * a, SC[:3], np.full(y.shape + (1,), BR * PB[k] - y1, np.float32), .25)
+        w = a.astype(np.float32); n1 = bl(w, 1.2) + 1e-3; n4 = bl(w, 8) + 1e-3; c0 = bl(C * w[..., None], 1.2) / n1[..., None]; y0 = bl(np.clip(y, base - .6, base + .6) * w, 8) / n4; n3 = bl(w, 4) + 1e-3; c1 = bl(C * w[..., None], 4) / n3[..., None]; dy = y0 - base
+        e = np.float32(PR[k]) + PX[k] * np.clip(c1 - G, -.12, .12); v = G + CH * (tr + M[..., :3]) - c0; u = base + BR * M[..., 3] - y0; v = spread(v, W * a, SC, (G + CH * (tr + e) - c1).astype(np.float32), .6); u = spread(u[..., None], W * a, SC[:3], (BR * (PB[k][0] + PB[k][1] * dy) - dy)[..., None].astype(np.float32), .25)
         m = np.sqrt((v ** 2).sum(-1, keepdims=True)) + 1e-4; v = v * np.minimum(1, .27 / m); D[a] = ((v + np.clip(u, -.30, .25)) * near[..., None])[a]
     if dbg is not None: dbg.update(L=L, M=M, base=base, D=D, st=st, near=near)
     return D[h:-h, h:-h]

@@ -12,7 +12,7 @@ from scipy.spatial import cKDTree
 
 def touch(V, bx, rmax=13.):
     """写真に写った自転車・バイクの、手前の接地点 (n, 7): x, y（原点 E0, N0）、カメラへの向き x, y、距離、種類 (17/18)、写真の番号"""
-    x0, y0, x1, y1 = bx; g = F.fill_nan(ras_window('gnd', x0 - 16, y0 - 16, x1 + 16, y1 + 16)).astype(np.float32); gz = lambda x, y: map_coordinates(g, [(y1 + 16 - N0 - y) / .5 - .5, (x + E0 - x0 + 16) / .5 - .5], order=1, mode='nearest') - H0; W = PL.SEG_W; O = []
+    x0, y0, x1, y1 = bx; g = F.fill_nan(ras_window('top', x0 - 16, y0 - 16, x1 + 16, y1 + 16)).astype(np.float32); gz = lambda x, y: map_coordinates(g, [(y1 + 16 - N0 - y) / .5 - .5, (x + E0 - x0 + 16) / .5 - .5], order=1, mode='nearest') - H0; W = PL.SEG_W; O = []
     for j in range(len(V.C)):
         c = V.C[j]
         if not (x0 - rmax < c[0] + E0 < x1 + rmax and y0 - rmax < c[1] + N0 < y1 + rmax): continue

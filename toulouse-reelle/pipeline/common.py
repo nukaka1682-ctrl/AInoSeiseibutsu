@@ -138,6 +138,7 @@ def slim():
 
 def ras_window(k, x0, y0, x1, y1):
     """格子の層 k の窓 [x0,x1)×[y0,y1) を標高 (m, float32, データなし = nan) で返す。行 0 = 北端。端は格子に揃っていること"""
+    if k == 'top': import civil; return civil.top(x0, y0, x1, y1)                             # 道の面（橋の床をふくむ地面）
     r = _RES[k]; n = int(round(1000 / r))
     W = int(round((x1 - x0) / r)); H = int(round((y1 - y0) / r))
     A = np.zeros((H, W), np.uint16)

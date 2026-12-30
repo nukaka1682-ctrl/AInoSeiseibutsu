@@ -89,7 +89,7 @@ def cell(X, Y, dbg=None):
     import facades_run as FR, pack as PK
     B = FR.charts_of(X, Y)[0]; V = votes.Votes(X, Y, B, m=16, n=4)
     if not V.on: return []
-    n = int((250 + 2 * MG) / ST) + 1; x0, y0 = X - E0 - MG, Y - N0 - MG; g = F.fill_nan(ras_window('gnd', X - MG, Y - MG, X + 250 + MG, Y + 250 + MG)).astype(np.float32); gx = ((np.arange(n) * ST) / .5 - .5).astype(np.float32); gy = ((250 + 2 * MG - np.arange(n) * ST) / .5 - .5).astype(np.float32); Z = cv2.remap(g, np.broadcast_to(gx, (n, n)).copy(), np.broadcast_to(gy[:, None], (n, n)).copy(), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE) - H0
+    n = int((250 + 2 * MG) / ST) + 1; x0, y0 = X - E0 - MG, Y - N0 - MG; g = F.fill_nan(ras_window('top', X - MG, Y - MG, X + 250 + MG, Y + 250 + MG)).astype(np.float32); gx = ((np.arange(n) * ST) / .5 - .5).astype(np.float32); gy = ((250 + 2 * MG - np.arange(n) * ST) / .5 - .5).astype(np.float32); Z = cv2.remap(g, np.broadcast_to(gx, (n, n)).copy(), np.broadcast_to(gy[:, None], (n, n)).copy(), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE) - H0
     fm = PK.foot_mask(X - MG, Y - MG, X + 250 + MG, Y + 250 + MG, .25, B)[::-1]; dw = cv2.distanceTransform((fm == 0).astype(np.uint8), cv2.DIST_L2, 5) * .25; ok = (cv2.resize(dw, (n, n), interpolation=cv2.INTER_LINEAR) > .45).astype(np.uint8); A = np.zeros((7, n, n), np.float32); keep = {}
     for j in range(len(V.C)):
         c = V.C[j]
@@ -227,6 +227,7 @@ def load_all(X, Y):
         for k in (-250, 0, 250):
             p = f'{OUT}/post/{X + i}_{Y + k}.json'
             if os.path.exists(p): R += [q for q in json.load(open(p)) if X - 12 < q['x'] + E0 < X + 262 and Y - 12 < q['y'] + N0 < Y + 262]
+    if R: import civil; k = civil.rim([q['x'] + E0 for q in R], [q['y'] + N0 for q in R]); R = [q for q, u in zip(R, k) if not u]                    # 橋の手すりの子柱
     return R
 
 def clear(A, X, Y, r=.45):

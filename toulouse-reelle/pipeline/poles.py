@@ -73,7 +73,7 @@ def cell(X, Y):
     import facades_run as FR
     B = FR.charts_of(X, Y)[0]; V = votes.Votes(X, Y, B, n=400)
     if not V.on: return []
-    w = (X - 3, Y - 3, X + 253, Y + 253); g = F.fill_nan(ras_window('gnd', *w)); C = find(X, Y, B, V, g); out = []; U = shapely.union_all([shapely.make_valid(shapely.Polygon(p)) for p in foot(X, Y)]) if C else None
+    w = (X - 3, Y - 3, X + 253, Y + 253); g = F.fill_nan(ras_window('top', *w)); C = find(X, Y, B, V, g); out = []; U = shapely.union_all([shapely.make_valid(shapely.Polygon(p)) for p in foot(X, Y)]) if C else None
     if C: xy = np.float64([c[1:3] for c in C]) + (E0, N0); shapely.prepare(U); d = shapely.distance(U, shapely.points(xy))
     for i, (s, x, y, z) in enumerate(C):
         if d[i] < .28: continue
