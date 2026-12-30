@@ -127,7 +127,7 @@ function pack(d, w, h, fmt) {                               // 縮小版（ミ�
   return M;
 }
 const BO = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }, get = async (u, o) => { const r = await fetch(u, o); if (!r.ok) throw new Error(u + ' ' + r.status); return r; }, bitmap = async u => createImageBitmap(await (await get(u)).blob(), BO);
-const avif = s => s.byteLength > 12 && new DataView(s).getUint32(4) === 0x66747970, b64 = (s, type) => createImageBitmap(new Blob([typeof s === 'string' ? Uint8Array.from(atob(s), c => c.charCodeAt(0)) : s], { type: typeof s !== 'string' && avif(s) ? 'image/avif' : type }), BO);
+const avif = s => s.byteLength > 12 && new DataView(s).getUint32(4) === 0x66747970, b64 = (s, type) => createImageBitmap(new Blob([typeof s === 'string' ? Uint8Array.from(atob(s), c => c.charCodeAt(0)) : s], { type: typeof s === 'string' ? s.startsWith('UklGR') ? 'image/webp' : type : avif(s) ? 'image/avif' : type }), BO);
 // 形の JSON と小さい絵。公開用は 1 つの入れ物（j = 形、c = 絵）、作業用は JSON だけ
 const load = async u => { const b = await bytes(u, get), q = unbox(b); if (!q) return JSON.parse(new TextDecoder().decode(b)); const J = await json(q, 'j'); J.w = take(q, 'c'); return J; };
 // 升目の形は 4 タイルで 1 つ。すこしの間だけ覚えておく

@@ -1,8 +1,9 @@
 // 地図: 絵のタイル（1024 m = 1024 px）と、その上に描く通りの名前・名所・道案内
 const M = 1024;
+import { pic } from './box.js';
 export class MapView {
-  constructor(geo, base) { this.g = geo; this.base = base; this.c = new Map(); this.b = geo.d.map; this.o = null; const im = new Image(); im.onload = () => { this.o = im; this.dirty = true; }; im.src = base + '/map/o.webp'; this.dirty = true; this.lab = null; }
-  tile(i, j) { const [a, b, c, d] = this.b; if (i < a || i > b || j < c || j > d) return null; const k = i + '_' + j; let t = this.c.get(k); if (!t) { t = { im: new Image(), ok: false, u: 0 }; t.im.onload = () => { t.ok = true; this.dirty = true; }; t.im.src = `${this.base}/map/${k}.webp`; this.c.set(k, t); if (this.c.size > 40) { let o = null; for (const [q, v] of this.c) if (v !== t && (!o || v.u < o[1].u)) o = [q, v]; this.c.delete(o[0]); } } t.u = performance.now(); return t.ok ? t.im : null; }
+  constructor(geo, base) { this.g = geo; this.base = base; this.c = new Map(); this.b = geo.d.map; this.o = null; const im = new Image(); im.onload = () => { this.o = im; this.dirty = true; }; pic(im, 'map/o'); this.dirty = true; this.lab = null; }
+  tile(i, j) { const [a, b, c, d] = this.b; if (i < a || i > b || j < c || j > d) return null; const k = i + '_' + j; let t = this.c.get(k); if (!t) { t = { im: new Image(), ok: false, u: 0 }; t.im.onload = () => { t.ok = true; this.dirty = true; }; pic(t.im, 'map/' + k); this.c.set(k, t); if (this.c.size > 40) { let o = null; for (const [q, v] of this.c) if (v !== t && (!o || v.u < o[1].u)) o = [q, v]; this.c.delete(o[0]); } } t.u = performance.now(); return t.ok ? t.im : null; }
   // 中心 (x, y)、縮尺 s (px/m)、回転 r（ラジアン。進む向きを上にするとき = 方位）
   draw(ctx, w, h, x, y, s, r = 0) {
     ctx.save(); ctx.fillStyle = '#e9dfcd'; ctx.fillRect(0, 0, w, h); ctx.translate(w / 2, h / 2); ctx.rotate(-r); ctx.scale(s, s); ctx.translate(-x, y); const R = Math.hypot(w, h) / 2 / s, [a, b, c, d] = this.b; if (this.o) ctx.drawImage(this.o, a * M, -(d + 1) * M, (b - a + 1) * M, (d - c + 1) * M); if (s > .22) for (let i = Math.floor((x - R) / M); i <= Math.floor((x + R) / M); i++) for (let j = Math.floor((y - R) / M); j <= Math.floor((y + R) / M); j++) { const t = this.tile(i, j); if (t) ctx.drawImage(t, i * M, -(j + 1) * M, M + .5, M + .5); }

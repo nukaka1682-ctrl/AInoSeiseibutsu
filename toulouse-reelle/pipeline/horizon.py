@@ -11,5 +11,8 @@ def main(out, R=2500., half=10000., n=161, px=2048):
     im = np.zeros((px, px, 3), np.uint8); k = 2; w = px // k
     for a in range(k):
         for b in range(k): g = f'{RAW}/hz/o_{a}_{b}.jpg'; t = 2 * half / k; get(f'&LAYERS=HR.ORTHOIMAGERY.ORTHOPHOTOS&FORMAT=image/jpeg&BBOX={x0 + a * t},{y0 + b * t},{x0 + (a + 1) * t},{y0 + (b + 1) * t}&WIDTH={w}&HEIGHT={w}', g); im[(k - 1 - b) * w:(k - b) * w, a * w:(a + 1) * w] = cv2.imread(g)
-    os.makedirs(out, exist_ok=True); cv2.imwrite(out + '/hz.webp', im, [cv2.IMWRITE_WEBP_QUALITY, 70]); json.dump(dict(n=n, s=s, x0=round(x0 - E0, 1), y0=round(y0 - N0, 1), z=[round(float(v), 1) for v in z.ravel()]), open(out + '/hz.json', 'w'), separators=(',', ':')); print('ok', os.path.getsize(out + '/hz.webp') // 1000, os.path.getsize(out + '/hz.json') // 1000)
+    os.makedirs(out, exist_ok=True); im = teinte(im); cv2.imwrite(out + '/hz.webp', im, [cv2.IMWRITE_WEBP_QUALITY, 70]); json.dump(dict(n=n, s=s, x0=round(x0 - E0, 1), y0=round(y0 - N0, 1), z=[round(float(v), 1) for v in z.ravel()]), open(out + '/hz.json', 'w'), separators=(',', ':')); print('ok', os.path.getsize(out + '/hz.webp') // 1000, os.path.getsize(out + '/hz.json') // 1000)
+def teinte(im):                                                                             # 遠くの航空写真は青く暗い。森は緑、畑は土の色に見えるように、明るくして青みを引く
+    v = (im.astype(np.float32) / 255) ** .72 * np.float32([.76, 1., 1.05]); return np.clip(v * 255 + .5, 0, 255).astype(np.uint8)
+
 if __name__ == '__main__': main(sys.argv[1], *map(float, sys.argv[2:3]))

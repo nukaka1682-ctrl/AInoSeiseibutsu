@@ -193,8 +193,12 @@
 
 - 1 回に 256 個・1 個 32 MB・合計 64 MB まで。更新には、いまの版の番号が要る。
 - **大きさの上限（2026-12-30 に確かめた）**: 1 つの版のファイルは合計 256 MiB まで（こえると `manifest total size exceeds 268435456 bytes`）。それとは別に、`assets`（アップロード領域）が 1 つのページに **1 GiB・5000 個**ある。ページからは `/_blob/<id>` で読める（同じ場所あつかい）。受け付ける種類は png・jpeg・gif・webp・svg・mp4・webm・pdf・フォント・csv・markdown・json・txt・css・js。1 回に 25 個・64 MiB。
-- **まとめた置き方**（`site.py build5`。2 つの版とも）: 500 m 四方ごとに 1 つの WebP の入れ物（中身は RIFF の `TLSE` のかたまり）へ、升の形と絵を入れる。`p` = 形と小さい絵（小さい所は細かい絵も）、`q` = 細かい絵（AVIF）、`r` = 遠景。`city/index.json` の `pk` が「升 → まとめ」、`id` が「まとめ → アップロード領域の番号」。読む側は `web/js/box.js` の `bytes()`。
-- 手順: `couches.py`（升を重ねる）→ `far.py` → `AVQ=内,外,遠景,速さ python3 pipeline/site.py build5 <もと> <出力> <半径>` → `site.py plan <出力>` → `<出力>.up.<n>.json` を `upload_asset` で送る → `site.py ids <出力> <会話の記録.jsonl>` → `<出力>.<n>.json` を `publish_files` で送る（ページは最後）。
+- **まとめた置き方**（`site.py build5`。2 つの版とも）: 升の形（`c`）・細かい絵（`w`。AVIF）・遠景（`f`）を、それぞれ WebP の入れ物（中身は RIFF の `TLSE` のかたまり）にする。中心に近い形は 500 m 四方ごとの `p*.webp` にまとめて版のファイルへ、残りは約 30 MB の大きなまとめ `z*.webp` にしてアップロード領域へ置く。`city/index.json` の `at` が「名前 → [まとめ, 始まり, 長さ]」、`pk` が「名前 → 500 m のまとめ」、`id` が「まとめ → アップロード領域の番号」。
+- 読む側は `web/js/box.js` の `url()`・`bytes()`。大きなまとめは HTTP の Range で一部分だけを取りよせる。Range がきかない所では全体（30 MB）を取って切り出す（動くが遅い）。**本物の claude.ai で Range がきくかは、まだ確かめていない**。
+- 大きいまとめにしたのは、送る回数を減らすため（1 回 2 個・約 60 MB、2.5 km 版 11 回、5 km 版 約 17 回）。
+- 5 km 版は 1 GiB + 256 MiB に入れるため、`LZ=1`（形のデータを LZMA で縮める。ほどくのは `web/js/lzma.js`）、`AVC=50`（小さい絵も AVIF）、`AVQ=40,42,36,8` で作る。2.5 km 版は `AVQ=46,46,40,9` だけ。
+- 遠くの丘（`hz.json`。125 m 間隔の粗い地形）は、急な坂で街の地面より上に出ることがあった（2.5 km 版で 248 タイル、5 km 版で 414 タイル。2026-12-30 に見つけて直した）。`horizon_fit.py <街のフォルダ> <もとの hz.json>` で、その場所の地面のいちばん低い所まで下げる。数え直しは `tools/hzcheck.py`。
+- 手順: `couches.py`（升を重ねる）→ `horizon_fit.py` → `far.py` → `AVQ=内,外,遠景,速さ python3 pipeline/site.py build5 <もと> <出力> <半径>` → `site.py plan <出力>` → `<出力>.up.<n>.json` を `upload_asset` で送る → `site.py ids <出力> <会話の記録.jsonl>` → `<出力>.<n>.json` を `publish_files` で送る（ページは最後）。手もとで試すときは `fakeids.py` と `play.js`。
 - 知り合いへの共有は、利用者が自分で共有ボタンから行う（共有すると、ファイルの点検がある）。
 - 出典の表示（ゲーム内の設定カード）: IGN、Toulouse Métropole、Panoramax の撮影者、OpenStreetMap（ODbL）、three.js（MIT）、Diego Delso（CC BY-SA 4.0、加工あり）。加工した壁と地面の絵も CC BY-SA 4.0。
 

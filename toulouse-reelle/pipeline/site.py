@@ -61,7 +61,7 @@ def build(src, out, R, up=False):
     n = [(os.path.getsize(os.path.join(r, f))) for r, _, F in os.walk(out) for f in F]; print('files', len(n), 'MB', round(sum(n) / 1e6, 1))
 
 # ---------------------------------------------------------------- 半径 5 km 版（自分用）: 置き場 1 つ（256 MiB + 1 GiB）に入るように、細かい絵を AVIF にし、500 m ごとに 1 つのファイルへまとめる
-QI, QO, QF, QS = map(int, os.environ.get('AVQ', '46,46,40,9').split(','))                  # AVIF の質（内がわの細かい絵・外がわ・遠景）と、速さ
+ZMB = float(os.environ.get('ZMB', 31.2)); QC = int(os.environ.get('AVC', 0)); QI, QO, QF, QS = map(int, os.environ.get('AVQ', '46,46,40,9').split(','))                  # AVIF の質（内がわの細かい絵・外がわ・遠景）と、速さ
 def ids(b):                                                                                # 木の升の番号（差）
     o = []; v = k = 0
     for c in base64.b64decode(b):
@@ -81,6 +81,17 @@ def slim(J):                                                                    
                 q[9] = ''.join(s)
     return J
 
+LZ = int(os.environ.get('LZ', 0))                                                          # 1: 形のデータを LZMA で縮め、小さい表の絵（PNG）も無劣化の WebP にする（5 km 版。読むのに少し手間がかかる）
+def pack_json(J):
+    if not LZ: return ('j', flat(J))
+    import io, lzma, numpy as np; from PIL import Image
+    for t in J.get('t', {}).values() if isinstance(J.get('t'), dict) else []:
+        for k in ('A', 'M'):
+            if isinstance(t, dict) and isinstance(t.get(k), str) and t[k]:
+                im = Image.open(io.BytesIO(base64.b64decode(t[k]))); o = io.BytesIO(); im.save(o, 'WEBP', lossless=True, exact=True, method=4, quality=90); r = base64.b64encode(o.getvalue()).decode(); A = np.asarray(im); B = np.asarray(Image.open(io.BytesIO(o.getvalue())).convert(im.mode))
+                if len(r) < len(t[k]) and A.shape == B.shape and (A == B).all(): t[k] = r
+    b = jd(J).encode(); c = lzma.compress(b, format=lzma.FORMAT_ALONE, preset=9 | lzma.PRESET_EXTREME); return ('l', c[:5] + struct.pack('<Q', len(b)) + c[13:])
+
 def avif(b, q):
     import cv2, numpy as np
     return cv2.imencode('.avif', cv2.imdecode(np.frombuffer(b, np.uint8), 1), [cv2.IMWRITE_AVIF_QUALITY, q, cv2.IMWRITE_AVIF_SPEED, QS])[1].tobytes()
@@ -90,11 +101,11 @@ def tiny():
     return cv2.imencode('.webp', np.full((8, 8, 3), 128, np.uint8), [1, 50])[1].tobytes()
 
 def cell5(a):
-    src, c, K, tmp = a; J = json.load(open(f'{src}/{c}.json')); J['t'] = {k: J['t'][k] for k in K}; open(f'{tmp}/{c}', 'wb').write(box('c', rd(f'{src}/{c}.webp'), [('j', flat(slim(J)))])); L = [p for k in K for p in sorted(glob.glob(f'{src}/t{k}.webp') + glob.glob(f'{src}/t{k}[a-z].webp'))]
+    src, c, K, tmp = a; J = json.load(open(f'{src}/{c}.json')); J['t'] = {k: J['t'][k] for k in K}; s = rd(f'{src}/{c}.webp'); open(f'{tmp}/{c}', 'wb').write(box('x', tiny(), [('c', avif(s, QC)), pack_json(slim(J))]) if QC else box('c', s, [pack_json(slim(J))])); L = [p for k in K for p in sorted(glob.glob(f'{src}/t{k}.webp') + glob.glob(f'{src}/t{k}[a-z].webp'))]
     open(f'{tmp}/w{c[1:]}', 'wb').write(box('x', tiny(), [(os.path.basename(p)[:-5], avif(rd(p), QO if os.path.getsize(p) < 160000 else QI)) for p in L])); return c
 
 def far5(a):
-    src, k, tmp = a; J = json.load(open(f'{src}/f{k}.json')); w = base64.b64decode(J.pop('im')); open(f'{tmp}/f{k}', 'wb').write(box('x', tiny(), [('c', avif(w, QF)), ('j', flat(J))])); return k
+    src, k, tmp = a; J = json.load(open(f'{src}/f{k}.json')); w = base64.b64decode(J.pop('im')); open(f'{tmp}/f{k}', 'wb').write(box('x', tiny(), [('c', avif(w, QF)), pack_json(J)])); return k
 
 def build5(src, out, R, n=4):
     from multiprocessing import Pool
@@ -123,12 +134,26 @@ def build5(src, out, R, n=4):
     for k in ix['far']: i, j = map(int, k.split('_')); F.setdefault((i // 2, j // 2), []).append('f' + k)
     P += [(f'r{i}_{j}', C) for (i, j), C in F.items()]
     for n_, C in P: open(f'{d}/{n_}.webp', 'wb').write(box('x', tiny(), [(q, rd(f'{tmp}/{q}')) for q in C])); pk.update({q: n_ for q in C})
-    for f in ['city.json', 'hz.json', 'hz.webp', 'cmp.json', 'mons.json', 'capi.json', 'capi.webp'] + [os.path.relpath(p, src) for p in glob.glob(src + '/map/*.webp') + glob.glob(src + '/lib_*.webp') + glob.glob(src + '/cmp/*.webp')]:
+    pics = [os.path.relpath(p, src)[:-5] for p in sorted(glob.glob(src + '/map/*.webp') + glob.glob(src + '/cmp/*.webp'))]                                # 地図と見比べの写真も、まとめへ
+    for f in ['city.json', 'hz.json', 'hz.webp', 'cmp.json', 'mons.json', 'capi.json', 'capi.webp'] + [os.path.relpath(p, src) for p in glob.glob(src + '/lib_*.webp')]:
         if os.path.exists(f'{src}/{f}'): put(f'{src}/{f}', f'{d}/{f}')
     ix['one'] = ix['box'] = 1; ix['pk'] = pk; open(f'{d}/index.json', 'w').write(jd(ix)); size = lambda q: sum(os.path.getsize(os.path.join(r, f)) for r, _, F in os.walk(q) for f in F); a = [size(out), 0]
-    for k in sorted((n_ for n_, _ in P), key=lambda k: ('qrp'.index(k[0]), -far(k))):      # 細かい絵 → 遠景 → 形（外から）の順に、アップロード領域へ移す
+    keep = set(open(out.rstrip('/') + '.keep').read().split()) if os.path.exists(out.rstrip('/') + '.keep') else set(); Z = pics[:]; D = dict(P); path = lambda q: f'{src}/{q}.webp' if '/' in q else f'{tmp}/{q}'; psz = lambda q: os.path.getsize(path(q))
+    for k in sorted(D, key=lambda k: ('qrp'.index(k[0]), -far(k))):                          # 細かい絵 → 遠景 → 形（外から）の順に、アップロード領域へ移す
         if a[0] <= VER: break
-        s = os.path.getsize(f'{d}/{k}.webp'); os.rename(f'{d}/{k}.webp', f'{U}/{k}.webp'); a[0] -= s; a[1] += s
+        s = os.path.getsize(f'{d}/{k}.webp'); a[0] -= s
+        if k in keep: os.rename(f'{d}/{k}.webp', f'{U}/{k}.webp'); a[1] += s                 # 1 つのファイルのまま、もう送った物
+        else: os.remove(f'{d}/{k}.webp'); Z += D[k]; [pk.pop(q) for q in D[k]]
+    mo = lambda q: (lambda i, j: sum((i >> b & 1) << 2 * b | (j >> b & 1) << 2 * b + 1 for b in range(8)))(*(int(v) + 64 for v in q[1:].split('_'))); t = tiny(); at = {}; g = []
+    def flush():                                                                           # 約 30 MB の大きなまとめ。読む側は Range で一部分だけ取りよせる
+        if not g: return
+        n_ = len({v[0] for v in at.values()}); o = len(t) + 8; L = []
+        for q in g: b = rd(path(q)); at[q] = [n_, o, len(b)]; o += len(b); L.append(b)
+        b = b''.join(L); b += b'\0' * (len(b) & 1); f = f'{U}/z{n_}.webp'; open(f, 'wb').write(b'RIFF' + struct.pack('<I', len(t) + len(b)) + t[8:] + b'TLSE' + struct.pack('<I', len(b)) + b); g.clear()
+    for q in sorted(Z, key=lambda q: (-1, 0) if '/' in q else ('wfc'.index(q[0]), mo(q))):
+        if g and sum(map(psz, g)) + psz(q) > ZMB * 1e6: flush()
+        g.append(q)
+    flush(); ix['at'] = at; a[1] += sum(os.path.getsize(f'{U}/{f}') for f in os.listdir(U) if f[0] == 'z'); open(f'{d}/index.json', 'w').write(jd(ix))
     print('版 %.0f MiB / 256   アップロード %.0f MiB / 1024  %d 個   升 %d 遠景 %d' % (a[0] / 2 ** 20, a[1] / 2 ** 20, len(os.listdir(U)), len(G), len(ix['far']))); S = {t: sum(sz(q) for q in os.listdir(tmp) if q[0] == t) // 10 ** 6 for t in 'cwf'}; print('MB', S); assert a[0] <= VER and a[1] <= UPL, '入りきらない'
 
 def cut(L, NF, NB=60 << 20):
@@ -164,7 +189,7 @@ if __name__ == '__main__':
     elif a == 'build': build(sys.argv[2], out, float(sys.argv[4]), 'up' in sys.argv[5:])
     elif a == 'plan':
         for i, b in enumerate(plan(out, sys.argv[3] if len(sys.argv) > 3 else None)): print('版', i, len(b), round(sum(s for *_, s in b) / 1e6, 1), 'MB'); open(f'{out}.{i}.json', 'w').write(jd([dict(**{'as': a}, path=os.path.abspath(p)) for a, p, _ in b]))
-        U = out + '.up'; K = known(glob.glob(os.environ['TLOG'])) if 'TLOG' in os.environ else {}; L = [(f, f'{U}/{f}', os.path.getsize(f'{U}/{f}')) for f in sorted(os.listdir(U), key=lambda f: ('wfcqrp'.index(f[0]), far(f[:-5])))] if os.path.isdir(U) else []
+        U = out + '.up'; K = known(glob.glob(os.environ['TLOG'])) if 'TLOG' in os.environ else {}; L = [(f, f'{U}/{f}', os.path.getsize(f'{U}/{f}')) for f in sorted(os.listdir(U), key=lambda f: ('wfcqrpz'.index(f[0]), int(f[1:-5]) if f[0] == 'z' else far(f[:-5])))] if os.path.isdir(U) else []
         for i, b in enumerate(cut([q for q in L if hashlib.sha256(rd(q[1])).hexdigest() not in K], 25)): print('アップロード', i, len(b), round(sum(s for *_, s in b) / 1e6, 1), 'MB'); open(f'{out}.up.{i}.json', 'w').write(jd([dict(name=a, path=os.path.abspath(p)) for a, p, _ in b]))
     elif a == 'ids':
         K = known(sys.argv[3:]); U = out + '.up'; I = {f[:-5]: K.get(hashlib.sha256(rd(f'{U}/{f}')).hexdigest()) for f in sorted(os.listdir(U))}; no = [k for k, v in I.items() if not v]; q = out + '/city/index.json'; ix = json.load(open(q)); ix['id'] = {k: v for k, v in I.items() if v}; open(q, 'w').write(jd(ix)); print('番号', len(ix['id']), 'まだ', len(no), no[:5])
