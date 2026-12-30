@@ -251,15 +251,16 @@ def station(k):
 
 # 柱が自転車で隠れていて、写真から手で読んだ駅: 番号 → [(はしの柱 x, y, 反対のはし x, y, 本数, 自転車の割合 %)]。はし → はしに向かって右が、自転車の前
 HAND = {10: [(377.90, 158.65, 392.83, 159.66, 22, 92), (392.95, 158.00, 378.02, 156.99, 22, 88)]}
+SKY = {int(k): v for k, v in json.load(open(f'{HERE}/dock_sky.json')).items()} if os.path.exists(f'{HERE}/dock_sky.json') else {}      # 写真のない駅のうち、2019 年の航空写真に古い柱の列がはっきり見える 38 か所（新しい駅も同じ線の上にある）
 def hand(k):
     D = []
-    for x0, y0, x1, y1, n, o in HAND[k]: h = (math.degrees(math.atan2(x1 - x0, y1 - y0)) + 90) % 360; D += [[x0 + (x1 - x0) * i / (n - 1), y0 + (y1 - y0) * i / (n - 1), round(h, 1), o] for i in range(n)]
+    for x0, y0, x1, y1, n, o in SKY.get(k) or HAND[k]: h = (math.degrees(math.atan2(x1 - x0, y1 - y0)) + 90) % 360; D += [[x0 + (x1 - x0) * i / (n - 1), y0 + (y1 - y0) * i / (n - 1), round(h, 1), o] for i in range(n)]
     return dict(k=k, n=len(D), d=D, r=[], c=0)
 
 _T = None
 def table():
     global _T
-    if _T is None: f = f'{HERE}/docks.json'; _T = {int(q['k']): q for q in json.load(open(f))} if os.path.exists(f) else {}; _T.update({k: hand(k) for k in HAND})
+    if _T is None: f = f'{HERE}/docks.json'; _T = {int(q['k']): q for q in json.load(open(f))} if os.path.exists(f) else {}; _T.update({k: hand(k) for k in HAND}); _T.update({k: hand(k) for k in SKY if k not in HAND and not (_T.get(k) or {}).get('d')})
     return _T
 
 def apply(X, Y, J):

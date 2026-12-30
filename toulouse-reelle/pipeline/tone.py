@@ -38,6 +38,13 @@ def wall_gain(low, ok, hlow, target=None, c=.38, cc=.45, keep=.5, lt=None):
     elif target is not None: G = G + (1 - keep) * (target - mr)
     return np.clip(G, -1.3, 1.3), mr, ch
 
+def unclip(a, k=.6):
+    """白とびで切れた赤を起こす。日の当たった黄土色・クリーム色の壁は、赤が先に 255 で切れ、暗くすると黄緑に見える。
+    緑まで切れかけた画素の赤を、塗り壁の色の並び（赤 ÷ 緑 ≧ (緑 ÷ 青)^k。k は、白とびしていない壁 17 万点の下から 15 % の線）まで持ち上げる。a: float の BGR"""
+    b, g, r = a[..., 0], a[..., 1], a[..., 2]; w = np.clip((np.maximum(g, r) - 230) / 14, 0, 1) * (b < g) * np.clip((r / np.maximum(g, 1) - .76) / .1, 0, 1)      # 青緑の空などは、赤が切れたのではない
+    if not w.any(): return a
+    o = a.copy(); o[..., 2] = r + w * np.maximum(g * (g / np.clip(b, 60, None)) ** k - r, 0); return o
+
 def soft_clip(x):
     """明るい所を 255 で切らず、なだらかに抑える"""
     k = 215.; return np.where(x > k, k + (255 - k) * (1 - np.exp(-(x - k) / (255 - k))), x)

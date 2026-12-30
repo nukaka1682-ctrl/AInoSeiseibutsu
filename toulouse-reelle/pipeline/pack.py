@@ -62,7 +62,7 @@ def toned(r, target=math.log(138)):
     if r.get('fin'): return [cv2.imdecode(np.frombuffer(b['im'], np.uint8), 1) for b in r['b']]          # 仕上げずみの絵（橋）
     a, ok, hl = master(r); sh = r.get('sh'); a = a if sh is None else np.clip((a.astype(np.float32) + 6) * np.exp(sh) - 6, 0, 400); G, mr, ch = T.wall_gain(a, ok, hl, target=target, keep=.45, cc=.30, lt=r.get('lt')); G = G if sh is None else G + sh; y = 0; o = []
     for b in r['b']:
-        im = b.pop('a').astype(np.float32); h = max(2, int(round((b['zt'] - b['zb']) * T.DT))); g = cv2.resize(G[y:y + h], (im.shape[1], im.shape[0]), interpolation=cv2.INTER_LINEAR); y += h; o.append(np.clip(T.soft_clip((im + 6) * np.exp(g) - 6), 0, 255).astype(np.uint8))
+        im = T.unclip(b.pop('a').astype(np.float32)); h = max(2, int(round((b['zt'] - b['zb']) * T.DT))); g = cv2.resize(G[y:y + h], (im.shape[1], im.shape[0]), interpolation=cv2.INTER_LINEAR); y += h; o.append(np.clip(T.soft_clip((im + 6) * np.exp(g) - 6), 0, 255).astype(np.uint8))
     return o
 
 def eave_width(w, bld, bx, by, res=.25):
@@ -187,6 +187,15 @@ def lendable(r):
         g += k * (m & (a[..., 1] > 1.03 * a[..., 2] + 2) & (a[..., 1] > 1.12 * a[..., 0] + 4)).sum(); l += k * a[m].mean(1).sum() if m.any() else 0; n += k * m.sum()
     n = max(n, 1e-6); return 3. * max(0., g / n - .03) + 1.6 * max(0., .85 - l / n / 105.)
 
+def murky(r):
+    """擁壁の写真の悪さ → (白とび, 青み, ぼけ) の面積の割合。地面より上に見えている部分だけを測る。空・川・舟・向こう岸が写り込んだ絵は、青いか白い"""
+    n = 1e-6; w = u = f = 0.; zg = float(np.median(r['zg']))
+    for b in r['b']:
+        im = cv2.imdecode(np.frombuffer(b['im'], np.uint8), 1); k = int(round((b['zt'] - max(b['zb'], zg + .15)) / (b['zt'] - b['zb']) * im.shape[0]))
+        if k < 4: continue
+        q = 12. / b['D']; im = cv2.resize(im[:k], (max(8, int(im.shape[1] * q)), max(4, int(k * q))), interpolation=cv2.INTER_AREA).astype(np.float32); g = im.mean(2); m = cv2.blur(g, (9, 9)); sd = np.sqrt(np.maximum(cv2.blur(g * g, (9, 9)) - m * m, 0)); n += g.size; w += (im.min(2) > 178).sum(); u += ((im[..., 0] > im[..., 2] + 6) & (g > 45)).sum(); f += (sd < .035 * m + .6).sum()
+    return w / n, u / n, f / n
+
 def lendout(X, Y, L, B, W):
     """写真のない外がわの街（2.5〜5 km）の壁に貸せる、きれいな壁の写真を $OUT/lib/X_Y.pkl に書いておく（faclib.py が選ぶ）"""
     o = []
@@ -209,9 +218,20 @@ def party(W, C, L):
     def own(q): o = np.full(len(q), -1); a, b = T.query(shapely.points(q), predicate='within'); o[a] = b; return o
     a, b = own(P + n * .9), own(P - n * .9); k = ((a >= 0) & (b >= 0) & (a != b)).reshape(-1, 3).sum(1) >= 2; return {i for i, q in zip(L, k) if q}
 
+_TOP = {}
+def deck_at(E, N):
+    """道の面（橋の床をふくむ）の高さ（標高）"""
+    z = np.full(len(E), np.nan); q = np.stack([np.floor(E / 250), np.floor(N / 250)], 1).astype(int)
+    for c in set(map(tuple, q.tolist())):
+        if c not in _TOP:
+            if len(_TOP) > 20: _TOP.clear()
+            _TOP[c] = ras_window('top', c[0] * 250, c[1] * 250, c[0] * 250 + 250, c[1] * 250 + 250)
+        m = (q == c).all(1); g = _TOP[c]; z[m] = g[np.clip(((c[1] * 250 + 250 - N[m]) * 2).astype(int), 0, 499), np.clip(((E[m] - c[0] * 250) * 2).astype(int), 0, 499)]
+    return z
+
 def foot_z(c):
-    """壁の 1.45 m 前の地面の高さ（岸壁の町がわ・川がわを取りちがえない所で測る）。測れていなければ None"""
-    Q, N = F.chart_points(c, np.linspace(.08, .92, 7) * c['len'], np.zeros(7)); z = ground_at(E0 + Q[:, 0] + N[:, 0] * 1.45, N0 + Q[:, 1] + N[:, 1] * 1.45); z = z[np.isfinite(z)]; return float(np.median(z)) - H0 if len(z) else None
+    """壁の 1.45 m 前の地面の高さ（岸壁の町がわ・川がわを取りちがえない所で測る）。測れていなければ None。橋の胸壁は、橋の床の高さ"""
+    Q, N = F.chart_points(c, np.linspace(.08, .92, 7) * c['len'], np.zeros(7)); e, n = E0 + Q[:, 0] + N[:, 0] * 1.45, N0 + Q[:, 1] + N[:, 1] * 1.45; z = ground_at(e, n); t = deck_at(e, n); z = np.fmax(z, np.where(t < c['z1'] + H0 - .35, t, np.nan)); z = z[np.isfinite(z)]; return float(np.median(z)) - H0 if len(z) else None
 
 def dirt(c, r, zf):
     """低い塀の写真に、柱・人・影などが写り込んでいる割合（20 cm ごとの列の色が、全体の色から外れる割合）"""
@@ -252,6 +272,9 @@ def cell_walls(X, Y, dens=(48., 28.)):
     good = lambda i, c: fine(R.get(i)) and R[i]['miss'] < .12 and dirt(c, R[i], foot_z(c)) < .15       # 胸壁の写真は、柱・人・こげた影が写り込んでいない物だけ
     LQ = {i for i, c in enumerate(C) if (lowq(B[c['b']], [W[k] for k in c['walls']]) or (B[c['b']]['rec'].get('attr') or {}).get('quay') and (lambda z: z is not None and c['z1'] - z < 1.7)(foot_z(c))) and not good(i, c)}
     RP = ramps(B, C); LQ -= {i for i, k in RP.items() if k is not None}; RP = {i: k for i, k in RP.items() if k is not None or i not in LQ and not (R.get(i) and 'b' in R[i] and (fine(R[i]) or R[i]['miss'] < .12 and R[i]['q'] > .35))}; qy = lambda i: bool((B[C[i]['b']]['rec'].get('attr') or {}).get('quay'))      # 坂の壁で、よい写真のない物
+    MK = {i: murky(R[i]) for i, c in enumerate(C) if qy(i) and c['base'] and R.get(i) and 'b' in R[i] and not (B[c['b']]['rec'].get('attr') or {}).get('arch') and c['z1'] - float(np.median(R[i]['zg'])) > 2.2}
+    for i, m in MK.items():
+        if m[1] > .35 or m[0] > .7 or m[0] + m[1] > .8: R[i] = None                             # 空や川が写り込んだ擁壁の絵は使わない
     for i in LQ:
         for k in C[i]['walls']: W[k]['lq'] = True
     for i, v in RP.items():
@@ -281,7 +304,7 @@ def cell_walls(X, Y, dens=(48., 28.)):
         if w['own'] and w['b'] not in HB and not w['vis'].is_empty and w['vis'].area > .02 and w.get('ring', -1) == -1: q = w['q'][0][:, :2].mean(0); nr.setdefault(own_t(q), []).append(w)
     # 写真のない壁に貸す、本物の壁の候補（升目全体）。同じ建物・似た高さ・近い所を優先する
     hgt = lambda c, zg: c['z1'] - zg; mid = {i: F.chart_points(c, np.array([c['len'] / 2]), np.array([0.]))[0][0, :2] for L in tiles.values() for i, c, r in L}
-    don = [(t, i, hgt(c, float(np.median(r['zg']))), c, *mid[i]) for t, L in tiles.items() for i, c, r in L if r is not None and c['base'] and not ('cut' in B[c['b']] and all(W[k]['vis'].is_empty for k in c['walls'])) and r['miss'] < .35 and c['len'] > 5 and r['q'] > .2 and not r.get('fin') and not holy(B[c['b']])]; bor = {}; ext = {}; bad = {d[1]: lendable(tiles_r[d[1]]) for tiles_r in [{i: r for L in tiles.values() for i, c, r in L}] for d in don}
+    don = [(t, i, hgt(c, float(np.median(r['zg']))), c, *mid[i]) for t, L in tiles.items() for i, c, r in L if r is not None and c['base'] and not ('cut' in B[c['b']] and all(W[k]['vis'].is_empty for k in c['walls'])) and r['miss'] < .35 and c['len'] > 5 and r['q'] > .2 and not r.get('fin') and not holy(B[c['b']]) and not (i in MK and 1.5 * MK[i][0] + 1.2 * MK[i][1] + .9 * MK[i][2] > .45)]; bor = {}; ext = {}; bad = {d[1]: lendable(tiles_r[d[1]]) for tiles_r in [{i: r for L in tiles.values() for i, c, r in L}] for d in don}
     BW = party(W, C, [i for L in tiles.values() for i, c, r in L if c['base'] and c['len'] > 1.2 and c['z1'] - c['z0'] > 3.2 and i not in RL and i not in LQ and (B[c['b']]['rec'].get('attr') or {}).get('src') != 'fen' and not holy(B[c['b']])])
     nor = lambda i: np.asarray(W[C[i]['walls'][0]]['n'], float)[:2]; ph = {i: r for L in tiles.values() for i, c, r in L if r is not None and c['base']}; hu = {}; byb = {}
     for i in ph: byb.setdefault(C[i]['b'], []).append(i)
@@ -784,7 +807,10 @@ def trees(t):
     for i, q in enumerate(J):
         if q[0] == 7: continue
         d = q[5] * (1.05 if q[0] == 0 else 1.7 if q[0] in (1, 2, 3, 8) else 1.4); b = BO.get(i); w = TC['t'].get(str(i))
-        if w: q[1], q[2] = w[:2]; q[3] = float(ground_at(np.array([w[0]]), np.array([w[1]]))[0]); b = [0, 0, w[2]] if w[2] else None
+        if w:
+            z = float(ground_at(np.array([w[0]]), np.array([w[1]]))[0])
+            if abs(z - q[3]) < 1.2: q[1], q[2], q[3] = w[0], w[1], z                            # 地面の高さが分からない所・段のちがう所へは動かさない（nan もここで落ちる）
+            b = [0, 0, w[2]] if w[2] else b
         if b: q[1] += b[0]; q[2] += b[1]; d = min(max(.85 * b[2], .5 * d), (1.1 if q[4] < 9 and q[0] else 1.7) * d)      # 写真の幹は、領域分けのにじみで 1〜3 割太く出る。低い木は葉までふくんでしまうので、見積もりより太くしない（大きい写真 36 枚で確かめた）
         q[5] = round(min(d, 150))
     for n, ((k, x, y, z, h, d, vs, lo, D, ids, c), v) in enumerate(zip(J, V)):
@@ -867,7 +893,8 @@ def props(t):
     """タイルの小物（props.py の出力）。位置は cm、角度は度"""
     X = int((t[0] * TS + E0) // 250 * 250); Y = int((t[1] * TS + N0) // 250 * 250); p = f'{OUT}/prop/{X}_{Y}.json'; x0, y0 = t[0] * TS + E0, t[1] * TS + N0
     if not os.path.exists(p): return None
-    J = SP.apply(X, Y, AP.apply(X, Y, OB.apply(X, Y, PT.apply(X, Y, MT.apply(X, Y, DK.apply(X, Y, BL.apply(X, Y, json.load(open(p))))))))); J['item'] = curb(X, Y, J['item']); inn = lambda x, y: x0 <= x < x0 + TS and y0 <= y < y0 + TS; c = lambda x, y, z: [round((x - x0) * 100), round((y - y0) * 100), round((z - H0) * 100)]; r = lambda v, k=100: round(v * k)
+    J = SP.apply(X, Y, AP.apply(X, Y, OB.apply(X, Y, PT.apply(X, Y, MT.apply(X, Y, DK.apply(X, Y, BL.apply(X, Y, json.load(open(p))))))))); sh = [q for q in J['item'] if q[0] in ('abri', 'bus_stop', 'bus_stm')]; J['para'] = [p for p in J.get('para', []) if not isinstance(p, list) or all(math.hypot(p[0] - q[1], p[1] - q[2]) > 1.5 for q in sh)]      # 点群で「日よけ」に見えた物が、バス停の屋根そのもの
+    J['item'] = curb(X, Y, J['item']); inn = lambda x, y: x0 <= x < x0 + TS and y0 <= y < y0 + TS; c = lambda x, y, z: [round((x - x0) * 100), round((y - y0) * 100), round((z - H0) * 100)]; r = lambda v, k=100: round(v * k)
     return dict(c=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5]), r(q[6]), *q[7]] + ([round(q[10] * 1000)] if len(q) > 10 and q[10] else []) for q in J['car'] if inn(*q[:2]) and not q[8]], l=[c(*q[:3]) + [r(q[3]), r(q[4]), r(q[5]), q[6], round(q[7])] + ([q[8]] if len(q) > 8 else []) for q in J['lamp'] if inn(*q[:2])], m=[c(*q[:3]) + [r(q[3]), q[4]] for q in J.get('mast', []) if inn(*q[:2])], b=[c(*q[:3]) + [r(q[3])] + ([r(q[4]), *q[5:6]] if len(q) > 4 else []) for q in J['post'] if inn(*q[:2])], x=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5])] for q in J.get('barr', []) if inn(*q[:2])], p=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5]), r(q[6]), *q[7]] + ([r(q[8])] if len(q) > 8 else []) for q in J['para'] if inn(*q[:2])], i=[[q[0]] + c(*q[1:4]) + [q[4]] + [r(v) for v in q[5:]] for q in J['item'] if inn(*q[1:3])], w=lines(J.get('wire', []), t), **(dict(np=[c(*q[:3]) + [r(q[3]), q[4], q[5], r(q[6]), *q[7:]] for q in J['np'] if inn(*q[:2])], io=[c(*q) for q in J['iso'] if inn(*q[:2])]) if 'np' in J else {}))
 
 def civil(t, gen):
