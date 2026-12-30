@@ -15,6 +15,7 @@ def entry(ring, c, Q):
 def test(V, g, z, rmax=24., kmax=10):
     """g: 外形（原点からの m）、z(x, y): 地面の高さ。[(日付, 種類, 距離, 地面, 壁, 物, 点の数, 車)…]"""
     import panolib as PL
+    if getattr(V, 't', None) is None: return []                                                    # まわりに写真がない所
     c = np.array(g.centroid.coords[0]); R = rmax + np.sqrt(g.area) * .7; i = np.array(V.t.query_ball_point(c, R + 12), int)
     if not len(i): return []
     d = shapely.distance(g, shapely.points(V.C[i, :2])); k = (d > 1.) & (d < rmax); i, d = i[k], d[k]; o = np.argsort(d)[:kmax * 3]; i, d = i[o], d[o]

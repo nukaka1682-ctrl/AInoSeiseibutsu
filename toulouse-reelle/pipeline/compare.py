@@ -91,6 +91,7 @@ if __name__ == '__main__':
     if sys.argv[1] == 'qa':
         n, seed, out = int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]; cells = [tuple(map(int, a.split(','))) for a in sys.argv[5:]]; inc = np.zeros(len(P['ids']), bool)
         for X, Y in cells: inc |= (P['C'][:, 0] > X - E0 + 10) & (P['C'][:, 0] < X - E0 + 240) & (P['C'][:, 1] > Y - N0 + 10) & (P['C'][:, 1] < Y - N0 + 240)
+        if os.environ.get('QK'): inc &= np.array([k == os.environ['QK'] for k in P['kind']])                                                                  # 写真の種類をしぼる（X・Max・osm）
         c = np.nonzero(inc & P['use'] & (P['w'] >= .7))[0]; rng = np.random.default_rng(seed); rng.shuffle(c); L = []; got = []
         for i in c:
             q = P['C'][i]

@@ -239,7 +239,14 @@ def spread(R, w, I):
 def geometry(X, Y, B):
     """RL の格子での建物・木・影の計算の材料"""
     m = 60; g, b, v, br = sun.surfaces(X, Y, m); ob = lambda a: np.where(a - g > 1.2, a, -99.).astype(np.float32); top = np.maximum(ob(b), ob(v)); c = int((m - MG) / .5); cr = lambda a: cv2.resize(a[c:-c, c:-c], (N, N), interpolation=cv2.INTER_LINEAR); hb = np.maximum(b - g, 0); hv = np.maximum(v - g, 0)
-    ft = PK.foot_mask(X - MG, Y - MG, X + 250 + MG, Y + 250 + MG, RL, B); return dict(g=g, b=b, v=v, top=top, tb=ob(b), crop=cr, hb=cr(hb), hv=cr(np.where(hv > 60, 0, hv)), ft=ft, gone=gone_(X, Y))
+    ft = PK.foot_mask(X - MG, Y - MG, X + 250 + MG, Y + 250 + MG, RL, B); return dict(g=g, b=b, v=v, top=top, tb=ob(b), crop=cr, hb=cr(hb), hv=cr(np.where(hv > 60, 0, hv)), ft=ft, gone=gone_(X, Y), wet=wet_(X, Y, cr(np.where(br - g > 1.2, 1., 0.).astype(np.float32)) if br is not None else None))
+
+def wet_(X, Y, br=None):
+    """川・運河・池の水面（岸から 2 m までもふくむ。橋の上はのぞく）。水の緑色が、岸の木の下の道の色ににじみ込まないように、地面の色の見本から外す"""
+    import civil as CV, shapely, shapely.geometry as sg
+    bx = sg.box(X - MG - 3, Y - MG - 3, X + 253 + MG, Y + 253 + MG); q = [w.intersection(bx) for w in CV.waters() if w.intersects(bx)]
+    if not q: return None
+    m = CV.fill_poly(shapely.union_all(q).buffer(2.), X - MG, Y + 250 + MG, RL, N, N) > 0; return m if br is None else m & (cv2.dilate(br, np.ones((9, 9), np.uint8)) < .5)
 
 def gone_(X, Y):
     """取りこわされた建物の番号の図（なければ None）"""
@@ -264,7 +271,7 @@ def aerial(kind, X, Y, S, ref=None):
     if kind == 'hr':                                                                       # 高い建物ほど、かたむいて写る幅が広い（高さの 1/3 くらい）
         for H_ in (10.5, 14, 18, 24):
             if (S['hb'] > H_).any(): near = np.maximum(near, cv2.dilate((S['hb'] > H_).astype(np.float32), cv2.getStructuringElement(2, (int(2 * H_ * .33 / RL) | 1,) * 2)) * .95)
-    base = have * ~can * ~fe; Y_ = L.mean(-1)
+    base = have * ~can * ~fe; Y_ = L.mean(-1); base = base if S.get('wet') is None else base * ~S['wet']
     hy = None
     if ref is not None:                                                                    # いまはもう無い木や建物の影: 新しい写真で日なたなのに、古い写真だけがずっと暗い所
         rb_ = ref['base'] * (ref['m'] < .1) * (ref['near'] < .5); e = nblur(Y_, base + 1e-4, .5 / RL)[0] - nblur(ref['L'].mean(-1), rb_ + 1e-4, .5 / RL)[0]; ok = (base > 0) & (rb_ > 0) & (dt < .3); vf = cv2.dilate((cv > 1.8).astype(np.uint8), cv2.getStructuringElement(2, (int(16 / RL) | 1,) * 2)) == 0; q = e[ok & vf & (dt < -1.8)]; q = q if len(q) > 3000 else e[ok & (dt < -1.8)]
