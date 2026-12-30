@@ -3,6 +3,10 @@
 import numpy as np, cv2, math
 DT = 8.                                       # 計算に使う細かさ（px/m）
 
+def small(b, k):
+    """1/k に縮めた写真（とても小さい写真でも 1 px は残す）"""
+    a = cv2.imdecode(np.frombuffer(b, np.uint8), 1); return cv2.resize(a, (max(1, a.shape[1] // k), max(1, a.shape[0] // k)), interpolation=cv2.INTER_AREA)
+
 def big_median(x, k):
     """大きな中央値フィルタ（窓や戸口を無視して、壁そのものの明るさを読む）。x は float（0..1 に収まる）"""
     k = max(3, int(k) | 1); a, b = float(x.min()), float(x.max())

@@ -34,7 +34,7 @@ def dark(B, C, R, lt):
         r = R[i]; L = []
         if r['miss'] > .55 or r['q'] < .12: continue
         for b in r['b']:
-            a = cv2.imdecode(np.frombuffer(b['im'], np.uint8), cv2.IMREAD_REDUCED_COLOR_8).astype(np.float32); c = cv2.resize(cv2.imdecode(np.frombuffer(b['cov'], np.uint8), 0), (a.shape[1], a.shape[0]), interpolation=cv2.INTER_AREA) > 128; L.append((np.log(a + 6).mean(-1)[c], b['zb']))
+            a = T.small(b['im'], 8).astype(np.float32); c = cv2.resize(cv2.imdecode(np.frombuffer(b['cov'], np.uint8), 0), (a.shape[1], a.shape[0]), interpolation=cv2.INTER_AREA) > 128; L.append((np.log(a + 6).mean(-1)[c], b['zb']))
         x = np.concatenate([q for q, z in L if z > r['b'][-1]['zb'] + .1] or [q for q, _ in L])
         if len(x) < 12: continue
         r0, s, _, _ = T.even(v); j = ix[r['ids'][0]]; f = B[C[i]['b']]['rec']['key'][2] in ('f', 'c'); h = sum(b['zt'] - b['zb'] for b in r['b']); K.append((i, v[0])); Q.append((s * (float(np.median(x)) - r0), r['len'] * h, *P['C'][j][:2], when(M['M'][M['idx'][r['ids'][0]]], v[0]).timestamp(), v[1], f, not f and r['len'] > 4 and h > 3.5))

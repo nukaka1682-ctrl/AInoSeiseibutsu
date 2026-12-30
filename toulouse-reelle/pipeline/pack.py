@@ -5,7 +5,7 @@ for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '
 import json, pickle, time, math, base64, numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
-import facades as F, facades_run as FR, charts as CH, tone as T, mesh as M, civil as CV, fmt as FM, alsace as AL, capitole as CAP, saintpierre as SP, capfront as CF, lit as LT, regular as RG, tramrail as TRL, poteaux as PT, objets as OB, balises as BL, docks as DK, motos as MT, apports as AP, garde as GR, pavecol as PVC
+import facades as F, facades_run as FR, charts as CH, tone as T, mesh as M, civil as CV, fmt as FM, alsace as AL, capitole as CAP, saintpierre as SP, capfront as CF, lit as LT, regular as RG, tramrail as TRL, poteaux as PT, reverberes as RV, objets as OB, balises as BL, docks as DK, motos as MT, apports as AP, garde as GR, pavecol as PVC
 import shapely, shapely.wkb, shapely.affinity, shapely.geometry as sg, mapbox_earcut as ec
 from scipy.ndimage import distance_transform_edt
 cv2.setNumThreads(1)
@@ -123,7 +123,7 @@ def tarp(r):
     if 0 < r['lum'] < 12: return None                                                              # 真っ暗で使えない写真
     M = []; T_ = U = 0.
     for b in r['b']:
-        c = cv2.imdecode(np.frombuffer(b['cov'], np.uint8), 0); a = cv2.resize(cv2.imdecode(np.frombuffer(b['im'], np.uint8), cv2.IMREAD_REDUCED_COLOR_4), (c.shape[1], c.shape[0]), interpolation=cv2.INTER_AREA).astype(np.float32); m = ((a[..., 0] > 1.55 * a[..., 2] + 14) & (a[..., 0] > 1.12 * a[..., 1]) & (a[..., 0] > 46)).astype(np.float32); d = 8 / b['D']; k = cv2.blur(m, (max(3, int(1.1 / d) | 1),) * 2) > .42; s = (b['zt'] - b['zb']) / c.shape[0]; n, lb, st, _ = cv2.connectedComponentsWithStats((k & (c > 127)).astype(np.uint8)); K = np.zeros(c.shape, bool)
+        c = cv2.imdecode(np.frombuffer(b['cov'], np.uint8), 0); a = cv2.resize(T.small(b['im'], 4), (c.shape[1], c.shape[0]), interpolation=cv2.INTER_AREA).astype(np.float32); m = ((a[..., 0] > 1.55 * a[..., 2] + 14) & (a[..., 0] > 1.12 * a[..., 1]) & (a[..., 0] > 46)).astype(np.float32); d = 8 / b['D']; k = cv2.blur(m, (max(3, int(1.1 / d) | 1),) * 2) > .42; s = (b['zt'] - b['zb']) / c.shape[0]; n, lb, st, _ = cv2.connectedComponentsWithStats((k & (c > 127)).astype(np.uint8)); K = np.zeros(c.shape, bool)
         for j in range(1, n):                                                                      # 青い扉や店先は残す。覆いは大きくて明るい
             if st[j][4] * s * s >= 12 and st[j][2] * s >= 3 and st[j][3] * s >= 3 and st[j][4] > .5 * st[j][2] * st[j][3] and a[..., 0][lb == j].mean() > 88: K |= lb == j
         M.append((c, K)); T_ += K.sum() * s; U += (c > 127).sum() * s
@@ -174,7 +174,7 @@ def shade(r):
     """壁の写真のおおよその色: 上のほうの、写っている所の (ln R/G, ln B/G, ln 明るさ)"""
     P = []
     for b in r['b'][:1]:
-        c = cv2.imdecode(np.frombuffer(b['cov'], np.uint8), 0); a = cv2.resize(cv2.imdecode(np.frombuffer(b['im'], np.uint8), cv2.IMREAD_REDUCED_COLOR_8), (c.shape[1], c.shape[0]), interpolation=cv2.INTER_AREA).astype(np.float32); P.append(a[c > 160])
+        c = cv2.imdecode(np.frombuffer(b['cov'], np.uint8), 0); a = cv2.resize(T.small(b['im'], 8), (c.shape[1], c.shape[0]), interpolation=cv2.INTER_AREA).astype(np.float32); P.append(a[c > 160])
     P = np.concatenate(P)
     if len(P) < 12: return None
     y = P.mean(1); lo, hi = np.percentile(y, [30, 88]); m = np.median(P[(y >= lo) & (y <= hi)], 0) + 4; return np.array([math.log(m[2] / m[1]), math.log(m[0] / m[1]), math.log(m.mean())])
@@ -183,7 +183,7 @@ def lendable(r):
     """この壁の写真は、写真のない壁に貸せるか → 減点（植え込み・つたの緑や、暗すぎる絵ほど大きい）"""
     g = l = n = 0
     for b in r['b']:
-        c = cv2.imdecode(np.frombuffer(b['cov'], np.uint8), 0); a = cv2.resize(cv2.imdecode(np.frombuffer(b['im'], np.uint8), cv2.IMREAD_REDUCED_COLOR_8), (c.shape[1], c.shape[0]), interpolation=cv2.INTER_AREA).astype(np.float32); m = c > 127; k = b['zt'] - b['zb']; k *= k / c.shape[0] ** 2
+        c = cv2.imdecode(np.frombuffer(b['cov'], np.uint8), 0); a = cv2.resize(T.small(b['im'], 8), (c.shape[1], c.shape[0]), interpolation=cv2.INTER_AREA).astype(np.float32); m = c > 127; k = b['zt'] - b['zb']; k *= k / c.shape[0] ** 2
         g += k * (m & (a[..., 1] > 1.03 * a[..., 2] + 2) & (a[..., 1] > 1.12 * a[..., 0] + 4)).sum(); l += k * a[m].mean(1).sum() if m.any() else 0; n += k * m.sum()
     n = max(n, 1e-6); return 3. * max(0., g / n - .03) + 1.6 * max(0., .85 - l / n / 105.)
 
@@ -895,7 +895,7 @@ def props(t):
     """タイルの小物（props.py の出力）。位置は cm、角度は度"""
     X = int((t[0] * TS + E0) // 250 * 250); Y = int((t[1] * TS + N0) // 250 * 250); p = f'{OUT}/prop/{X}_{Y}.json'; x0, y0 = t[0] * TS + E0, t[1] * TS + N0
     if not os.path.exists(p): return None
-    J = SP.apply(X, Y, AP.apply(X, Y, OB.apply(X, Y, PT.apply(X, Y, MT.apply(X, Y, DK.apply(X, Y, BL.apply(X, Y, json.load(open(p))))))))); sh = [q for q in J['item'] if q[0] in ('abri', 'bus_stop', 'bus_stm')]; J['para'] = [p for p in J.get('para', []) if not isinstance(p, list) or all(math.hypot(p[0] - q[1], p[1] - q[2]) > 1.5 for q in sh)]      # 点群で「日よけ」に見えた物が、バス停の屋根そのもの
+    J = SP.apply(X, Y, AP.apply(X, Y, OB.apply(X, Y, RV.apply(X, Y, PT.apply(X, Y, MT.apply(X, Y, DK.apply(X, Y, BL.apply(X, Y, json.load(open(p)))))))))); sh = [q for q in J['item'] if q[0] in ('abri', 'bus_stop', 'bus_stm')]; J['para'] = [p for p in J.get('para', []) if not isinstance(p, list) or all(math.hypot(p[0] - q[1], p[1] - q[2]) > 1.5 for q in sh)]      # 点群で「日よけ」に見えた物が、バス停の屋根そのもの
     J['item'] = curb(X, Y, J['item']); inn = lambda x, y: x0 <= x < x0 + TS and y0 <= y < y0 + TS; c = lambda x, y, z: [round((x - x0) * 100), round((y - y0) * 100), round((z - H0) * 100)]; r = lambda v, k=100: round(v * k)
     return dict(c=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5]), r(q[6]), *q[7]] + ([round(q[10] * 1000)] if len(q) > 10 and q[10] else []) for q in J['car'] if inn(*q[:2]) and not q[8]], l=[c(*q[:3]) + [r(q[3]), r(q[4]), r(q[5]), q[6], round(q[7])] + ([q[8]] if len(q) > 8 else []) for q in J['lamp'] if inn(*q[:2])], m=[c(*q[:3]) + [r(q[3]), q[4]] for q in J.get('mast', []) if inn(*q[:2])], b=[c(*q[:3]) + [r(q[3])] + ([r(q[4]), *q[5:6]] if len(q) > 4 else []) for q in J['post'] if inn(*q[:2])], x=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5])] for q in J.get('barr', []) if inn(*q[:2])], p=[c(*q[:3]) + [round(q[3]), r(q[4]), r(q[5]), r(q[6]), *q[7]] + ([r(q[8])] if len(q) > 8 else []) for q in J['para'] if inn(*q[:2])], i=[[q[0]] + c(*q[1:4]) + [q[4]] + [r(v) for v in q[5:]] for q in J['item'] if inn(*q[1:3])], w=lines(J.get('wire', []), t), **(dict(np=[c(*q[:3]) + [r(q[3]), q[4], q[5], r(q[6]), *q[7:]] for q in J['np'] if inn(*q[:2])], io=[c(*q) for q in J['iso'] if inn(*q[:2])]) if 'np' in J else {}))
 
