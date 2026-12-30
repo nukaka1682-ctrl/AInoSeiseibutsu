@@ -61,13 +61,13 @@ void main() { vec4 t = texture(uMap, vU); float a = (t.a - .5) / max(fwidth(t.a)
     this.bark = new T.RawShaderMaterial({ glslVersion: T.GLSL3, uniforms: { ...U }, side: T.DoubleSide, vertexShader: VS + /* glsl */`in vec4 position, normal; in vec2 uv; out vec3 vW, vN; out vec2 vU; flat out int vK; void main() { vec4 w = modelMatrix * vec4(position.xyz, 1.); vW = w.xyz; vN = normal.xyz; vU = uv; vK = int(position.w + .5); gl_Position = projectionMatrix * viewMatrix * w; }`,
       fragmentShader: FS + LIGHT + /* glsl */`in vec3 vW, vN; in vec2 vU; flat in int vK;
 void main() { vec3 n = normalize(vN), c; vec2 u = vU; float g = vn(u * .9) * .6 + vn(u * 2.7) * .4;
-  if (vK == 0) { float a = vn(u * vec2(.16, .075) + 7.) * .65 + vn(u * vec2(.42, .2)) * .35, b = vn(u * vec2(.13, .06) + 31.) * .6 + vn(u * vec2(.36, .17) + 5.) * .4; c = mix(vec3(.33, .315, .25), vec3(.47, .45, .365), smoothstep(.46, .56, a)); c = mix(c, vec3(.245, .222, .178), .75 * smoothstep(.56, .64, b)); }
+  if (vK == 0) { float a = vn(u * vec2(.16, .075) + 7.) * .65 + vn(u * vec2(.42, .2)) * .35, b = vn(u * vec2(.13, .06) + 31.) * .6 + vn(u * vec2(.36, .17) + 5.) * .4; c = mix(vec3(.225, .216, .172), vec3(.318, .306, .249), smoothstep(.44, .58, a)); c = mix(c, vec3(.168, .153, .122), .75 * smoothstep(.55, .65, b)); }
   else if (vK > 9) {                                                  // ヤシ: 10 葉 11 かれた葉 12 毛の幹
     if (vK == 12) { float a = vn(u * vec2(.55, .10) + 5.), b = vn(u * vec2(.10, .34) + 17.); c = mix(vec3(.085, .066, .050), vec3(.235, .188, .140), smoothstep(.2, .8, a * .6 + b * .4)); }
     else { if (dot(n, vW - uCam) > 0.) n = -n; c = (vK == 10 ? mix(vec3(.046, .068, .018), vec3(.066, .090, .025), u.y / 90.) : vec3(.21, .155, .085)); float q = dot(n, uSunDir), s = shadowAt(vW + uSunDir * .12, uSunDir); vec3 L = uSunCol * s * (max(q, 0.) * vec3(1.9, 1.85, 1.1) + max(-q, 0.) * vec3(1., 1.1, .5)) + ambient(normalize(n + vec3(0., .4, 0.)), .75); oC = done(c * L + uSunCol * s * .035 * pow(max(dot(reflect(normalize(vW - uCam), n), uSunDir), 0.), 12.), vW); return; } }
   else if (vK == 9) { float a = vn(u * vec2(.24, .06) + 9.); c = mix(vec3(.165, .155, .118), vec3(.265, .25, .195), smoothstep(.3, .72, a)); }
   else if (vK == 4) c = mix(vec3(.16, .10, .07), vec3(.34, .22, .15), smoothstep(.35, .7, vn(u * vec2(.22, .11)))); else { float f = abs(vn(u * vec2(.62, .13) + 3.) - .5) * 2., h = vn(u * vec2(.05, .035) + 11.); c = mix(vec3(.105, .092, .074), vec3(.205, .184, .152), smoothstep(.02, .42, f)) * mix(.82, 1.18, h); }
-  c *= .75 + .5 * g; float nl = max(dot(n, uSunDir), 0.), s = nl > 0. ? shadowAt(vW, n) : 0.; oC = done(c * (uSunCol * nl * s + ambient(n, vK == 0 ? .46 : .36) * vec3(1., .985, .88)), vW); }` });
+  c *= .75 + .5 * g; float nl = max(dot(n, uSunDir), 0.), s = nl > 0. ? shadowAt(vW, n) : 0.; oC = done(c * (uSunCol * nl * s + ambient(n, (vK == 0 ? .46 : .36) * mix(1., .42, smoothstep(280., 640., vU.y))) * vec3(1., .985, .88)), vW); }` });
     city.onTile.push((t, on) => on ? this.add(t) : this.del(t));
   }
   add(t) {
