@@ -1,6 +1,8 @@
 // 木（裏方で動く）: 本物の樹冠の升目 → 葉の房の位置、幹と枝の形
 const rnd = s => () => { s |= 0; s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
-function ids(b) { const s = atob(b), o = []; let v = 0, k = 0, a = 0; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); v += (c & 127) * 2 ** k; if (c & 128) k += 7; else { a += v; o.push(a); v = 0; k = 0; } } return o; }
+function ids(b) {
+  if (b[0] === '~') { const o = []; let v = 0, m = 1, a = 0; for (let i = 1; i < b.length; i++) { const c = b.charCodeAt(i) - 35; v += c % 46 * m; if (c > 45) m *= 46; else { a += v; o.push(a); v = 0; m = 1; } } return o; }      // 公開用の短い書き方（site.py slim）
+  const s = atob(b), o = []; let v = 0, k = 0, a = 0; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); v += (c & 127) * 2 ** k; if (c & 128) k += 7; else { a += v; o.push(a); v = 0; k = 0; } } return o; }
 // ヤシ: うちわ形の葉（シュロ・チャボトウジュロ）か、羽の形の長い葉（フェニックス）を、立体で作る。単位は cm
 function palm(B, R, tx, ty, tz, cx, cy, top, rc, dia) {
   const V = (x, y, z, n, k, u, v) => { B.p.push(x, z, -y, k); B.n.push(n[0] * 127, n[2] * 127, -n[1] * 127, 0); B.u.push(u, v); return B.p.length / 4 - 1; }, un = v => { const l = Math.hypot(...v) || 1; return v.map(q => q / l); }, at = (p, d, l) => [p[0] + d[0] * l, p[1] + d[1] * l, p[2] + d[2] * l], cr = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], tri = (...q) => B.i.push(...q);

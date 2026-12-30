@@ -57,8 +57,23 @@ def evergreen(x, y):
         A = np.load(p); _E = (cKDTree(A[:, :2]), A[:, 2] > 0)
     d, i = _E[0].query(np.c_[x, y]); return (d < 3.7) & _E[1][i]
 
+def points_ras(X, Y, m):
+    """LiDAR の原本を持っていない所（外がわ）: 格子（木の最高点 0.25 m・最低点 0.5 m、未分類の最高点 0.25 m）から、点のかわりを作る。樹冠の表・裏・横と、中の少し"""
+    w = (X - m, Y - m, X + 250 + m, Y + 250 + m); v, o, lo = (ras_window(k, *w).astype(np.float32) for k in ('veg', 'oth', 'vlo')); H, W = v.shape; x, y = X - m + (np.arange(W) + .5) * .25, Y + 250 + m - (np.arange(H) + .5) * .25; P = []
+    for A, c in ((v, 5), (o, 1)): j, i = np.nonzero(np.isfinite(A)); P.append(np.c_[x[i], y[j], A[j, i], np.full(len(i), c)])
+    q = np.where(np.isfinite(v), v, -1e4).reshape(H // 2, 2, W // 2, 2).max((1, 3)); has = (q > 0) & np.isfinite(lo); b = np.where(has, lo, 1e4); q = np.where(has, q, -1e4); X2, Y2 = np.meshgrid(x[::2] + .125, y[::2] - .125); rng = np.random.default_rng(X * 7 + Y); P.append(np.c_[X2[has], Y2[has], b[has], np.full(has.sum(), 4)])
+    for k in range(1, 60):
+        z = b + .55 * k; on = has & (z < q - .25)
+        if not on.any(): break
+        inn = np.ones_like(on)
+        for a, e in ((0, 1), (0, -1), (1, 1), (1, -1)): qn, bn = np.roll(q, e, a), np.roll(b, e, a); inn &= (bn <= z) & (qn >= z)
+        s = on & (~inn | (rng.random(on.shape) < .05)); P.append(np.c_[X2[s], Y2[s], z[s], np.full(s.sum(), 4)])
+    return np.concatenate(P)
+
+RASTER = bool(int(os.environ.get('RASTREE', '0')))                                             # 1: 点群の原本のかわりに、格子を使う
 def points(X, Y, m, ter=()):
     """窓の中の LiDAR の点（植物と未分類）。ter: この多角形の中は、「建物」の点も未分類として入れる（テラスの日よけ）"""
+    if RASTER: return points_ras(X, Y, m)
     from laspy import CopcReader, Bounds
     P = []; x0, y0, x1, y1 = X - m, Y - m, X + 250 + m, Y + 250 + m
     for kx in range(int(x0 // 1000), int(x1 // 1000) + 1):
@@ -123,7 +138,7 @@ def cell(X, Y):
             dd, j = cKDTree(V[a]).query(V[f], distance_upper_bound=1.5); q = np.isfinite(dd); q[q] &= ~((yg[own[a[j[q]]]]) & (hv[f[q]] > 7.5))
             if not q.any(): break
             own[f[q]] = own[a[j[q]]]
-    out = []; trk = cKDTree(oth[:, :2]) if len(oth) else None
+    out = []; trk = cKDTree(oth[:, :2]) if len(oth) and not RASTER else None
     def emit(k, x, y, z, hh, dia, vs, pts, col):
         q = np.floor(pts / vs).astype(np.int64); u, cn = np.unique(q, axis=0, return_counts=True)
         if len(u) > 12: d, _ = cKDTree(u).query(u, k=3); u = u[d[:, 2] < 1.8]
@@ -148,7 +163,7 @@ def cell(X, Y):
                     q = oth[j]; dq = np.hypot(q[:, None, 0] - q[None, :, 0], q[:, None, 1] - q[None, :, 1]); n0, n1 = (dq < .42).sum(1), ((dq > .6) & (dq < 1.15)).sum(1); ex_ = np.array([np.ptp(q[dq[u] < .42, 2]) for u in range(len(q))]); dc = np.hypot(q[:, 0] - x, q[:, 1] - y)
                     sc = np.where((n0 >= 4) & (ex_ > .8) & (n1 < .7 * n0) & (dc < rs), np.minimum(n0, 14) * np.exp(-dc ** 2 / (2 * (.5 * rs) ** 2)), 0); u = sc.argmax()
                     if sc[u] > 0: x, y = q[dq[u] < .42, :2].mean(0)
-            dia = np.clip((.9 * top ** 1.12 + 1.1 * ext) * (1.5 if k == 0 else 1.0), 5, 130) if k != 7 else 0; vs = .4 if top < 4 else .5 if top < 9 else .65 if top < 16 else .8; emit(k, x, y, z, top, dia, vs, pts, tint(pts))
+            dia = np.clip((.9 * top ** 1.12 + 1.1 * ext) * (1.5 if k == 0 else 1.0), 5, 130) if k != 7 else 0; vs = .4 if top < 4 else .5 if top < 9 else .65 if top < 16 else .8; vs = round(vs * (1.2 if RASTER else 1), 2); emit(k, x, y, z, top, dia, vs, pts, tint(pts))
         elif kn and k >= 0:                                                                   # 台帳にあるが LiDAR に写っていない（あとから植えた若木）
             hh = hk if hk else {1: 4.0, 2: 6.0, 3: 8.0}.get(int(st), 4.5); hh = min(hh, 6.5); a, b = px(np.array([x]), np.array([y])); r = 1 if hh < 5 else 2
             if pr.max() > 0 and ex[max(0, a[0] - 4):a[0] + 5, max(0, b[0] - 4):b[0] + 5].max(initial=0) < 14: continue      # 写真に緑がない → もうない木

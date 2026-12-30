@@ -36,7 +36,7 @@ def picture(X, Y, m=MG):
         for j in (-1, 0, 1):
             f = f'{OUT}/gnd/{X + 250 * j}_{Y + 250 * i}'
             if not os.path.exists(f + '.webp'): continue
-            I = cv2.imread(f + '.webp'); c = cv2.imread(f + '_k.png', 0); c = cv2.imread(f + '_c.png', 0) if c is None else c
+            I = cv2.imread(f + '.webp'); I = I if I is None or I.shape[0] == n else cv2.resize(I, (n, n), interpolation=cv2.INTER_LINEAR); c = cv2.imread(f + '_k.png', 0); c = cv2.imread(f + '_c.png', 0) if c is None else c
             for D, S, q in ((G, I, k), (H, c, a)):
                 if S is None: continue
                 N = S.shape[0]; r0, c0 = q - i * N, q + j * N; y0, y1, x0, x1 = max(0, r0), min(D.shape[0], r0 + N), max(0, c0), min(D.shape[1], c0 + N)

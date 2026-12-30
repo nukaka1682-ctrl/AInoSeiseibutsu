@@ -2,7 +2,7 @@
 import * as T from 'three';
 import { matWall, matGen, matTop, matTex, matDepth, matDepthGen } from './mats.js';
 import { matWater } from './water.js';
-import { unbox, take } from './box.js';
+import { unbox, take, bytes } from './box.js';
 export const TS = 125;
 export class Pool {
   constructor(n, url) { this.w = []; this.q = []; this.cb = new Map(); this.id = 0; for (let i = 0; i < n; i++) { const w = new Worker(url, { type: 'module' }); w.busy = 0; w.onmessage = e => { const { id, r, err } = e.data, c = this.cb.get(id); this.cb.delete(id); w.busy--; this.pump(); err ? c[1](new Error(err)) : c[0](r); }; this.w.push(w); } }
@@ -21,7 +21,7 @@ export class City {
     const x = gl.getContext(); const e = k => x.getExtension(k); this.fmt = e('EXT_texture_compression_bptc') ? 'bc7' : e('WEBGL_compressed_texture_astc') ? o.touch ? 'astc5' : 'astc4' : e('WEBGL_compressed_texture_s3tc') ? 'bc1' : e('WEBGL_compressed_texture_etc') ? 'etc1' : 'rgba'; if (o.fmt) this.fmt = o.fmt;
   }
   // 街のデータの置き場: 目次に番号（id）があればアップロード領域、なければ page の隣の city フォルダ
-  url(n, ext) { const k = this.ix.id?.[n]; return k ? new URL('/_blob/' + k, import.meta.url).href : `${this.base}/${n}${ext}`; }
+  url(n, ext) { const z = this.ix.at?.[n]; if (z) return this.url('z' + z[0], '.webp') + `#${z[1]}-${z[2]}`; const q = this.ix.pk?.[n]; if (q) return this.url(q, '.webp') + '#' + n; const k = this.ix.id?.[n]; return k ? new URL('/_blob/' + k, import.meta.url).href : `${this.base}/${n}${ext}`; }
   tex(M) { const F = { bc7: T.RGBA_BPTC_Format, astc4: T.RGBA_ASTC_4x4_Format, astc5: T.RGBA_ASTC_5x5_Format, bc1: T.RGB_S3TC_DXT1_Format, etc1: T.RGB_ETC2_Format }[this.fmt]; let t; if (F) { t = new T.CompressedTexture(M, M[0].width, M[0].height, F); } else { t = new T.DataTexture(M[0].data, M[0].width, M[0].height, T.RGBAFormat); t.mipmaps = M; } t.minFilter = T.LinearMipmapLinearFilter; t.magFilter = T.LinearFilter; t.generateMipmaps = false; t.anisotropy = this.aniso; t.flipY = false; t.needsUpdate = true; return t; }
   dist(i, j, p = this.pos) { const x = Math.max(i * TS - p.x, 0, p.x - (i + 1) * TS), y = Math.max(j * TS + p.z, 0, -p.z - (j + 1) * TS); return Math.hypot(x, y); }
   update(p, vel) {
@@ -49,7 +49,7 @@ export class City {
   // 1 升ぶんの絵をまとめたファイル（site.py の bundle）から、1 枚を取り出す。最近の 5 個は取っておく
   async part(t, f) {
     const u = this.url(`w${t.i >> 1}_${t.j >> 1}`, '.webp'), M = this.bx ||= new Map(); let p = M.get(u);
-    if (!p) { p = fetch(u).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.arrayBuffer(); }).then(unbox); p.catch(() => M.delete(u)); } else M.delete(u);
+    if (!p) { p = bytes(u, (a, o) => fetch(a, o).then(r => { if (!r.ok) throw new Error(a + ' ' + r.status); return r; })).then(unbox); p.catch(() => M.delete(u)); } else M.delete(u);
     M.set(u, p); while (M.size > 5) M.delete(M.keys().next().value); return take(await p, f);
   }
   async fine(t) {

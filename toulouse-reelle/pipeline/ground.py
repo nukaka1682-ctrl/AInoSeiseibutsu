@@ -11,7 +11,7 @@ from common import *
 import panolib as PL, facades as F, facades_run as FR, sun, tone as T, fetch_ortho as FO, festival as FS
 import pack as PK, quiet as QT, lanes as LN, stale as ST, mend as MD, even as EVN, near as NRR
 cv2.setNumThreads(1)
-GD = os.environ.get('GOUT') or OUT + '/gnd'; NEAR = bool(int(os.environ.get('GNEAR', '1'))); RL = .25; NH = 4096; RH = 250 / NH; MG = 16; N = int((250 + 2 * MG) / RL); GH = int(round(MG / RH)); NF = NH + 2 * GH
+GD = os.environ.get('GOUT') or OUT + '/gnd'; NEAR = bool(int(os.environ.get('GNEAR', '1'))); RL = .25; NH = int(os.environ.get('GNH', 4096)); RH = 250 / NH; MG = 16; N = int((250 + 2 * MG) / RL); GH = int(round(MG / RH)); NF = NH + 2 * GH
 BG = np.ones(20, np.float32); BG[[0, 1]] = 0; BG[9] = .1; BG[3] = .7                        # 地面でない度合い
 SL = .6 / RL                                                                               # 大きな濃淡と細かい模様の境（画素）
 CAL = dict(a=[1., 1., 1.], b=[0., 0., 0.])                                                  # 20 cm 写真の色 → 5 cm 写真の色

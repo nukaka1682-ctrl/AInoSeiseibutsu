@@ -35,7 +35,12 @@ def load_cells(X, Y, m=1, fen=True):
             p = f'{OUT}/fen/{X + 250 * i}_{Y + 250 * j}.pkl'                      # 敷地の塀・柵（fences.py）
             if fen and os.path.exists(p):
                 for k, r in enumerate(pickle.load(open(p, 'rb'))['rec']): r['key'] = (X + 250 * i, Y + 250 * j, 'f', k); r['own'] = (i == 0 and j == 0); R.append(r)
-    import ruin as RU, decks as DK, ghosts as GH, newer as NW, scaff as SF, notches as NT, fenveto as FV, festival as FS, civrail as CR, canopy as CN, rails as RL, fengone as FG; import saintpierre as SP; R = [SP.push(r) for r in R if not SP.gone(r)]; R = doubled(R, W) if fen else R; R = [q for r in R for q in CR.swap(r)]; return [CN.swap(q) for r in R if not FV.hit(r) and not FG.hit(r) and not FS.hit(r) and not RU.hit(r) and not DK.hit(r) and not GH.hit(r) and not SF.hit(r) and not NW.fix(r) for p in NT.swap(r) for q in RL.swap(p)]
+    import toits as TT, ruin as RU, decks as DK, ghosts as GH, newer as NW, scaff as SF, notches as NT, fenveto as FV, festival as FS, civrail as CR, canopy as CN, rails as RL, fengone as FG; import saintpierre as SP; R = [SP.push(r) for r in R if not SP.gone(r)]; R = doubled(R, W) if fen else R; R = [TT.swap(q) for r in R for q in CR.swap(r)]; return [CN.swap(q) for r in R if not FV.hit(r) and not FG.hit(r) and not FS.hit(r) and not RU.hit(r) and not DK.hit(r) and not GH.hit(r) and not SF.hit(r) and not NW.fix(r) for p in NT.swap(r) for q in RL.swap(p)]
+
+HOLY = {'Eglise', 'Chapelle', 'Tour, donjon', 'Château', 'Monument', 'Fort, blockhaus, casemate', 'Arc de triomphe'}
+def holy(b):
+    """教会・塔など。正面の絵を、ほかの壁や自分の裏の壁に使い回すと変なので、写真のない壁は無地のれんがにする"""
+    a = b['rec'].get('attr') or {}; return a.get('nat') in HOLY or a.get('use') == 'Religieux'
 
 def rail(b):
     """向こうが透ける柵か（写真を貼らず、棒で描く）"""
@@ -46,13 +51,18 @@ def was(b):
     a = (b.get('rec') or {}).get('attr') or {}; return a.get('was') == 2
 
 def normal(r):
-    q = np.roll(r, -1, 0); c = np.cross(r - r[0], q - r[0]).sum(0); a = np.linalg.norm(c); return c / max(a, 1e-9), a / 2
+    """面の法線と面積（小さい多角形なので、numpy より、ふつうの足し算のほうが 10 倍速い）"""
+    l = r.tolist() if hasattr(r, 'tolist') else r; x0, y0, z0 = l[0]; u = v = w = 0.0; ax = ay = az = 0.0
+    for x, y, z in l[1:]:
+        x -= x0; y -= y0; z -= z0; u += ay * z - az * y; v += az * x - ax * z; w += ax * y - ay * x; ax, ay, az = x, y, z
+    a = math.sqrt(u * u + v * v + w * w); k = 1 / max(a, 1e-9); return np.array((u * k, v * k, w * k)), a / 2
 
 def tri(rings):
-    P = np.concatenate(rings); e = np.cumsum([len(r) for r in rings]).astype(np.uint32); n, _ = normal(rings[0]); ax = [i for i in range(3) if i != int(np.argmax(np.abs(n)))]
-    t = ec.triangulate_float64(P[:, ax].copy(), e).reshape(-1, 3); T = P[t]
+    P = np.concatenate(rings) if len(rings) > 1 else rings[0]; n, _ = normal(rings[0]); ax = [i for i in range(3) if i != int(np.argmax(np.abs(n)))]
+    if len(rings) == 1 and len(P) == 3: T = P[None].copy()
+    else: e = np.cumsum([len(r) for r in rings]).astype(np.uint32); t = ec.triangulate_float64(P[:, ax].copy(), e).reshape(-1, 3); T = P[t]
     if len(T):                                   # 向きを面の法線に合わせる
-        m = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]) @ n; T[m < 0] = T[m < 0][:, ::-1]
+        U, V = T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]; m = (U[:, 1] * V[:, 2] - U[:, 2] * V[:, 1]) * n[0] + (U[:, 2] * V[:, 0] - U[:, 0] * V[:, 2]) * n[1] + (U[:, 0] * V[:, 1] - U[:, 1] * V[:, 0]) * n[2]; T[m < 0] = T[m < 0][:, ::-1]
     return T
 
 def new_box(r):
@@ -74,12 +84,13 @@ def build(X, Y):
         if not ms: continue
         p = shapely.from_wkb(r['poly']); p = shapely.affinity.translate(p, -E0, -N0); bi = len(B)
         roofs = []; T = []
-        for m in ms:
+        for mi, m in enumerate(ms):
+            x = mi if mi >= r.get('xm', 1 << 30) else 0                      # 塔の張り出しなど、あとから足した立体（toits.py）
             for q in m:
                 q = [np.asarray(k, float) for k in q]; n, a = normal(q[0])
                 if a < 1e-4 or n[2] < -.1: continue
                 if n[2] > .1: roofs.append((q, n, a))
-                else: walls.append(dict(b=bi, q=q, n=n[:2] / max(np.hypot(*n[:2]), 1e-9), ar=a, own=r['own']))
+                else: walls.append(dict(b=bi, q=q, n=n[:2] / max(np.hypot(*n[:2]), 1e-9), ar=a, own=r['own'], x=x))
                 T.append(tri(q))
         B.append(dict(rec=r, poly=p, roofs=roofs, own=r['own'], T=np.concatenate(T) if T else np.zeros((0, 3, 3))))
     # 壁を (s, z) の多角形にする
@@ -154,7 +165,7 @@ def build(X, Y):
         I = [i for i in ii if walls[i]['ring'] < 0 and walls[i]['vis'].area > .8]; I.sort(key=lambda i: -walls[i]['ar']); used = set(); zg = B[bi]['rec']['zg']
         for i in I:
             if i in used: continue
-            w = walls[i]; n, d = w['n'], w['d']; G = [(k, *(lambda s: (s.min(), s.max()))(walls[k]['q'][0][:, :2] @ d)) for k in I if k not in used and walls[k]['n'] @ n > .985 and abs(walls[k]['c'] * (walls[k]['n'] @ n) - w['c']) < .3 and abs(float((walls[k]['q'][0][:, :2].mean(0) - w['q'][0][:, :2].mean(0)) @ n)) < .2]; s0 = next(g[1:] for g in G if g[0] == i); lo, hi = s0; run = [i]; grow = True
+            w = walls[i]; n, d = w['n'], w['d']; G = [(k, *(lambda s: (s.min(), s.max()))(walls[k]['q'][0][:, :2] @ d)) for k in I if k not in used and walls[k]['x'] == w['x'] and walls[k]['n'] @ n > .985 and abs(walls[k]['c'] * (walls[k]['n'] @ n) - w['c']) < .3 and abs(float((walls[k]['q'][0][:, :2].mean(0) - w['q'][0][:, :2].mean(0)) @ n)) < .2]; s0 = next(g[1:] for g in G if g[0] == i); lo, hi = s0; run = [i]; grow = True
             while grow:
                 grow = False
                 for k, a, b in G:

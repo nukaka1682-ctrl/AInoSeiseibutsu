@@ -559,12 +559,12 @@ def load(X, Y):
 
 def near_walls(x0, y0, x1, y1, m=3.):
     """範囲（原点からの m）にかかる壁"""
-    import capitole as CAP; R = []
+    import capitole as CAP, metro as MTO; R = []
     for X in range(int((x0 - m + E0) // 250) * 250, int(x1 + m + E0) + 1, 250):
         for Y in range(int((y0 - m + N0) // 250) * 250, int(y1 + m + N0) + 1, 250):
             for w in load(X, Y)['walls']:
                 a, b = w['P'].min(0), w['P'].max(0)
-                if a[0] < x1 + m and b[0] > x0 - m and a[1] < y1 + m and b[1] > y0 - m and not CAP.wall(w['P']): R.append(w)
+                if a[0] < x1 + m and b[0] > x0 - m and a[1] < y1 + m and b[1] > y0 - m and not CAP.wall(w['P']) and not MTO.wall(w['P']): R.append(w)
     return R
 
 def wall_field(XX, YY, W, reach=2.2):
@@ -600,7 +600,7 @@ def shape_ground(XX, YY, z, cut=.5, phys=False):
         a = g.bounds
         if a[0] > x1 or a[2] < x0 or a[1] > y1 or a[3] < y0: continue
         k = shapely.contains_xy(g, XX, YY); d = c[1] - c[0]; t = np.clip(((XX - c[0][0]) * d[0] + (YY - c[0][1]) * d[1]) / (d @ d), 0, 1); z = np.where(k, h[0] + (h[1] - h[0]) * t, z)
-    import capitole as CAP; return CAP.sink(XX, YY, z), under, wet
+    import capitole as CAP, metro as MTO; z = CAP.sink(XX, YY, z); return (MTO.sink(XX, YY, z) if cut < 1 else z), under, wet                    # 地下鉄の入口の穴は、見える地面だけ（走る計算では、ふさがった平らな面）
 
 def shelves(x0, y0, x1, y1, wd=2.0):
     """壁の上の縁の床（地形の段差のすき間をふさぐ）: [(4 隅 (4,3))]"""
@@ -682,7 +682,7 @@ def style(b):
 def sides(bx):
     """橋の側面・欄干・底 → [(V (4,3), 横 m, 高さ m, 種類)], 落ちないための線 [(x0, y0, x1, y1, z)]。
     種類 100 コンクリート 101 石の胸壁 102 柵 103 鉄の桁 105 切り石 106 れんがの天井 107 抜き穴の中（奥ほど暗い）"""
-    import pontneuf as PN; import ruin as RU; import arches as AR; R = PN.solid(bx) + RU.faces(bx); GD = PN.guards(bx); X0 = sg.box(*bx); a_, g_ = AR.solid(bx); R += a_; GD += g_; import porches as PO; a_, g_ = PO.solid(bx); R += a_; GD += g_; import canopy as CN; a_, g_ = CN.solid(bx); R += a_; GD += g_; import rivers as RV; a_, g_ = RV.solid(bx); R += a_; GD += g_; import capitole as CAP; GD += CAP.guards(bx); import saintpierre as SP; a_, g_ = SP.solid(bx); R += a_; GD += g_
+    import pontneuf as PN; import ruin as RU; import arches as AR; R = PN.solid(bx) + RU.faces(bx); GD = PN.guards(bx); X0 = sg.box(*bx); a_, g_ = AR.solid(bx); R += a_; GD += g_; import porches as PO; a_, g_ = PO.solid(bx); R += a_; GD += g_; import canopy as CN; a_, g_ = CN.solid(bx); R += a_; GD += g_; import rivers as RV; a_, g_ = RV.solid(bx); R += a_; GD += g_; import capitole as CAP, metro as MTO; GD += CAP.guards(bx) + MTO.guards(bx); import saintpierre as SP; a_, g_ = SP.solid(bx); R += a_; GD += g_
     for b in all_bridges():
         if b['clear'] < 1.2 or b.get('special'): continue
         g = local(b); ar = AR.table(b); rv = RV.of(b)

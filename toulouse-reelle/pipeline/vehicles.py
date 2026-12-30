@@ -9,7 +9,7 @@ MD = WORK + '/models/obb/yolov8m-obb.onnx'; VD = OUT + '/veh'; NC = 15; _S = Non
 
 def net():
     global _S
-    if _S is None: import onnxruntime as ort; o = ort.SessionOptions(); o.intra_op_num_threads = int(os.environ.get('VT', 2)); o.enable_cpu_mem_arena = o.enable_mem_pattern = False; _S = ort.InferenceSession(MD, o, providers=['CPUExecutionProvider'])
+    if _S is None: import fastnet; _S = fastnet.net(MD, int(os.environ.get('VT', 1)))
     return _S
 
 def raw(im, th=.18):

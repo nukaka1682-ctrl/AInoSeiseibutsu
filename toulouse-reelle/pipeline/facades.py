@@ -160,33 +160,64 @@ def lowest(vis, up, shp):
     v, u = vis.reshape(shp), up.reshape(shp)
     for k in range(shp[0] - 2, -1, -1): v[k] |= ~u[k] & v[k + 1]
 
+def libre(c, i, shp, img):
+    """写真 i で、壁の升目 shp のうち、木・車・人に隠れていない割合（0〜1、下から上の順）"""
+    P = poses(); w, h = max(4, int(c['len'] * 2)), max(4, int((c['z1'] - c['z0']) * 2)); return cv2.resize((rect(c, P['C'][i], P['R'][i], [img.bad(P['ids'][i])[0]], 2., w, h, c['z1'], 0, step=8) < 100).astype(np.float32), (shp[1], shp[0]), interpolation=cv2.INTER_AREA)[::-1].ravel()
+
 def pick_far(c, scene, D, near, img, rmax=260.):
     """近くの写真で足りない壁を、遠く（川の対岸など）の写真で補う。白とびした写真は使わない"""
-    if c['area'] < 25 or c['z1'] - c['z0'] < 3.5 or 'only' in (c.get('opt') or {}): return []
-    Q, N, shp = grid_pts(c, scene); up = Q[:, 2] > scene.front(c, Q, N, .5) + .1; seen = np.zeros(len(Q), bool)
-    for _, _, v in near: seen |= v.ravel()
-    if not up.any() or seen[up].mean() > .5: return []
-    P = poses(); C = P['C']; mid = Q.mean(0); d = C - mid; r = np.hypot(d[:, 0], d[:, 1]); cs = (d[:, :2] @ N[len(N) // 2][:2]) / np.maximum(r, 1); ff = np.where(P['kind'] == 'X', 2149., P['f']); dn = np.where((r > 25) & (r < rmax) & (cs > .3) & P['use'], ff / np.maximum(r, 1) * cs, 0); k = np.argsort(-dn)[:90]; k = k[dn[k] > 4.]
+    hb = CH.holy(scene.a[0][c['b']])                                          # 教会は、写真のない壁が目立つ（無地になる）ので、一部しか見えない写真も使う
+    if c['area'] < (12 if hb else 25) or c['z1'] - c['z0'] < 3.5 or 'only' in (c.get('opt') or {}): return []
+    Q, N, shp = grid_pts(c, scene); up = Q[:, 2] > scene.front(c, Q, N, .5) + .1; seen = np.zeros(len(Q), bool); P = poses(); C = P['C']; w, h = max(4, int(c['len'] * 2)), max(4, int((c['z1'] - c['z0']) * 2))
+    for i, _, v in near:
+        seen |= v.ravel() & (libre(c, i, shp, img) > .5)
+    if not up.any() or seen[up].mean() > (.8 if hb else .5): return []
+    mid = Q.mean(0); d = C - mid; r = np.hypot(d[:, 0], d[:, 1]); cs = (d[:, :2] @ N[len(N) // 2][:2]) / np.maximum(r, 1); ff = np.where(P['kind'] == 'X', 2149., P['f']); dn = np.where((r > 25) & (r < rmax) & (cs > .3) & P['use'], ff / np.maximum(r, 1) * cs, 0); k = np.argsort(-dn)[:90]; k = k[dn[k] > 4.]
     if not len(k): return []
     fs = scene.far(); out = []
     for i in k:
         d = C[i] - Q; r = np.linalg.norm(d, axis=1); dh = np.hypot(d[:, 0], d[:, 1]); cs = (d * N).sum(1) / np.maximum(dh, .1); j = np.nonzero(up & (cs > .2))[0]
         if len(j) < 2: continue
         vis = np.zeros(len(Q), bool); vis[j] = ~fs.blocked(Q[j] + N[j] * .3, np.broadcast_to(C[i], (len(j), 3))); lowest(vis, up, shp)
-        if vis[up].mean() < .4: continue
+        if vis[up].mean() < (.15 if hb else .4): continue
         out.append((i, np.where(vis, np.clip(ff[i] / r * cs / D, 0, 1) ** .7 * np.clip(cs, 0, 1) ** .5 * P['w'][i], 0), vis))
-    sel = []; have = np.zeros(len(Q)); w, h = max(4, int(c['len'] * 2)), max(4, int((c['z1'] - c['z0']) * 2)); n = 0
-    while out and len(sel) < 5 and n < 12:
+    sel = []; have = np.zeros(len(Q)); n = 0; vu = set()
+    while out and len(sel) < 5 and n < 16:
         g = [np.maximum(o[1] - have, 0)[up].sum() for o in out]; b = int(np.argmax(g))
         if sel and g[b] < .02 * up.sum(): break
-        o = out.pop(b); n += 1; pid = P['ids'][o[0]]; sd = img.get(pid, 'sd')
+        o = out.pop(b); pid = P['ids'][o[0]]; sd = img.get(pid, 'sd')
         if sd is None: continue
+        if o[0] not in vu:                                                                    # 木に隠れた分を引いて、選び直す
+            n += 1; vu.add(o[0]); f = libre(c, o[0], shp, img); o = (o[0], np.where(f > .5, o[1], 0), o[2]); out.append(o); continue
         a = rect(c, C[o[0]], P['R'][o[0]], sd, 2., w, h, c['z1'], 0, step=8); m = (rect(c, C[o[0]], P['R'][o[0]], [img.bad(pid)[0]], 2., w, h, c['z1'], 0, step=8) < 100) & (cv2.resize(o[2].reshape(shp).astype(np.float32)[::-1], (w, h)) > .5)
         if m.sum() < 12 or np.median(a.min(-1)[m]) > 205 or (a.min(-1)[m] > 238).mean() > .25: continue            # 隠れている・白とび
         sel.append(o); have = np.maximum(have, o[1] * 1.15)
     return [(o[0], o[1].reshape(shp), o[2].reshape(shp)) for o in sel]
 
-def pick(c, scene, D, kmax=8, rmax=45.):
+def pick_tour(c, scene, D, img, rmax=420., kmax=6):
+    """塔の高い壁: 真下の写真はひどくつぶれて写るので、少し離れた所の写真を、見上げる角度もふくめた細かさで選ぶ"""
+    if c['area'] < 3 or c['z1'] - c['z0'] < 1.2: return []
+    Q, N, shp = grid_pts(c, scene); up = Q[:, 2] > scene.front(c, Q, N, .5) + .1
+    if not up.any(): return []
+    P = poses(); C = P['C']; mid = Q[up].mean(0); d = C - mid; r = np.linalg.norm(d, axis=1); h = np.hypot(d[:, 0], d[:, 1]); cs = (d[:, :2] @ N[len(N) // 2][:2]) / np.maximum(r, 1); ff = np.where(P['kind'] == 'X', 2149., P['f']); dn = np.where((h > 8) & (r < rmax) & (cs > .25) & P['use'], ff / np.maximum(r, 1) * np.minimum(cs, h / np.maximum(r, 1)), 0); k = np.argsort(-dn)[:140]; k = k[dn[k] > 3.]
+    if not len(k): return []
+    fs = scene.far(); out = []; j = np.nonzero(up)[0]
+    for i in k:
+        vis = np.zeros(len(Q), bool); vis[j] = ~fs.blocked(Q[j] + N[j] * .3, np.broadcast_to(C[i], (len(j), 3))); lowest(vis, up, shp)
+        if vis[up].mean() < .3: continue
+        d = C[i] - Q; r = np.linalg.norm(d, axis=1); cs = (d * N).sum(1) / r; out.append((i, np.where(vis, np.clip(ff[i] / r * np.minimum(cs, np.hypot(d[:, 0], d[:, 1]) / r) / 24, 0, 1) ** .8 * P['w'][i], 0), vis))
+    sel = []; have = np.zeros(len(Q)); w, h = max(4, int(c['len'] * 3)), max(4, int((c['z1'] - c['z0']) * 3)); n = 0
+    while out and len(sel) < kmax and n < 14:
+        g = [np.maximum(o[1] - have, 0)[up].sum() for o in out]; b = int(np.argmax(g))
+        if len(sel) > 2 and g[b] < .02 * up.sum(): break
+        o = out.pop(b); n += 1; pid = P['ids'][o[0]]; sd = img.get(pid, 'sd')
+        if sd is None: continue
+        a = rect(c, C[o[0]], P['R'][o[0]], sd, 3., w, h, c['z1'], 0, step=8); m = (rect(c, C[o[0]], P['R'][o[0]], [img.bad(pid)[0]], 3., w, h, c['z1'], 0, step=8) < 100) & (cv2.resize(o[2].reshape(shp).astype(np.float32)[::-1], (w, h)) > .5)
+        if m.mean() < .15 or np.median(a.min(-1)[m]) > 205 or (a.min(-1)[m] > 238).mean() > .25: continue
+        sel.append(o); have = np.maximum(have, o[1] * 1.1)
+    return [(o[0], o[1].reshape(shp), o[2].reshape(shp)) for o in sel]
+
+def pick(c, scene, D, kmax=8, rmax=45., img=None):
     """この壁をよく見ている写真を選ぶ。戻り値: (番号, 質 (nz,ns), 見通し (nz,ns)) のリスト"""
     P = poses(); op = c.get('opt') or {}; rmax = op.get('rmax', rmax); Q, N, shp = grid_pts(c, scene); zf = scene.front(c, Q, N, .5); up = Q[:, 2] > zf + .1; QV = np.c_[Q[:, :2], np.maximum(Q[:, 2], zf + .22)]      # 地面より下の点は、足元が見えるかどうかで決める（見えない扱いにすると、補間のせいで足元 0.7 m の写真が捨てられる）
     mid = Q.mean(0); C = P['C']
@@ -203,12 +234,15 @@ def pick(c, scene, D, kmax=8, rmax=45.):
         if vis.sum() < 2: continue
         q = np.where(vis, np.clip(dens / D, 0, 1) ** .7 * np.clip(cs, 0, 1) ** .5 * (.4 if rough else P['w'][i]), 0); out.append((i, q, vis))
     if not out: return []
-    A = np.array([o[1] for o in out]); have = np.zeros((3, A.shape[1])); sel = []; left = list(range(len(out)))
+    A = np.array([o[1] for o in out]); have = np.zeros((3, A.shape[1])); sel = []; left = list(range(len(out))); vu = set()
     while left and len(sel) < kmax:
         g = [np.maximum(A[j] - have.min(0), 0).sum() for j in left]; b = int(np.argmax(g))
         if g[b] <= 0 or (g[b] < .03 * A.shape[1] and len(sel) >= 3): break
-        j = left.pop(b); sel.append(j); i0 = have.argmin(0); m = A[j] > have.min(0); have[i0[m], np.nonzero(m)[0]] = A[j][m]
-    return [(out[j][0], A[j].reshape(shp), out[j][2].reshape(shp)) for j in sel]
+        j = left[b]
+        if img is not None and j not in vu and len(vu) < 40:                                    # 木・車・人に隠れた所は、その写真では見えない → 引いて選び直す（足元は、車がどいた写真もあるので少し残す）
+            vu.add(j); A[j] = A[j] * (.06 + .94 * libre(c, out[j][0], shp, img)); continue
+        left.pop(b); sel.append(j); i0 = have.argmin(0); m = A[j] > have.min(0); have[i0[m], np.nonzero(m)[0]] = A[j][m]
+    return [(out[j][0], out[j][1].reshape(shp), out[j][2].reshape(shp)) for j in sel]
 
 def fit_shift(ref, im, mr, mi, D, rng=.7, patch=2.6, minc=.34):
     """基準の絵に対する細かなずれ: 升目ごとの一致探索 → 射影変換（出力 → 補正前）"""
@@ -314,10 +348,15 @@ def burnt(lo):
     """白とび（明るすぎて色が消えた所）の度合い 0..1。赤だけが振り切れても色みが変わるので、弱く数える"""
     a = np.sort(lo, -1); return cv2.GaussianBlur(.35 * (a[..., 2] >= 252).astype(np.float32) + .65 * (a[..., 1] >= 247).astype(np.float32), (0, 0), .45 * DL)
 
-def plan(c, scene, img, D=48, dbg=None):
+def plan(c, scene, img, D=48, dbg=None, gain=None):
     """小さい写真だけで、どの写真のどこを使うかを決める。戻り値は render に渡す dict（使える写真がなければ None）"""
     P = poses(); L, z0, z1 = c['len'], c['z0'], c['z1']; w, h = max(6, int(round(L * DL))), max(6, int(round((z1 - z0) * DL))); V = []; rz = lambda a: cv2.resize(a.astype(np.float32)[::-1], (w, h), interpolation=cv2.INTER_LINEAR)
-    near = pick(c, scene, D); far = pick_far(c, scene, D, near, img)
+    import tours as TO; tw = TO.face(c); near = [] if tw else pick(c, scene, D, img=img); far = pick_tour(c, scene, D, img) if tw else pick_far(c, scene, D, near, img)
+    if gain is not None:                                                                        # 作り直して、壁の gain 以上が写りそうな時だけ先へ進む
+        if not near and not far: return 'non'
+        Q, N, shp = grid_pts(c, scene); up = Q[:, 2] > scene.front(c, Q, N, .5) + .1; seen = np.zeros(len(Q), bool)
+        for i, _, vis in near + far: seen |= vis.ravel() & (libre(c, i, shp, img) > .5)
+        if not up.any() or seen[up].mean() < gain: return 'non'
     for l, (i, q, vis) in [(0, a) for a in near] + [(1, a) for a in far]:
         pid = P['ids'][i]; sd = img.get(pid, 'hd' if l else 'sd')
         if sd is not None: V.append(dict(i=i, s=float(P['s'][i]), id=pid, C=P['C'][i], R=P['R'][i], sd=sd, q=rz(q), vis=rz(vis), X=P['kind'][i] == 'X', far=bool(l)))

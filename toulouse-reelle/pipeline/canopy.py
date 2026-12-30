@@ -20,6 +20,7 @@ def table():
 
 def which(r):
     k = r.get('key')
+    if r.get('cano'): return r['cano']                                                        # toits.py が点群から見つけた張り出し
     if r.get('canopy'): return next((c for c in table() if c['at'] == r['canopy']), None)
     if k is not None and (len(k) != 3 or not isinstance(k[2], (int, np.integer))) or not r.get('meshes'): return None
     b = shapely.from_wkb(r['poly']).centroid; x, y = b.x - E0, b.y - N0
@@ -98,12 +99,23 @@ def shapes():
 def gz(x, y, zg):
     v = np.asarray(ground_at(np.atleast_1d(x) + E0, np.atleast_1d(y) + N0), float) - H0; return np.where(np.isfinite(v) & (abs(v - zg) < 1.6), v, zg)
 
+def auto(bx, m=6.):
+    """toits.py が見つけた張り出し [(表の行, 外形)]。bx に近い升だけを読む"""
+    import toits as TT; R = []; B = sg.box(*bx)
+    for X in range(int((bx[0] + E0 - m) // 250 * 250), int(bx[2] + E0 + m) + 1, 250):
+        for Y in range(int((bx[1] + N0 - m) // 250 * 250), int(bx[3] + N0 + m) + 1, 250):
+            for k, v in TT.load(X, Y).items():
+                if len(v) > 2 and v[2].get('cano'):
+                    g = shapely.affinity.translate(shapely.from_wkb(v[2]['poly']), -E0, -N0)
+                    if g.intersects(B): R.append((v[2]['cano'], g))
+    return R
+
 def open_(bx):
     """当たりの外形から抜く形"""
     B = sg.box(*bx); R = []
     for c, g, *_ in shapes():
         if g.intersects(B): R.append(g.difference(shapely.union_all([sg.box(*k) for k in c['keep']])) if c.get('keep') else g)
-    return R
+    return R + [g for _, g in auto(bx)]
 
 def _floor(c, g, zg):
     import cv2, pack as PK; import porches as PO; v = []; e = g.exterior if g.geom_type == 'Polygon' else max(g.geoms, key=lambda a: a.area).exterior; o = g.centroid
@@ -122,6 +134,12 @@ def col(c): r, g, b = [int(round(v / 255 * 31)) for v in c]; return -1 - (r << 1
 def solid(bx):
     """porches.solid と同じ形: 下面・床・柱 [(V, 横, 高さ, 種類)] と、柱の当たりの線"""
     import pack as PK; R = []; GD = []; B = sg.box(*bx); ins = lambda m: bx[0] <= m[0] < bx[2] and bx[1] <= m[1] < bx[3]
+    for c, g in auto(bx):                                                                     # 張り出しの下面（屋根の面と同じ傾き。奥ほど暗い）。床は本物の地面
+        e = g.boundary; un = np.array(c['under'], float); hh = max(shapely.from_wkb(c['F'][0][0]).centroid.x * c['F'][0][1][0] + shapely.from_wkb(c['F'][0][0]).centroid.y * c['F'][0][1][1] + c['F'][0][1][2] - c['zg'], 2.)
+        for w, pl in c['F']:
+            for p in polys(shapely.from_wkb(w).intersection(B)):
+                V, I = PK.earcut(p); s = np.exp(-shapely.distance(e, shapely.points(V)) / (.8 * hh)); z = V @ np.array(pl[:2]) + pl[2] - c['t'] + .02
+                for t in np.asarray(I).reshape(-1, 3): U_ = np.c_[V[t], z[t]]; U_ = U_ if np.cross(U_[1] - U_[0], U_[2] - U_[0])[2] < 0 else U_[::-1]; R.append((U_, None, None, np.full(3, col(un * (.62 + .38 * s[t].mean())))))
     for c, g, zu, zg in shapes():
         if not g.intersects(B): continue
         kp = shapely.union_all([sg.box(*k) for k in c['keep']]) if c.get('keep') else None; q = g if kp is None else g.difference(kp); fl = 100 + 20 * (1 + (c.get('floor') or _floor(c, g, zg))); e = g.boundary; un = np.array(c.get('under', [70, 74, 72]), float)

@@ -258,7 +258,7 @@ def solid(bx):
     import rivers as RV
     if not _BOX.buffer(3).intersects(sg.box(*bx)): return [], []
     s = RV.Kit.__new__(RV.Kit); s.q = dict(o=A_, d=D_, n=N_); s.bx, s.R, s.GD = bx, [], []; s.zd = zc; code, bars = RV.code, RV.bars; z_ = lambda t, d: float(zc(t)) + d
-    COPE, PLIN, PANL, BLOC, LOW, KERB, TURQ, IRON, IRO2 = code(156, 148, 132), code(132, 123, 107), code(140, 132, 115), code(156, 148, 132), code(148, 140, 132), code(156, 156, 148), code(66, 158, 150), code(146, 166, 172), code(164, 182, 186)
+    COPE, PLIN, PANL, BLOC, LOW, KERB, TURQ, IRON, IRO2 = code(156, 148, 132), code(132, 123, 107), code(140, 132, 115), code(115, 107, 99), code(148, 140, 132), code(156, 156, 148), code(66, 158, 150), code(146, 166, 172), code(164, 182, 186)
     lin = lambda a, b, f: (float(zc(a) + f(a)), float(zc(b) + f(b)))
     def guard(t0, t1, w, m=5.):
         for a, b in _steps(t0, t1, m):

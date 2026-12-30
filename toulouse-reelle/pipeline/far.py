@@ -9,7 +9,7 @@ import json, pickle, time, math, numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
 import shapely, shapely.affinity, shapely.geometry as sg, base64
-import fmt as FM
+import fmt as FM, tours as TO
 from fmt import undelta, unhwm
 cv2.setNumThreads(1)
 D4 = 4.; FC = OUT + '/farc'; BS = 500.; AW = 1024; U = .02                                # 画素/m、出力、かたまりの大きさ、紙の幅、位置の単位（m）
@@ -80,7 +80,9 @@ def block(a):
             if T is None: continue
             have[b_, a_] = True; o = np.array(T['o']); im = FM.sheet(src, T, T['sh']); top[(3 - b_) * 256:(4 - b_) * 256, a_ * 256:(a_ + 1) * 256] = cv2.resize(im, (256, 256), interpolation=cv2.INTER_AREA)
             h = undelta(T['h']['d'], 1).reshape(126, 126) / 100.; H[b_ * 125:b_ * 125 + 126, a_ * 125:a_ * 125 + 126] = h
-            if T.get('r'): V = undelta(T['r']['p'], 3) / 100.; V[:, :2] += o; V, I = thin(V, unhwm(T['r']['i']), .30); late.append((V, I, t, 1))
+            if T.get('r'):
+                V = undelta(T['r']['p'], 3) / 100.; V[:, :2] += o; I = unhwm(T['r']['i']); k = TO.inside(V)[I].all(1); late.append((*thin(V, I[~k], .30), t, 1))
+                if k.any(): u, J = np.unique(I[k], return_inverse=True); late.append((V[u], J.reshape(-1, 3), t, 1))                      # 教会の塔は、形をそのまま残す
             if T.get('d'): V = undelta(T['d']['p'], 3) / 100.; V[:, :2] += o; V, I = thin(V, unhwm(T['d']['i']), .45); late.append((V, I, t, 0))
             if T.get('wa'): V = undelta(T['wa']['p'], 3) / 100.; V[:, :2] += o; late.append((V, unhwm(T['wa']['i']), t, 6))
             if T.get('g'):

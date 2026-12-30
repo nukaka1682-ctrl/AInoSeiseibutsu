@@ -141,7 +141,9 @@ def trim(X, Y, B, W):
 def draw(gen, t, TS, railk, code):
     """手すりと、足りなかった胸壁を、タイル t の「写真のない壁」に足す。頂点 = x, y, z, 横, 上からの深さ（かべは地面からの高さ）[cm], 種類"""
     X, Y = int((t[0] * TS + E0) // 250) * 250, int((t[1] * TS + N0) // 250) * 250; O = np.array([t[0] * TS, t[1] * TS]); C = lambda v: np.round(np.asarray(v) * 100).astype(int); n = 0
+    import metro as MTO
     for w, a, b, lo, hi, st, col, wc, ph in plan(X, Y):
+        if MTO.wall(w['P']): continue                                                          # 地下鉄の入口の壁（metro.py が作る）
         s = np.linspace(a, b, max(2, int((b - a) / 1.2) + 1)); q, zu = along(w, s); e = np.gradient(q, axis=0); e /= np.maximum(np.hypot(*e.T), 1e-9)[:, None]; l = np.c_[-e[:, 1], e[:, 0]]; m = (q[:-1] + q[1:]) / 2 - O; k = ((m >= 0) & (m < TS)).all(1)
         def band(off0, z0, off1, z1, kind, dep):
             nonlocal n

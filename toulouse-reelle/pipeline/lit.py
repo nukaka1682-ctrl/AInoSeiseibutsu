@@ -5,14 +5,14 @@
 import os, json, math, datetime as dt, numpy as np, cv2
 from common import *
 import sun, facades as F, panolib as PL, tone as T
-LD = OUT + '/lit'
+LD = OUT + '/' + os.environ.get('LIT', 'lit')
 
 def when(m, kind):
     """写真の時刻 → UTC（OSM-France の写真だけは、現地時間が書いてある）"""
     return dt.datetime.fromisoformat(m['t'][:19]) - dt.timedelta(hours=2 if kind == 'osm' else 0)
 
 def of(X, Y, B, C, R):
-    f = f'{LD}/{X}_{Y}.json'; g = f'{OUT}/fac/{X}_{Y}.pkl'
+    f = f'{LD}/{X}_{Y}.json'; g = f'{OUT}/' + os.environ.get('FAC', 'fac') + f'/{X}_{Y}.pkl'
     if os.path.exists(f) and os.path.exists(g) and os.path.getmtime(f) > os.path.getmtime(g): return {int(k): v for k, v in json.load(open(f)).items()}
     P = F.poses(); ix = {p: i for i, p in enumerate(P['ids'])}; M = PL.panos(); sc = None; o = {}
     for k, r in R.items():

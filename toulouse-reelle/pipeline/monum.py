@@ -242,7 +242,13 @@ M = [('trinite', 337.3, 90.55, 5.6, 5.0), ('olivier', -432.72, -57.68, 4.8, 4.4)
 
 M += FT.F_; globals().update({q[0]: getattr(FT, q[0]) for q in FT.F_})
 def made(name):
-    k = Kit(); globals()[name](k); return shade(*k.out())
+    k = Kit()
+    if name.startswith(('metro_', 'totem_')):                                                  # 地下鉄の入口（metro.py）。穴が 0 より下にあるので、持ち上げて明るさを計算する
+        import metro as MT
+        if name[0] == 'm': MT.forme(k, name[6:])
+        else: MT.totem(k, name[6:9].rstrip('c') if name[6:8] == 'jj' else name[6:9], int(name[8 if name[6:8] == 'jj' else 9:] == 'c'))
+        V, I, K = k.out(); V = V + [0, 0, 30.]; P, N, a, kk, I2 = shade(V, I, K); return P - [0, 0, 30.], N, a, kk, I2
+    globals()[name](k); return shade(*k.out())
 def pack(name):
     P, N, a, k, I = made(name); w = np.isin(k[I[:, 0]], (20, 21)); I = np.r_[I[~w], I[w]]; b = lambda x: base64.b64encode(x.tobytes()).decode(); u = 500
     return dict(u=u, n=len(P), j=int((~w).sum()) * 3, p=b(np.round(P * u).astype(np.int16)), a=b(np.c_[np.round(N * 127).astype(np.int8).view(np.uint8), np.clip(np.round(a * 255), 0, 255).astype(np.uint8)]), k=b(k.astype(np.uint8)), i=b(I.astype(np.uint16)), h=round(float(P[:, 2].max()), 2), r=round(float(np.hypot(P[:, 0], P[:, 1]).max()), 2)), len(I)
@@ -266,4 +272,8 @@ if __name__ == '__main__':
             if n not in G: G[n], t = pack(n); tot += t; print(n, t, 'tris', G[n]['n'], 'v', flush=True)
             z = base(E, N, R)[2]; L.append([n, round(E, 2), round(N, 2), round(float(z), 2), c])
         for n, x, y, z, c in cap_places(): G[n], t = pack(n); tot += t; print(n, t, 'tris', G[n]['n'], 'v', flush=True); L.append([n, round(x, 2), round(y, 2), z, c])
+        import metro as MT
+        for n, x, y, z, c, r in MT.places():
+            if n not in G: G[n], t = pack(n); tot += t; print(n, t, 'tris', G[n]['n'], 'v', flush=True)
+            L.append([n, round(x, 2), round(y, 2), round(z, 3), c, round(r, 2)])
         o = json.dumps(dict(v=1, g=G, m=L), separators=(',', ':')); p = f'{OUT}/game/t/mons.json'; open(p, 'w').write(o); print(p, len(o) // 1000, 'KB', tot, 'tris', len(L))

@@ -1,6 +1,6 @@
 // 街のタイルを読む裏方: JSON → 頂点の列、WebP → GPU 用の圧縮テクスチャ（BC7 / ASTC、なければ BC1 / ETC1）
 import { trees } from './trees.js';
-import { unbox, take, json } from './box.js';
+import { unbox, take, json, bytes } from './box.js';
 // 座標の入れ物。升目を 320 m 以上はみ出す大きな建物だけ、小数の配列にする
 const posArr = (p, n) => { let m = 0; for (let i = 0; i < p.length; i++) m = Math.max(m, Math.abs(p[i])); return m > 32700 ? new Float32Array(n * 4) : new Int16Array(n * 4); };
 // 整数の列（VLQ の文字列）を読む
@@ -126,10 +126,10 @@ function pack(d, w, h, fmt) {                               // 縮小版（ミ�
   const f = { bc7, bc1, etc1, astc4: (s, w, h) => astc(s, w, h, 4), astc5: (s, w, h) => astc(s, w, h, 5) }[fmt] || (s => new Uint8Array(s.buffer, s.byteOffset, s.byteLength)), M = []; for (;;) { M.push({ data: f(d, w, h), width: w, height: h }); if (w === 1 && h === 1) break; if (w >= 2 && h >= 2) { d = half(d, w, h); w >>= 1; h >>= 1; } else break; }
   return M;
 }
-const BO = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }, get = async u => { const r = await fetch(u); if (!r.ok) throw new Error(u + ' ' + r.status); return r; }, bitmap = async u => createImageBitmap(await (await get(u)).blob(), BO);
-const b64 = (s, type) => createImageBitmap(new Blob([typeof s === 'string' ? Uint8Array.from(atob(s), c => c.charCodeAt(0)) : s], { type }), BO);
+const BO = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }, get = async (u, o) => { const r = await fetch(u, o); if (!r.ok) throw new Error(u + ' ' + r.status); return r; }, bitmap = async u => createImageBitmap(await (await get(u)).blob(), BO);
+const avif = s => s.byteLength > 12 && new DataView(s).getUint32(4) === 0x66747970, b64 = (s, type) => createImageBitmap(new Blob([typeof s === 'string' ? Uint8Array.from(atob(s), c => c.charCodeAt(0)) : s], { type: typeof s !== 'string' && avif(s) ? 'image/avif' : type }), BO);
 // 形の JSON と小さい絵。公開用は 1 つの入れ物（j = 形、c = 絵）、作業用は JSON だけ
-const load = async u => { const b = await (await get(u)).arrayBuffer(), q = unbox(b); if (!q) return JSON.parse(new TextDecoder().decode(b)); const J = await json(q, 'j'); J.w = take(q, 'c'); return J; };
+const load = async u => { const b = await bytes(u, get), q = unbox(b); if (!q) return JSON.parse(new TextDecoder().decode(b)); const J = await json(q, 'j'); J.w = take(q, 'c'); return J; };
 // 升目の形は 4 タイルで 1 つ。すこしの間だけ覚えておく
 const memo = new Map(), cell = u => { let p = memo.get(u); if (!p) { p = load(u); memo.set(u, p); p.catch(() => memo.delete(u)); if (memo.size > 2) memo.delete(memo.keys().next().value); setTimeout(() => memo.delete(u), 8000); } return p; };
 
