@@ -31,6 +31,19 @@ def unhwm(a):
         if v <= 0: h = o[i] + 1
     return o.reshape(-1, 3)
 
+def walk(I):
+    """三角形を、となりへとなりへと進む順に並べかえ、前と共有する辺から書き始める（地面の番号の列が半分より小さくなる。形は変わらない）"""
+    I = np.asarray(I).tolist(); E = {}; done = bytearray(len(I)); o = []
+    for t, (a, b, c) in enumerate(I): E[(a, b)] = E[(b, c)] = E[(c, a)] = t
+    for s, (a, b, c) in enumerate(I):
+        if done[s]: continue
+        done[s] = 1; o.append((a, b, c)); st = [(a, b), (c, a), (b, c)]
+        while st:
+            u, w = st.pop(); t = E.get((w, u))
+            if t is None or done[t]: continue
+            q = I[t]; x = next(q[(i + 2) % 3] for i in range(3) if q[i] == w and q[(i + 1) % 3] == u); done[t] = 1; o.append((w, u, x)); st += [(x, w), (u, x)]
+    return np.array(o).reshape(-1, 3)
+
 GEO = {'p', 'u', 'k', 'i', 'd'}
 def shorten(o):
     """形の辞書の中の整数の列を文字列にする"""

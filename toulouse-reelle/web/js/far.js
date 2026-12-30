@@ -36,7 +36,7 @@ export class Far {
     for (const [k, b] of this.b) if (this.dist(b.i, b.j, p) > this.R + 300) this.drop(k, b);
   }
   async load(k, b) {
-    this.w++; const live = () => this.b.get(k) === b; try { const r = await this.city.pool.run('far', { base: `${this.base}/f${k}`, fmt: this.city.fmt, live }, () => 60 + this.dist(b.i, b.j, this.p) * .5); if (live()) this.build(b, r); } catch (e) { if (e.message !== 'stale') { console.warn('far', k, e.message); if (live()) setTimeout(() => this.b.get(k) === b && this.b.delete(k), 8000); } } finally { this.w--; }
+    this.w++; const live = () => this.b.get(k) === b; try { const r = await this.city.pool.run('far', { url: this.city.url('f' + k, this.city.ix.one ? '.webp' : '.json'), fmt: this.city.fmt, live }, () => 60 + this.dist(b.i, b.j, this.p) * .5); if (live()) this.build(b, r); } catch (e) { if (e.message !== 'stale') { console.warn('far', k, e.message); if (live()) setTimeout(() => this.b.get(k) === b && this.b.delete(k), 8000); } } finally { this.w--; }
   }
   build(b, r) {
     const O = new T.Vector3(r.o[0], 0, -r.o[1]), g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(r.p, 4)); g.setAttribute('uv', new T.BufferAttribute(r.u, 2, true)); g.setIndex(new T.BufferAttribute(r.i, 1)); g.boundingSphere = new T.Sphere(O.clone().setY(10), 380); const m = matFar(), x = b.x = this.city.tex(r.M); x.anisotropy = 4; m.uniforms.uMap.value = x; m.uniforms.uO.value = O; b.m = new T.Mesh(g, m); b.m.matrixAutoUpdate = false; this.scene.add(b.m);

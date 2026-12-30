@@ -31,10 +31,10 @@ class Geo:
     def __init__(s): s.V = []; s.I = []; s.n = 0
     def add(s, V, I):
         if len(I): s.V.append(np.asarray(V)); s.I.append(np.asarray(I) + s.n); s.n += len(V)
-    def out(s, cols):
+    def out(s, cols, walk=False):
         """cols: 列の区切り {'p': 3, 'u': 2 ...}。差分にした整数の列"""
         if not s.V: return None
-        V, inv = M.weld(np.concatenate(s.V)); I = inv[np.concatenate(s.I)]; k = (I[:, 0] != I[:, 1]) & (I[:, 1] != I[:, 2]) & (I[:, 0] != I[:, 2]); I = I[k]; V, inv = weld_order(V, I); r = {}; j = 0
+        V, inv = M.weld(np.concatenate(s.V)); I = inv[np.concatenate(s.I)]; k = (I[:, 0] != I[:, 1]) & (I[:, 1] != I[:, 2]) & (I[:, 0] != I[:, 2]); I = FM.walk(I[k]) if walk else I[k]; V, inv = weld_order(V, I); r = {}; j = 0
         for c, n in cols.items(): r[c] = M.delta(V[:, j:j + n]); j += n
         r['i'] = hwm(inv.ravel()); return r
 
@@ -590,7 +590,7 @@ def terrain(t, foot, inside=None):
     # 縁のスカート（隣とのすき間を隠す）
     for ax, v in ((0, 0), (0, TS), (1, 0), (1, TS)):
         e = np.nonzero(np.abs(V[:, ax] - v) < 1e-6)[0]; e = e[np.argsort(V[e, 1 - ax])]; a = V[e]; lo = a - [0, 0, .5]; k = len(e); I2 = np.array([[j, j + 1, k + j] for j in range(k - 1)] + [[j + 1, k + j + 1, k + j] for j in range(k - 1)]); G.add(C100(np.r_[a, lo]), I2 if (ax == 1) == (v == 0) else I2[:, ::-1])
-    kb = [np.round(np.c_[a, zl, zh] * 100).astype(int) for a, _, zl, zh in KR]; return G.out(dict(p=3)), zp, un, we, kb, mk.out(dict(p=3, u=2, k=1)) if mk.n else None
+    kb = [np.round(np.c_[a, zl, zh] * 100).astype(int) for a, _, zl, zh in KR]; return G.out(dict(p=3), True), zp, un, we, kb, mk.out(dict(p=3, u=2, k=1)) if mk.n else None
 
 def eaves(t, B, W):
     """軒: 傾いた屋根が、見えている壁の上で外へ張り出す部分（上面・鼻先・軒裏）"""

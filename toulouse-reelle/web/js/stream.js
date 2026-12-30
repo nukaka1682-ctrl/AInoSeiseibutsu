@@ -2,6 +2,7 @@
 import * as T from 'three';
 import { matWall, matGen, matTop, matTex, matDepth, matDepthGen } from './mats.js';
 import { matWater } from './water.js';
+import { unbox, take } from './box.js';
 export const TS = 125;
 export class Pool {
   constructor(n, url) { this.w = []; this.q = []; this.cb = new Map(); this.id = 0; for (let i = 0; i < n; i++) { const w = new Worker(url, { type: 'module' }); w.busy = 0; w.onmessage = e => { const { id, r, err } = e.data, c = this.cb.get(id); this.cb.delete(id); w.busy--; this.pump(); err ? c[1](new Error(err)) : c[0](r); }; this.w.push(w); } }
@@ -19,6 +20,8 @@ export class City {
     this.gl = gl; this.scene = scene; this.sh = shadows; this.base = base; this.ix = index; this.t = new Map(); this.R0 = o.R0 ?? 115; this.R1 = o.R1 ?? 340; this.size = o.size ?? 2048; this.aniso = o.aniso ?? 8; this.pool = new Pool(o.workers ?? Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 1)), new URL('./worker.js', import.meta.url)); this.pos = new T.Vector3(); this.onTile = [];
     const x = gl.getContext(); const e = k => x.getExtension(k); this.fmt = e('EXT_texture_compression_bptc') ? 'bc7' : e('WEBGL_compressed_texture_astc') ? o.touch ? 'astc5' : 'astc4' : e('WEBGL_compressed_texture_s3tc') ? 'bc1' : e('WEBGL_compressed_texture_etc') ? 'etc1' : 'rgba'; if (o.fmt) this.fmt = o.fmt;
   }
+  // 街のデータの置き場: 目次に番号（id）があればアップロード領域、なければ page の隣の city フォルダ
+  url(n, ext) { const k = this.ix.id?.[n]; return k ? new URL('/_blob/' + k, import.meta.url).href : `${this.base}/${n}${ext}`; }
   tex(M) { const F = { bc7: T.RGBA_BPTC_Format, astc4: T.RGBA_ASTC_4x4_Format, astc5: T.RGBA_ASTC_5x5_Format, bc1: T.RGB_S3TC_DXT1_Format, etc1: T.RGB_ETC2_Format }[this.fmt]; let t; if (F) { t = new T.CompressedTexture(M, M[0].width, M[0].height, F); } else { t = new T.DataTexture(M[0].data, M[0].width, M[0].height, T.RGBAFormat); t.mipmaps = M; } t.minFilter = T.LinearMipmapLinearFilter; t.magFilter = T.LinearFilter; t.generateMipmaps = false; t.anisotropy = this.aniso; t.flipY = false; t.needsUpdate = true; return t; }
   dist(i, j, p = this.pos) { const x = Math.max(i * TS - p.x, 0, p.x - (i + 1) * TS), y = Math.max(j * TS + p.z, 0, -p.z - (j + 1) * TS); return Math.hypot(x, y); }
   update(p, vel) {
@@ -27,9 +30,9 @@ export class City {
     for (const t of this.t.values()) { const d = this.dist(t.i, t.j); if (d > this.R1 + 90) this.drop(t); else if (d > this.R0 + 70 && t.l0 === 2) this.coarse(t); }
   }
   async load(t) {
-    const b = `${this.base}/c${t.i >> 1}_${t.j >> 1}`, live = () => this.t.get(t.k) === t, pri = () => this.dist(t.i, t.j); t.st = 1;
+    const c = `c${t.i >> 1}_${t.j >> 1}`, one = this.ix.one, u = this.url(c, one ? '.webp' : '.json'), live = () => this.t.get(t.k) === t, pri = () => this.dist(t.i, t.j); t.st = 1;
     try {
-      const g = await this.pool.run('geo', { url: b + '.json', k: t.k, live }, pri); if (!live()) return; const S = await this.pool.run('sheets', { url: b + (this.ix.one ? '.json' : '.webp'), L: g.l.slice(1).map((q, k) => [k, g.l[0], ...q]), fmt: this.fmt, live }, pri); if (!live()) return; t.g = g; t.S = S.map(m => this.tex(m[1])); this.build(t); t.st = 2; this.sh.dirty(); for (const f of this.onTile) f(t, true); if (this.dist(t.i, t.j) < this.R0) this.fine(t);
+      const g = await this.pool.run('geo', { url: u, k: t.k, live }, pri); if (!live()) return; const S = await this.pool.run('sheets', { url: one ? u : this.url(c, '.webp'), one, L: g.l.slice(1).map((q, k) => [k, g.l[0], ...q]), fmt: this.fmt, live }, pri); if (!live()) return; t.g = g; t.S = S.map(m => this.tex(m[1])); this.build(t); t.st = 2; this.sh.dirty(); for (const f of this.onTile) f(t, true); if (this.dist(t.i, t.j) < this.R0) this.fine(t);
     } catch (e) { if (e.message !== 'stale') console.warn('tile', t.k, e.message); if (live()) { t.st = -1; setTimeout(() => { if (live()) this.t.delete(t.k); }, 5000); } }
   }
   build(t) {
@@ -45,9 +48,9 @@ export class City {
   }
   // 1 升ぶんの絵をまとめたファイル（site.py の bundle）から、1 枚を取り出す。最近の 5 個は取っておく
   async part(t, f) {
-    const u = `${this.base}/w${t.i >> 1}_${t.j >> 1}.webp`, M = this.bx ||= new Map(); let p = M.get(u);
-    if (!p) { p = fetch(u).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.arrayBuffer(); }).then(b => { const v = new DataView(b), end = Math.min(b.byteLength, 8 + v.getUint32(4, true)); let o = 12; while (o < end - 8 && v.getUint32(o, true) !== 0x45534c54) { const n = v.getUint32(o + 4, true); o += 8 + n + (n & 1); } const n = v.getUint32(o + 8, true); return { b, at: o + 12 + n, ix: JSON.parse(new TextDecoder().decode(new Uint8Array(b, o + 12, n))) }; }); p.catch(() => M.delete(u)); } else M.delete(u);
-    M.set(u, p); while (M.size > 5) M.delete(M.keys().next().value); const { b, at, ix } = await p, [o, n] = ix[f]; if (o >= 0) return b.slice(at + o, at + o + n); const a = b.slice(0, n); new DataView(a).setUint32(4, n - 8, true); return a;
+    const u = this.url(`w${t.i >> 1}_${t.j >> 1}`, '.webp'), M = this.bx ||= new Map(); let p = M.get(u);
+    if (!p) { p = fetch(u).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.arrayBuffer(); }).then(unbox); p.catch(() => M.delete(u)); } else M.delete(u);
+    M.set(u, p); while (M.size > 5) M.delete(M.keys().next().value); return take(await p, f);
   }
   async fine(t) {
     t.l0 = 1; const live = () => this.t.get(t.k) === t && this.dist(t.i, t.j) < this.R0 + 70, pri = () => this.dist(t.i, t.j) + 40; t.F = []; const one = async ([f, L]) => { const buf = this.ix.box ? await this.part(t, f) : null; if (!live()) throw new Error('stale'); const R = await this.pool.run('sheets', { url: `${this.base}/${f}.webp`, buf, L, size: this.size, fmt: this.fmt, live }, pri); for (const [k, M] of R) { if (!live()) throw new Error('stale'); const m = k === t.g.sh ? t.top : t.W[k]; if (!m) continue; const x = this.tex(M); this.gl.initTexture(x); t.F.push(x); m.material.uniforms.uMap.value = x; (this.fd ||= new Set()).add(m); await new Promise(r => setTimeout(r, 12)); } };

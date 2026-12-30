@@ -1,5 +1,6 @@
 // 街のタイルを読む裏方: JSON → 頂点の列、WebP → GPU 用の圧縮テクスチャ（BC7 / ASTC、なければ BC1 / ETC1）
 import { trees } from './trees.js';
+import { unbox, take, json } from './box.js';
 // 座標の入れ物。升目を 320 m 以上はみ出す大きな建物だけ、小数の配列にする
 const posArr = (p, n) => { let m = 0; for (let i = 0; i < p.length; i++) m = Math.max(m, Math.abs(p[i])); return m > 32700 ? new Float32Array(n * 4) : new Int16Array(n * 4); };
 // 整数の列（VLQ の文字列）を読む
@@ -126,9 +127,11 @@ function pack(d, w, h, fmt) {                               // 縮小版（ミ�
   return M;
 }
 const BO = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }, get = async u => { const r = await fetch(u); if (!r.ok) throw new Error(u + ' ' + r.status); return r; }, bitmap = async u => createImageBitmap(await (await get(u)).blob(), BO);
-const b64 = (s, type) => createImageBitmap(new Blob([Uint8Array.from(atob(s), c => c.charCodeAt(0))], { type }), BO);
-// 升目の JSON は 4 タイルで 1 つ。すこしの間だけ覚えておく
-const memo = new Map(), cell = u => { let p = memo.get(u); if (!p) { p = get(u).then(r => r.json()); memo.set(u, p); p.catch(() => memo.delete(u)); if (memo.size > 2) memo.delete(memo.keys().next().value); setTimeout(() => memo.delete(u), 8000); } return p; };
+const b64 = (s, type) => createImageBitmap(new Blob([typeof s === 'string' ? Uint8Array.from(atob(s), c => c.charCodeAt(0)) : s], { type }), BO);
+// 形の JSON と小さい絵。公開用は 1 つの入れ物（j = 形、c = 絵）、作業用は JSON だけ
+const load = async u => { const b = await (await get(u)).arrayBuffer(), q = unbox(b); if (!q) return JSON.parse(new TextDecoder().decode(b)); const J = await json(q, 'j'); J.w = take(q, 'c'); return J; };
+// 升目の形は 4 タイルで 1 つ。すこしの間だけ覚えておく
+const memo = new Map(), cell = u => { let p = memo.get(u); if (!p) { p = load(u); memo.set(u, p); p.catch(() => memo.delete(u)); if (memo.size > 2) memo.delete(memo.keys().next().value); setTimeout(() => memo.delete(u), 8000); } return p; };
 
 const JOB = {
   // 形（と、まわりの高さ・環境光の表）
@@ -140,14 +143,14 @@ const JOB = {
     const tr = [hf.buffer, aux.buffer, mk.buffer, ...(M ? [M.d.buffer] : []), ...[r.dk, r.wa].filter(Boolean).flatMap(g => [g.p.buffer, g.w.buffer, g.i.buffer]), ...r.c.map(f => f.buffer)]; for (const g of [...r.walls, ...r.lib, r.gen, r.top]) if (g) { tr.push(g.p.buffer, g.u.buffer, g.i.buffer); if (g.n) tr.push(g.n.buffer); } if (r.T) tr.push(r.T.leaf.p.buffer, r.T.leaf.g.buffer, r.T.leaf.c.buffer, r.T.bark.p.buffer, r.T.bark.n.buffer, r.T.bark.u.buffer, r.T.bark.i.buffer); return [r, tr];
   },
   // 遠景のかたまり
-  async far({ base, fmt }) {
-    const J = await (await get(base + '.json')).json(), bm = await b64(J.im, 'image/webp'), p = undelta(J.g.p, 3), u = undelta(J.g.u, 2), k = undelta(J.g.k, 1), n = k.length, P = new Int16Array(n * 4), V = new Uint16Array(n * 2), c = v => Math.max(-32767, Math.min(32767, v)); for (let i = 0; i < n; i++) { P[i * 4] = c(p[i * 3]); P[i * 4 + 1] = c(p[i * 3 + 2]); P[i * 4 + 2] = c(-p[i * 3 + 1]); P[i * 4 + 3] = k[i]; V[i * 2] = u[i * 2]; V[i * 2 + 1] = u[i * 2 + 1]; }
+  async far({ url, fmt }) {
+    const J = await load(url), bm = await b64(J.w || J.im, 'image/webp'), p = undelta(J.g.p, 3), u = undelta(J.g.u, 2), k = undelta(J.g.k, 1), n = k.length, P = new Int16Array(n * 4), V = new Uint16Array(n * 2), c = v => Math.max(-32767, Math.min(32767, v)); for (let i = 0; i < n; i++) { P[i * 4] = c(p[i * 3]); P[i * 4 + 1] = c(p[i * 3 + 2]); P[i * 4 + 2] = c(-p[i * 3 + 1]); P[i * 4 + 3] = k[i]; V[i * 2] = u[i * 2]; V[i * 2 + 1] = u[i * 2 + 1]; }
     const m = J.tr.length, A = new Float32Array(m * 4), B = new Float32Array(m * 4), I = idx(unhwm(J.g.i), n); J.tr.forEach((t, i) => { const [x, y, zb, zt, w, kd, ti, r, g, b] = t; A.set([x, zb, -y, w], i * 4); B.set([zt - zb, Math.min(1, (r * .3 + g * .55 + b * .15) / 140), Math.min(1, r / Math.max(g, 1) * .7), ti + 16 * (kd === 4 || kd === 5 ? 3 : (i * 7 + (x | 0)) % 3 < 0 ? 0 : Math.abs(i * 7 + (x | 0)) % 3)], i * 4); }); const w = bm.width, h = bm.height, M = pack(pixels(bm, w, h), w, h, fmt); bm.close();
     return [{ o: J.o, p: P, u: V, i: I, n: m, a: A, b: B, M }, [P.buffer, V.buffer, I.buffer, A.buffer, B.buffer, ...M.map(q => q.data.buffer)]];
   },
   // 1 枚の絵をそのまま
   async pic({ url, fmt }) { const bm = await bitmap(url), M = pack(pixels(bm, bm.width, bm.height), bm.width, bm.height, fmt); bm.close(); return [M, M.map(m => m.data.buffer)]; },
   // 1 つの絵の中の、決まった場所の四角（紙）を切り分ける。L = [[番号, 大きさ, x, y]…]
-  async sheets({ url, buf, L, size, fmt }) { const bm = buf ? await createImageBitmap(new Blob([buf], { type: 'image/webp' }), BO) : url.endsWith('.json') ? await b64((await cell(url)).w, 'image/webp') : await bitmap(url), R = L.map(([k, s, x, y]) => { const w = Math.min(size || s, s); return [k, pack(pixels(bm, w, w, x, y, s, s), w, w, fmt)]; }); bm.close(); return [R, R.flatMap(r => r[1]).map(m => m.data.buffer)]; }
+  async sheets({ url, one, buf, L, size, fmt }) { const bm = buf ? await b64(buf, 'image/webp') : one ? await b64((await cell(url)).w, 'image/webp') : await bitmap(url), R = L.map(([k, s, x, y]) => { const w = Math.min(size || s, s); return [k, pack(pixels(bm, w, w, x, y, s, s), w, w, fmt)]; }); bm.close(); return [R, R.flatMap(r => r[1]).map(m => m.data.buffer)]; }
 };
 onmessage = async e => { const { id, job, a } = e.data; try { const [r, t] = await JOB[job](a); postMessage({ id, r }, t); } catch (x) { postMessage({ id, err: String(x) }); } };
