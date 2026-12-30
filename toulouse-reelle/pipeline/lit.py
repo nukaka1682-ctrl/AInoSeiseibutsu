@@ -2,9 +2,9 @@
 同じ壁でも、日なたの写真は明るく色がうすく、日かげの写真は暗く桃色がかって写る（カメラによっても違う）。
 壁どうしの本当の色の差（赤いれんが・白い漆喰）を残したまま、写り方の差だけを消すのに使う（tone.even）。
 結果: $OUT/lit/X_Y.json  {壁の番号: [カメラの種類, 日の当たっていた割合, 日の当たる角度の余弦]}"""
-import os, json, math, datetime as dt, numpy as np
+import os, json, math, datetime as dt, numpy as np, cv2
 from common import *
-import sun, facades as F, panolib as PL
+import sun, facades as F, panolib as PL, tone as T
 LD = OUT + '/lit'
 
 def when(m, kind):
@@ -24,6 +24,27 @@ def of(X, Y, B, C, R):
             u, z = np.meshgrid(S, Z); p, n = F.chart_points(c, u.ravel(), z.ravel(), .12); d = n[:, :2] @ s[:2]; sc = sc or F.Scene(B, X, Y); b = sc.blocked(p, p + s * 220.) | (d < .03); fr = float(1 - b.mean()); nl = float(np.median(d))
         o[k] = [kd, round(fr, 2), round(nl, 2)]
     os.makedirs(LD, exist_ok=True); json.dump(o, open(f, 'w')); return o
+
+def dark(B, C, R, lt):
+    """黒い塀・門・シャッターを灰色にしないための値。lt（of の結果）→ {番号: (暗さの下限, まわりの建物の壁の暗さ)}。
+    下限: 塀と小さい壁は -1.4 まで黒いままにし、建物の大きな面（30 m² 以上）は、写真が暗いだけのことが多いので -.55 で止める。
+    まわり: 同じころ（25 秒・18 m 以内）に同じ種類のカメラで撮った建物の壁の、基準との差の中央値。0 より小さければ、写真全体が暗い"""
+    P = F.poses(); ix = {p: i for i, p in enumerate(P['ids'])}; M = PL.panos(); K = []; Q = []
+    for i, v in lt.items():
+        r = R[i]; L = []
+        if r['miss'] > .55 or r['q'] < .12: continue
+        for b in r['b']:
+            a = cv2.imdecode(np.frombuffer(b['im'], np.uint8), cv2.IMREAD_REDUCED_COLOR_8).astype(np.float32); c = cv2.resize(cv2.imdecode(np.frombuffer(b['cov'], np.uint8), 0), (a.shape[1], a.shape[0]), interpolation=cv2.INTER_AREA) > 128; L.append((np.log(a + 6).mean(-1)[c], b['zb']))
+        x = np.concatenate([q for q, z in L if z > r['b'][-1]['zb'] + .1] or [q for q, _ in L])
+        if len(x) < 12: continue
+        r0, s, _, _ = T.even(v); j = ix[r['ids'][0]]; f = B[C[i]['b']]['rec']['key'][2] in ('f', 'c'); h = sum(b['zt'] - b['zb'] for b in r['b']); K.append((i, v[0])); Q.append((s * (float(np.median(x)) - r0), r['len'] * h, *P['C'][j][:2], when(M['M'][M['idx'][r['ids'][0]]], v[0]).timestamp(), v[1], f, not f and r['len'] > 4 and h > 3.5))
+    A = np.array(Q, float).reshape(-1, 8); o = {}
+    for a, (i, kd) in enumerate(K):
+        if A[a, 0] > -.5: continue
+        g = (A[:, 7] > 0) & (np.hypot(A[:, 2] - A[a, 2], A[:, 3] - A[a, 3]) < 18) & (np.abs(A[:, 4] - A[a, 4]) < 25) & (np.abs(A[:, 5] - A[a, 5]) < .5) & np.array([k == kd for _, k in K]); g[a] = False; e = 0.
+        if g.any(): w = np.minimum(A[g, 1], 60); q = np.argsort(A[g, 0]); c = np.cumsum(w[q]); e = min(0., A[g, 0][q][np.searchsorted(c, c[-1] / 2)] * w.sum() / (w.sum() + 40))
+        o[i] = (-1.4 if A[a, 6] else -1.4 + .85 * float(np.clip((A[a, 1] - 10) / 20, 0, 1)), float(e))
+    return o
 
 def gain(c, r, sc, zs):
     """壁の写真に焼きついた、建物の影の境目を消す補正量（対数 BGR、8 px/m、master() と同じ大きさ）。日なたと日かげの中間の明るさにそろえる。境目がはっきりしなければ None。

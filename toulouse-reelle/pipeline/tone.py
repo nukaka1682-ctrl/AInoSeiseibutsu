@@ -22,7 +22,7 @@ def even(lt):
 
 def wall_gain(low, ok, hlow, target=None, c=.38, cc=.45, keep=.5, lt=None):
     """low: 8 px/m の絵（BGR, 0..255）, ok: 有効（0..1）, hlow: 足元の帯の行数（下から）。戻り値: 対数の補正量 (h,w,3)、壁の明るさ。
-    lt があれば、同じ写り方の壁の中央値との差（＝本当の明るさの差）を残して target にそろえる"""
+    lt があれば、同じ写り方の壁の中央値との差（＝本当の明るさの差）を残して target にそろえる。暗いほうの限りは lt[3]（なければ -.55）"""
     h, w = low.shape[:2]; L = np.log(low.astype(np.float32) + 6); Y = L.mean(-1); k = min(int(2.9 * DT), max(3, min(h, w) - 1)); pad = k
     P = lambda x: cv2.copyMakeBorder(x, pad, pad, pad, pad, cv2.BORDER_REFLECT); U = lambda x: x[pad:-pad, pad:-pad]
     M = np.stack([U(big_median(P(L[..., j]), k)) for j in range(3)], -1); M = np.stack([guided(Y, M[..., j], int(.5 * DT) + 1, .01) * .6 + M[..., j] * .4 for j in range(3)], -1)
@@ -34,7 +34,9 @@ def wall_gain(low, ok, hlow, target=None, c=.38, cc=.45, keep=.5, lt=None):
     pl = np.clip(p, np.minimum(0, .35 * g) - .05, np.maximum(0, .35 * g) + .05); t = np.clip((np.hypot(q, p - pl) - .07) / .14, 0, 1); mt = cv2.GaussianBlur(t * t * (3 - 2 * t), (0, 0), .25 * DT)
     G = (-(1 - (c + (.62 - c) * mt)) * g)[..., None] - (1 - cc) * (pl[..., None] * np.array([-.70711, 0, .70711]) * mt[..., None] + d * (1 - mt[..., None]))
     if target is not None and lt:
-        r0, s, dc, sat = even(lt); dc = np.float32(dc); G = G + (target + float(np.clip(s * (mr - r0), -.55, .21)) - mr) + (dc - dc.mean()) + (sat - 1) * (M - MY[..., None])
+        r0, s, dc, sat = even(lt[:3]); dc = np.float32(dc); q = s * (mr - r0)
+        if q < -.55: lo, e = lt[3:5] if len(lt) > 3 else (-.55, 0.); q = max(min(q - e, -.55), lo)      # 本当に黒い塀・扉は黒いまま、写真全体が暗いだけの壁は起こす（lit.py dark）
+        G = G + (target + min(q, .21) - mr) + (dc - dc.mean()) + (sat - 1) * (M - MY[..., None])
     elif target is not None: G = G + (1 - keep) * (target - mr)
     return np.clip(G, -1.3, 1.3), mr, ch
 

@@ -264,9 +264,11 @@ def cell_walls(X, Y, dens=(48., 28.)):
     q = [(i, r) for i, r in R.items() if r and 'b' in r][::7]; w = [i >= len(C) or abs(cv2.imdecode(np.frombuffer(r['b'][0]['im'], np.uint8), 1).shape[1] / r['b'][0]['D'] - C[i]['len']) > .15 for i, r in q]
     if sum(w) > 2: raise Stale(f'fac/{X}_{Y}.pkl: 壁の番号がずれている ({sum(w)}/{len(w)})。壁の写真を作り直す')          # 建物の一覧を変えた後に起きる
     sc = None
-    for i, v in LT.of(X, Y, B, C, R).items():                                                  # 撮影時の日当たり（色をそろえる）と、焼きついた影の境目
+    LQ_ = LT.of(X, Y, B, C, R); DK_ = LT.dark(B, C, R, LQ_)
+    for i, v in LQ_.items():                                                  # 撮影時の日当たり（色をそろえる）と、焼きついた影の境目
         r = R[i]; r['lt'] = v
         if .04 < v[1] < .97 and v[2] > .1 and r['miss'] < .55: sc = sc or F.Scene(B, X, Y); r['sh'] = LT.gain(C[i], r, sc, rows(r)); r['lt'] = [v[0], .19 if r['sh'] is not None else v[1], v[2]]
+        if i in DK_: r['lt'] = [*r['lt'], *DK_[i]]
     i0, j0 = int((X - E0) // TS), int((Y - N0) // TS); own_t = lambda q: (min(i0 + 1, max(i0, int(q[0] // TS))), min(j0 + 1, max(j0, int(q[1] // TS))))   # 升目をはみ出す建物の壁も、持ち主の升目のタイルに入れる
     fine = lambda r: bool(r) and 'b' in r and r['miss'] < .25 and r['q'] > .55                       # 写真がはっきり合っている低い壁は、写真のまま使う
     good = lambda i, c: fine(R.get(i)) and R[i]['miss'] < .12 and dirt(c, R[i], foot_z(c)) < .15       # 胸壁の写真は、柱・人・こげた影が写り込んでいない物だけ
