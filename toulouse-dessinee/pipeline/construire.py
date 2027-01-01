@@ -56,6 +56,7 @@ def style(c, key, use):
     elif red > .24: m = 'brique' if y < 128 or r < .3 else 'enduit'; k = .62 if m == 'brique' else .35; q = q * (1 - k) + np.array([1.24, .93, .78]) * k; L = L * .5 + 132 * .5 + 14 * (r - .5) if m == 'brique' else L + 12
     elif red > .07: m = 'enduit'; q = q * .8 + np.array([1.12, .97, .83]) * .2; L += 18
     else: m = 'beton' if r < .3 else 'enduit'; q = q * .5 + np.array([1.06, .99, .9]) * .5; L += 14
+    if m == 'enduit': L = L * .3 + .7 * float(np.interp(y, [40, 80, 107, 144, 224], [150, 168, 181, 194, 210]))    # 日かげで撮れた壁を、ほかと同じ明るさにもどす
     q = q / (q @ W3)
     return m, np.clip(q * L, 20, 245)
 
@@ -110,6 +111,11 @@ def plan(c, v, o, key, src):
                         if c['shop'] and k < .78 and hw > .8: out.append(['s', m - hw, zg + .02, m + hw, top])
                         elif k > .55 and g_ > 1.9: out.append(['d', m - .58, zg + .02, m + .58, min(top, zg + 2.75)])
                         else: out.append(['w', m - .55, zg + 1.1, m + .55, min(top, zg + 2.6), None])
+    gd = []                                                                      # 扉は 1 つの建物に何枚も並ばない: 9 m より近い 2 枚目からは窓にする（車庫の幅の物は残す）
+    for e in [e for e in out if e[0] == 'd']:
+        m, w = (e[1] + e[3]) / 2, e[3] - e[1]
+        if w > 2. or all(abs(m - q) > 9. for q in gd): gd.append(m)
+        else: out.remove(e); W_.append(['w', m - min(w, 1.2) / 2, zg + 1.05, m + min(w, 1.2) / 2, min(e[4], zg + 2.65), None])
     for e in [e for e in out if e[0] == 'w']: out.remove(e); W_.append(e)
     S = []                                                                       # よろい戸: 窓の左右の色が壁と違って、左右でそろっている
     wc = np.array((o or {}).get('c', [150, 130, 110]), float)
@@ -344,6 +350,7 @@ def ground_map(t, sk, foot, e=()):
     rd = (c == 1).astype(np.uint8); rd = cv2.morphologyEx(cv2.medianBlur(rd, 7), cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8)); N, L, S, _ = cv2.connectedComponentsWithStats(rd); rd = (S[L, 4] > 160) & (rd > 0); N, L, S, _ = cv2.connectedComponentsWithStats((~rd).astype(np.uint8)); rd |= S[L, 4] < 100
     T = np.array([M['trottoir'], M['pave'], M['dalle'], M['pavage'], M['beton'], M['sable'], M['herbe'], M['galet']]); T[6] = M['herbe']; g = T[k]; g[(k == 0) & rd] = M['route']; g[rd & (k == 5)] = M['route']
     u = np.unique(g); S_ = np.stack([cv2.GaussianBlur((g == q).astype(np.float32), (0, 0), 3.2) for q in u]); g = u[S_.argmax(0)]
+    for _ in range(5): S_ = np.stack([cv2.GaussianBlur((g == q).astype(np.float32), (0, 0), 3.) for q in u]); g = u[S_.argmax(0)]                      # 境目のぎざぎざをならす（細い歩道は残る）
     g = g.astype(np.uint8); ch = chaussee(int(X), int(Y)) > 0                     # 車道の中にまだらに残った歩道・土の模様は、まわりが路面なら路面にそろえる
     if ch.any(): w = ch.astype(np.float32); f = cv2.blur((ch & (g == M['route'])).astype(np.float32), (61, 61)) / np.maximum(cv2.blur(w, (61, 61)), .02); g[ch & (f > .4) & np.isin(g, [M['trottoir'], M['beton'], M['sable']])] = M['route']
     g = bande(g, e, X, Y, t)

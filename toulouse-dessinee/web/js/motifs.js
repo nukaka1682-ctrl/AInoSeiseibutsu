@@ -21,7 +21,7 @@ export function paint() {
   };
   const bond = (x, y, nx, ny, off, gx, gy, k = 0, jit = 0) => { const Y = y * ny, j = Math.floor(Y), X = x * nx + (j % 2 ? off : 0) + (jit ? (H2(j, 5 + k) - .5) * jit : 0), i = ((Math.floor(X) % nx) + nx) % nx, u = X - Math.floor(X), v = Y - j; return [Math.min(ss(0, gx, u), ss(0, gx, 1 - u)) * Math.min(ss(0, gy, v), ss(0, gy, 1 - v)), H2(i + k * 71, j), H2(i + 9, j + k * 13), u, v]; };
   // 0 漆喰
-  lay(0, (x, y, i) => [.80 + (F1[i] - .5) * .18 + (F3[i] - .5) * .05, 1, F2[i] * .6 + F3[i] * .25], 1.4);
+  lay(0, (x, y, i) => [.81 + (F1[i] - .5) * .10 + (F3[i] - .5) * .05, 1, F2[i] * .6 + F3[i] * .25], 1.4);
   // 1 れんが: トゥールーズの平たいれんが（長さ 40 cm、厚さ 5 cm、目地 1.5 cm）
   lay(1, (x, y, i) => { const [m, a, b] = bond(x, y, 5, 31, .5, .035, .20, 1, .5), c = .74 + (a - .5) * .17 + (F2[i] - .5) * .16, hot = (b - .5) * .12, mo = .80 + (F2[i] - .5) * .2, t = ss(.25, .8, m); return [[mix(mo * 1.02, c * (1 + hot * .3), t), mix(mo * 1.14, c * (1 - hot), t), mix(mo * 1.22, c * (1 - hot * 1.5), t)], 1, t * .8 + F2[i] * .35]; }, 1.5);
   // 2 切石
