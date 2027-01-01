@@ -50,7 +50,7 @@ def hsv(c): return cv2.cvtColor(np.uint8([[c]]), cv2.COLOR_RGB2HSV)[0, 0].astype
 # ---------------------------------------------------------------- 壁の見た目を決める
 def style(c, key, use):
     """測った壁の色 → 模様と、日の当たり方をならした色"""
-    r = rnd(key); c = np.array(c, float); y = c @ [.299, .587, .114]; q = c / max(y, 20); q[2] = np.clip(q[2], q[1] * .76, q[1] * .90); q[0] = np.clip(q[0], q[1] * (1.07 + .065 * np.clip((.88 - q[2] / q[1]) / .08, 0, 1)), 1.36); red = q[0] - q[2] if q[0] > q[1] * 1.13 else min(q[0] - q[2], .2); W3 = np.array([.299, .587, .114])
+    r = rnd(key); c = np.maximum(np.nan_to_num(np.array(c, float)), 8); y = c @ [.299, .587, .114]; q = c / max(y, 20); q[2] = np.clip(q[2], q[1] * .76, q[1] * .90); q[0] = np.clip(q[0], q[1] * (1.07 + .065 * np.clip((.88 - q[2] / q[1]) / .08, 0, 1)), 1.36); red = q[0] - q[2] if q[0] > q[1] * 1.13 else min(q[0] - q[2], .2); W3 = np.array([.299, .587, .114])
     L = np.clip(y, 95, 195) * .6 + 150 * .4
     if red > .40 and y < 168: m = 'brique'; q = q * .5 + np.array([1.30, .91, .75]) * .5; L = L * .5 + 130 * .5 + 16 * (r - .5)
     elif red > .24: m = 'brique' if y < 128 or r < .3 else 'enduit'; k = .62 if m == 'brique' else .35; q = q * (1 - k) + np.array([1.24, .93, .78]) * k; L = L * .5 + 132 * .5 + 14 * (r - .5) if m == 'brique' else L + 12
@@ -555,7 +555,9 @@ def cell(X, Y):
         write(f'{OD}/t{t[0]}_{t[1]}.bin', head, arr); rep.append((t, nb, *(0 if arr[k] is None else len(arr[k]['i']) for k in ('near', 'toit', 'sol')), len(gn.K), len(gf.K), len(gl.K), os.path.getsize(f'{OD}/t{t[0]}_{t[1]}.bin') // 1024))
     return (X, Y), rep
 
-def job(a): return cell(*a)
+def job(a):
+    try: return cell(*a)
+    except Exception: import traceback; return 'ERREUR', a, traceback.format_exc()[-600:]
 if __name__ == '__main__':
     from multiprocessing import Pool
     with Pool(int(sys.argv[1])) as p:
