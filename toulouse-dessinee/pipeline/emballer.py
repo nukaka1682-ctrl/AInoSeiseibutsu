@@ -4,9 +4,11 @@ TLSE = 一覧 JSON の長さ(u32) + 一覧 {名前: [始まり, 長さ]} + 中�
 列は、いちばん小さくなる並べ方を選ぶ（印: d = となりとの差、z = 差の符号を下の bit へ、p = 上下のバイトを分けるだけ、r = そのまま、h = 三角形の番号を「いちばん大きい番号からの差」で、g = 高さの格子からの差）。
 使い方: python3 emballer.py <タイルのフォルダ> <出力（新しいフォルダ）>"""
 import sys, os, json, gzip, zlib, struct, shutil, numpy as np, cv2
+import base64
 from concurrent.futures import ProcessPoolExecutor
+import alleger as AL
 TY = dict(i1='<i1', u1='<u1', i2='<i2', u2='<u2', i4='<i4', u4='<u4', f4='<f4')
-LOIN = ('L.', 'toit.', 'eau.', 'dk.', 'h.', 'far.', 'sky.', 'g.')
+LOIN = ('L.', 'toit.', 'eau.', 'dk.', 'h.', 'far.', 'sky.', 'g.', 'arb.')
 def split(y): return y.astype('<u2').view(np.uint8).reshape(-1, 2).T.tobytes()
 def hwm(x):
     h = 0; o = np.empty(len(x), np.int64)
@@ -39,8 +41,11 @@ def tuile(p):
     for k in ('N.pa', 'L.pa', 'toit.c', 'near.c'):
         if k in A: x = A[k]; A[k] = (np.minimum(255, (x.astype(int) + 2) // 4 * 4)).astype(np.uint8) if k[1:] == '.pa' else x
     q = np.diff(h, axis=0, prepend=0); q = np.diff(q, axis=1, prepend=0).ravel(); A['h.h'] = ('q', split(((q << 1) ^ (q >> 63)) & 65535), n * n, 'i2')
-    P = A['sol.p'].reshape(3, -1).astype(np.int64); z = P[1] - h[np.clip(-P[2] // 100, 0, n - 1), np.clip(P[0] // 100, 0, n - 1)]; A['sol.p'] = np.concatenate([P[0], P[2]]).astype(np.int16); A['sol.z'] = (((z << 1) ^ (z >> 63)) & 65535).astype(np.uint16)
-    loin = {k: v for k, v in A.items() if k.startswith(LOIN)}; pres = {k: v for k, v in A.items() if k not in loin}; kb = J.pop('kb'); return paquet(J, loin), paquet(dict(n=n, kb=kb), pres)
+    P, I = AL.simplifie(A['sol.p'].reshape(3, -1).T, A['sol.i'], .02); P = P.T.astype(np.int64); A['sol.i'] = I.astype(np.uint16); z = P[1] - h[np.clip(-P[2] // 100, 0, n - 1), np.clip(P[0] // 100, 0, n - 1)]; A['sol.p'] = np.concatenate([P[0], P[2]]).astype(np.int16); A['sol.z'] = (((z << 1) ^ (z >> 63)) & 65535).astype(np.uint16)
+    R = [base64.b64decode(q[9] + '=' * (-len(q[9]) % 4)) for q in J['tr']]; kb = [np.array(k).reshape(-1, 4) for k in J.pop('kb')]                # 木の升目・縁石の線は、文字でなく数の列にする
+    if R: A['arb.d'] = np.frombuffer(b''.join(R), np.uint8); J['tr'] = [[*q[:9], len(r), *q[10:]] for q, r in zip(J['tr'], R)]
+    if kb: A['kb.d'] = np.concatenate(kb).T.ravel().astype(np.int16)
+    loin = {k: v for k, v in A.items() if k.startswith(LOIN)}; pres = {k: v for k, v in A.items() if k not in loin}; return paquet(J, loin), paquet(dict(n=n, kb=[len(k) for k in kb]), pres)
 MINI = cv2.imencode('.webp', np.full((2, 2, 3), 128, np.uint8), [cv2.IMWRITE_WEBP_QUALITY, 50])[1].tobytes()
 def boite(f, R):
     ix = {}; o = 0

@@ -17,11 +17,12 @@ async function loin(k, B) {
   if (A['dk.p']) { R.dk = sol(tisse(A['dk.p'], 3, 3, Int16Array), A['dk.i'], h, n, true); R.dkw = { w: Float32Array.from(R.dk.p, (v, i) => v / 100 + [J.o[0], 0, -J.o[1]][i % 3]), i: R.dk.i.slice() }; }
   if (A['eau.p']) R.eau = { p: tisse(A['eau.p'], 3, 3, Int16Array), i: A['eau.i'] };
   if (A['g.d']) { const g = await pix(A['g.d']), s = await pix(A['sky.d']); R.img = carte(g, s, null, 125); }
+  if (A['arb.d']) { let o = 0; for (const q of J.tr) { const l = q[9]; q[9] = A['arb.d'].subarray(o, o += l); } }
   if (J.tr.length) R.arb = trees(J.tr, J.o); return R;
 }
 // 近くへ来た時の分: 窓の奥行き・手すり・縁石・細かい地面
 async function pres(k, B) {
-  const [J, L] = await Promise.all([ouvre(B, k + '+'), ouvre(B, k)]), A = J.A, n = J.n, h = L.A['h.h'], R = {}; R.near = joint(murs(A, 'N'), brut(A, 'near')); R.fer = murs(A, 'R'); R.bord = bordures(J.kb);
+  const [J, L] = await Promise.all([ouvre(B, k + '+'), ouvre(B, k)]), A = J.A, n = J.n, h = L.A['h.h'], R = {}; R.near = joint(murs(A, 'N'), brut(A, 'near')); R.fer = murs(A, 'R'); { const q = A['kb.d'], m = (q?.length || 0) / 4; let o = 0; R.bord = bordures(J.kb.map(l => { const a = []; for (let i = o; i < o + l; i++) a.push(q[i], q[m + i], q[2 * m + i], q[3 * m + i]); o += l; return a; })); }
   const xz = A['sol.p'], c = xz.length / 2, P = new Int16Array(c * 3), z = A['sol.z']; for (let i = 0; i < c; i++) { const x = xz[i], y = -xz[c + i], X = Math.max(0, Math.min(n - 1, Math.floor(x / 100))), Y = Math.max(0, Math.min(n - 1, Math.floor(y / 100))); P[i * 3] = x; P[i * 3 + 1] = h[Y * n + X] + (z[i] >> 1 ^ -(z[i] & 1)); P[i * 3 + 2] = -y; } R.sol = sol(P, A['sol.i'], h, n);
   if (A['trait.p']) R.trait = { p: Float32Array.from(tisse(A['trait.p'], 3, 3, Int16Array), v => v / 100), c: Float32Array.from(tisse(A['trait.c'], 3, 3, Uint8Array), v => (v / 255) ** 2.2), i: A['trait.i'] };
   if (L.A['g.d']) { const [g, s, d] = await Promise.all([pix(L.A['g.d']), pix(L.A['sky.d']), A['dir.d'] ? pix(A['dir.d']) : null]); R.img = carte(g, s, d, g.n); } return R;
