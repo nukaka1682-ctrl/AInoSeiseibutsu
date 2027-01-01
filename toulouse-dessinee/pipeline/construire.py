@@ -8,6 +8,7 @@ import numba, numpy as np, cv2, shapely, shapely.geometry as sg, shapely.affinit
 from common import *
 import fmt
 from code_ import Cmd
+import monuments as MO
 OD = os.environ.get('SORTIE', W + '/d3/web'); TS = 125
 # ---- 模様の番号（web/js/motifs.js と同じ）
 M = dict(enduit=0, brique=1, pierre=2, lisse=3, tuile=4, ardoise=5, zinc=6, plat=7, beton=8, route=9, trottoir=10, pave=11, dalle=12, pavage=13, sable=14, herbe=15, galet=16, bois=17, volet=18, fen=19, fen2=20, fenmod=21, vitrine=22, porte=23, porte2=24, rideau=25, fer=26, fer2=27, metal=28, feuille=29, ecorce=30, enseigne=31, eau=32, granit=33, sol=63)
@@ -175,7 +176,7 @@ def walls(c, WL, tiles, mat, col, key, G, sky):
     if not old: fen = M['fenmod']
     for i in c['walls']:
         w = WL[i]; v = w['vis']
-        if v.is_empty: continue
+        if v.is_empty or (c.get('capi') and MO.devant(w)): continue
         v = v.simplify(.015); off = float(w['a'] @ w['d']) - w['so']; b = v.bounds; f = Face(w['d'], w['n'], w['c'], (b[0] + b[2]) / 2); mid = f.p([(b[0] + b[2]) / 2], b[1], 0)[0]; gn, gf, gl = G(mid)
         ops = openings_in(w, out, off) + openings_in(w, win, off); holes = [sg.box(*o[1:5]) for o in ops]
         sk = lambda P: sky(P, w['n'])
@@ -333,7 +334,8 @@ def ground_map(t, sk, foot, e=()):
     i0, j0 = int(t[0] * TS + E0 - X) * 4, int(t[1] * TS + N0 - Y) * 4; cut = lambda a: a[1000 - j0 - n:1000 - j0, i0:i0 + n]
     x, y = np.meshgrid(np.arange(TS) + .5 + t[0] * TS, np.arange(TS)[::-1] + .5 + t[1] * TS); z = foot['z'](x.ravel(), y.ravel()); a = sk.at(x.ravel(), y.ravel(), z + .2, sk.D).reshape(TS, TS); a = cv2.resize(cv2.GaussianBlur(np.float32(a), (0, 0), 1.), (n, n))
     f = cut(foot['m']); near = cv2.GaussianBlur(f.astype(np.float32), (0, 0), 2.6); a = np.clip(a, 0, 1) * (1 - .55 * np.clip(near * 1.6, 0, 1))
-    return np.dstack([(np.clip(a, 0, 1) * 255).astype(np.uint8), cut(d).astype(np.uint8), cut(g).astype(np.uint8)])        # B G R
+    g = cut(g); g = MO.place(t, g, M) if 1 <= t[0] <= 3 and 3 <= t[1] <= 6 else g
+    return np.dstack([(np.clip(a, 0, 1) * 255).astype(np.uint8), cut(d).astype(np.uint8), g.astype(np.uint8)])        # B G R
 
 ROOF = dict(tuile=(150, 108, 90), ardoise=(88, 88, 92), zinc=(146, 152, 156), plat=(150, 146, 138))
 def roofs(T, t, B, tree, G, Gn, sk):
@@ -465,7 +467,7 @@ def cell(X, Y):
         b = B[c['b']]; rec = b['rec']; w0 = max((WL[k] for k in c['walls']), key=lambda w: w['vis'].area, default=None)
         if w0 is not None: m_ = w0['d'] * ((w0['vis'].bounds[0] + w0['vis'].bounds[2]) / 2 if not w0['vis'].is_empty else 0) + w0['n'] * w0['c']
         ouvert = w0 is not None and not w0['vis'].is_empty and c['len'] > 3 and all(len(tree.query(sg.Point(*(m_ + w0['n'] * q)), predicate='within')) == 0 for q in (2.5, 5., 8.))
-        at = rec.get('attr', {}); src = at.get('src'); o = OU.get(str(i)); c['o'] = o; c['zg'] = float(rec['zg']); c['src'] = src; c['own'] = b['own']
+        at = rec.get('attr', {}); src = at.get('src'); o = OU.get(str(i)); c['o'] = o; c['zg'] = float(rec['zg']); c['src'] = src; c['own'] = b['own']; c['capi'] = (X, Y) == (574250, 6279500)
         if src in ('fen',) or CH.rail(b) or not b['own']: continue
         c['hz'] = c['H'] = c['z1'] - c['zg']; c['street'] = (bool(o) or ouvert) and c['base']; c['blind'] = not c['base'] or (not o and not ouvert and rnd(X, Y, i) < .35); c['shop'] = at.get('use') in ('Commercial et services',) or rnd(rec['id'], 's') < PS
         gf = 3.9 if c['H'] > 7.5 else 3.2; c['bands'] = [c['zg'] + gf + .05] + [c['zg'] + gf + 3.25 * k for k in range(1, 6)]
@@ -476,6 +478,7 @@ def cell(X, Y):
             mat, col = style(base, rec['id'] if not o else (rec['id'], tuple(int(a) // 24 for a in base)), at.get('use')); k = str(rec['id']); CO[k] = max(CO.get(k, (0,)), (float(c['area']), *(int(v) for v in col)))
         walls(c, WL, TL, mat, col, (rec['id'], i), G, sk.wall)
     os.makedirs(W + '/d3/col', exist_ok=True); json.dump({k: v[1:] for k, v in CO.items()}, open(f'{W}/d3/col/{X}_{Y}.json', 'w'))     # 遠くの街（fond.py）用
+    if (X, Y) == (574250, 6279500): MO.capitole(G, sk.wall, Face, M)               # 市庁舎の正面
     foot = np.zeros((1000, 1000), np.uint8)
     for b in B:
         if b['rec'].get('attr', {}).get('src') in ('civ', 'fen'): continue

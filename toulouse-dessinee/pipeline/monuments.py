@@ -1,0 +1,157 @@
+"""名所の専用の形。写真は貼らず、測った寸法（窓・柱・帯の位置）から部品で組む。
+capitole(G, sky) … 市庁舎（キャピトル）の広場側の正面。座標は広場の (u, v)（u = 市庁舎の方、v = 北）と、高さ z（海抜 − 130 m）
+devant(c, WL) … その正面と重なる、ふつうの作り方の壁か（True なら作らない）"""
+import math, os, json, base64, numpy as np, shapely, shapely.geometry as sg, mapbox_earcut as ec
+W = os.environ['WORK']; A = math.radians(7.75); CA, SA = math.cos(A), math.sin(A); AX, PN, PS, END = -12.66, 32.2, -57.52, 41.05
+uv = lambda x, y: ((x - 285) * CA + (y - 620) * SA, -(x - 285) * SA + (y - 620) * CA)
+xy = lambda u, v: np.array([285 + u * CA - v * SA, 620 + u * SA + v * CA])
+_g = [(PN, 47.74), (28.4, 47.74), (27.5, 48.25), (26.1, 49.0), (25.0, 49.72), (24.4, 50.15), (4.1, 50.15), (3.5, 49.95), (-.35, 50.1), (-1.0, 49.2), (-1.7, 48.65), (-2.38, 48.6), (-2.42, 47.72)]
+_w = [(PN, 48.2), (28.4, 48.2), (27.4, 48.67), (26.1, 49.3), (25.0, 50.13), (24.2, 50.7), (4.1, 50.7), (3.4, 50.4), (-.45, 50.42), (-1.2, 49.5), (-1.6, 49.15), (-2.0, 49.02)]
+def _plan(g): h = [(2 * PN - a, b) for a, b in g[1:] if a > 23.3] + g; return np.array(sorted(h + [(2 * AX - a, b) for a, b in h]))
+PLAN, PLAN2 = _plan(_g), _plan(_w)                                            # 壁の平面の線: 1 階 / 2 階より上（少し奥）
+at = lambda v, z=0: np.interp(v, *(PLAN2 if z >= 19.3 else PLAN).T)
+PIER = [(END, 39.47), (36.97, 33.31), (31.09, 27.43), (24.93, 23.33), (20.77, 19.15), (16.58, 15.03), (12.41, 10.90), (8.21, 6.72), (4.04, 1.90), (-1.01, -5.32), (-8.07, -10.45), (-14.87, -17.22), (-19.97, -24.31), (-27.24, -29.38), (-32.20, -33.62), (-36.40, -37.87), (-40.60, -42.10), (-44.80, -46.28), (-48.97, -50.30), (-52.83, -56.22), (-58.80, -62.21), (-64.74, 2 * AX - END)]
+W1 = [(39.0, 37.1), (33.32, 31.12), (27.30, 25.40), (23.23, 21.07), (19.03, 16.87), (14.85, 12.72), (10.67, 8.52), (6.50, 4.36), (1.47, -.73), (-5.63, -7.75), (-17.51, -19.67), (-24.66, -26.78), (-29.78, -31.90), (-42.42, -44.53), (-46.60, -48.72), (-50.80, -52.70), (-62.34, -64.24)]
+D1 = [(-33.62, -36.40), (-37.87, -40.60), (-56.22, -58.80)]; MD = (-10.95, -14.36)
+W2 = [(38.98, 37.15), (33.32, 31.07), (27.25, 25.42), (23.32, 21.10), (19.10, 16.88), (14.90, 12.70), (10.73, 8.53), (6.55, 4.37), (1.45, -.77), (-5.62, -7.78), (-17.55, -19.67), (-24.60, -26.78), (-29.77, -31.93), (-33.98, -36.18), (-38.23, -40.45), (-42.42, -44.62), (-46.62, -48.83), (-50.80, -52.68), (-56.55, -58.75), (-62.36, -64.24)]
+PIL = [(40.64, 39.47), (36.80, 35.05), (34.77, 33.64), (30.62, 29.57), (29.27, 27.58), (24.93, 23.76), (20.57, 19.54), (16.37, 15.37), (12.19, 11.20), (8.02, 7.03), (3.75, 2.13), (-1.38, -2.72), (-22.60, -23.95), (-27.50, -29.17), (-32.50, -33.45), (-36.70, -37.68), (-40.93, -41.93), (-45.12, -46.13), (-49.30, -50.33), (-53.08, -54.76), (-55.10, -56.11), (-59.15, -60.27), (-60.56, -62.35), (-65.74, -64.74)]
+COL = [-3.22, -4.47, -8.72, -10.12, -15.20, -16.60, -20.85, -22.10]
+BRIQUE, PIERRE, GRIS, CORN, BLEU, FER, OR, MARBRE, ROUGE = ((170, 108, 86), (212, 202, 184), (150, 145, 136), (158, 152, 142), (104, 134, 154), (52, 66, 82), (196, 156, 70), (202, 146, 128), (112, 58, 50))
+
+def devant(w):
+    """壁の面 w が、専用に作る正面の場所にあるか"""
+    b = w['vis'].bounds
+    if not b: return False
+    for t in np.linspace(b[0], b[2], 5):
+        p = w['d'] * t + w['n'] * w['c']; u, v = uv(p[0], p[1])
+        if not (2 * AX - END - .6 < v < END + .6 and 46.4 < u < 52.9): return False
+    return b[3] > 14
+
+def arc(a, b, zs, za, n=10): t = np.linspace(-1, 1, n + 1); return np.c_[a + (b - a) * (t + 1) / 2, zs + (za - zs) * np.sqrt(np.maximum(1 - t * t, 0))]
+def porte(a, b, z0, zs, za): return sg.Polygon(np.r_[[(a, z0)], arc(a, b, zs, za), [(b, z0)]])
+def tri(p):
+    R = [np.array(r.coords)[:-1] for r in [p.exterior, *p.interiors]]; V = np.concatenate(R); I = ec.triangulate_float64(V, np.cumsum([len(r) for r in R]).astype(np.uint32)).reshape(-1, 3); a = V[I]; f = (a[:, 1, 0] - a[:, 0, 0]) * (a[:, 2, 1] - a[:, 0, 1]) - (a[:, 2, 0] - a[:, 0, 0]) * (a[:, 1, 1] - a[:, 0, 1]); I = I[f != 0]; f = f[f != 0]; I[f < 0] = I[f < 0][:, ::-1]; return V, I
+polys = lambda g: [p for p in getattr(g, 'geoms', [g]) if p.geom_type == 'Polygon' and p.area > .004]
+
+def capitole(G, sky, Face, M):
+    # v の 2 点の間の面。壁の上の横の座標は「面のはじめからの長さ」ではなく、s = −v を使い、面ごとに置き直す
+    def face(a, b, e=0., z=0):
+        """v = a（大きい方）〜 b の間の面。戻り値: 面, (v → 面の横の座標)"""
+        P, Q = xy(at(a, z) - e, a), xy(at(b, z) - e, b); d = (Q - P) / np.linalg.norm(Q - P); n = np.array([d[1], -d[0]]); t0, t1 = P @ d, Q @ d; return Face(d, n, P @ n, (t0 + t1) / 2), lambda v: t0 + (a - v) / (a - b) * (t1 - t0)
+    lum = {}
+    def al(f, t, z):
+        k = (round(float(t)), round(float(z) / 2), round(f.d[0], 1)); lum[k] = lum.get(k) or float(np.mean(sky(f.p([t], z, .3), f.n))); return lum[k]
+    def bt(a, b, z0, z1, o0, o1, m, c, loin=True, e=0., bot=True, top=True):                       # 箱（v の範囲で）
+        f, s = face(a, b, e, z0); g = G(f.p([s((a + b) / 2)], z0, 0)[0]); x = al(f, s((a + b) / 2), (z0 + z1) / 2); f.box(g[0], s(a), z0, s(b), z1, o0, o1, M[m], c, bot, top, x)
+        if loin: f.box(g[2], s(a), z0, s(b), z1, o0, o1, M[m], c, False, top, x)
+    def qd(a, b, z0, z1, o, m, c, uvs=None, loin=True, k=1.):
+        f, s = face(a, b, 0, z0); g = G(f.p([s((a + b) / 2)], z0, 0)[0]); x = al(f, s((a + b) / 2), (z0 + z1) / 2) * k; f.quad(g[0], s(a), z0, s(b), z1, o, M[m], c, uvs, x)
+        if loin: f.quad(g[2], s(a), z0, s(b), z1, max(o, .03) if o < 0 else o, M[m], c, uvs, x)
+    def pl(p, o, m, c, loin=True, seg=True):                                                       # 多角形 (v, z) を壁の面に。平面の折れ目で分ける
+        x0, zz, x1, _ = p.bounds; C = np.unique(np.r_[x0, [v for v in (PLAN2 if zz >= 19.3 else PLAN)[:, 0] if x0 + .02 < v < x1 - .02], x1]) if seg else np.array([x0, x1])
+        for b, a in zip(C[:-1], C[1:]):
+            f, s = face(a, b, 0, zz); f.c += o
+            for q in polys(p.intersection(sg.box(b, -99, a, 99))) if len(C) > 2 else polys(p):
+                V, I = tri(q); V = np.c_[s(V[:, 0]), V[:, 1]]; I = I[:, ::-1] if np.sign((V[I[0, 1], 0] - V[I[0, 0], 0]) * (V[I[0, 2], 1] - V[I[0, 0], 1]) - (V[I[0, 2], 0] - V[I[0, 0], 0]) * (V[I[0, 1], 1] - V[I[0, 0], 1])) < 0 else I; g = G(f.p([V[:, 0].mean()], V[:, 1].mean(), 0)[0]); x = np.array([al(f, t, z) for t, z in V])
+                g[0].mur(f, V, I, M[m], c, x); (g[2].mur(f, V, I, M[m], c, x) if loin else None)
+    U = [[0, 0], [1, 0], [1, 1], [0, 1]]
+    def trait(a, z0, b, z1, w, o0, o1, m, c, loin=False):                                          # ななめの棒（切妻の縁・文字・時計の針）。v, z の 2 点
+        f, s = face(AX + 9, AX - 9, 0, z0) if abs(a - AX) < 12 else face(*((PN + 3.5, PN - 3.5) if a > 0 else (PS + 3.5, PS - 3.5)), 0, z0); p, q = np.array([s(a), z0]), np.array([s(b), z1]); d = (q - p) / max(np.linalg.norm(q - p), 1e-6); n = np.array([-d[1], d[0]])
+        if n[1] < 0 or (abs(n[1]) < 1e-6 and n[0] < 0): n = -n
+        R = [p - n * w / 2, q - n * w / 2, q + n * w / 2, p + n * w / 2]; R = R if (R[1] - R[0])[0] * (R[2] - R[0])[1] - (R[2] - R[0])[0] * (R[1] - R[0])[1] > 0 else R[::-1]; g = G(f.p([p[0]], z0, 0)[0]); x = al(f, p[0], z0); H = lambda i, o: f.p([R[i][0]], R[i][1], o)[0]
+        for gg in (g[0], g[2]) if loin else (g[0],):
+            gg.add([H(i, o1) for i in range(4)], f.n, np.array(R), M[m], c, [[0, 1, 2], [0, 2, 3]], x)
+            for i in range(4) if o1 - o0 > .05 else ():
+                j = (i + 1) % 4; e = R[j] - R[i]; k = f.d * e[1] + np.array([0, 0, -e[0]]); k = k / max(np.linalg.norm(k), 1e-9); gg.add([H(i, o0), H(j, o0), H(j, o1), H(i, o1)], k, [[0, 0], [np.linalg.norm(e), 0], [np.linalg.norm(e), o1 - o0], [0, o1 - o0]], M[m], c, [[0, 1, 2], [0, 2, 3]], x)
+    lo, hi = 2 * AX - END, END; seg_ = lambda P: [(min(a, hi), max(b, lo)) for a, b in zip(np.r_[P[1:, 0], 99], P[:, 0]) if a > lo and b < hi and a - b > .02] + [(P[0, 0], lo)] * int(P[0, 0] > lo); segs, segs2 = seg_(PLAN), seg_(PLAN2)
+    def joue(h, o):                                                           # 窓や扉の奥行き: 両わきと上
+        b, z0, a, z1 = h.bounds; bt(a + .1, a, z0 - .1, z1, o, -.01, 'lisse', PIERRE, False); bt(b, b - .1, z0 - .1, z1, o, -.01, 'lisse', PIERRE, False); bt(a, b, z1, z1 + .1, o, -.01, 'lisse', PIERRE, False)
+    # ---- 1 階
+    o1 = [porte(b + .28, a - .28, 14.68, 17.33, 17.83) for a, b in W1]; od = [porte(b + .3, a - .3, 12.0, 16.9, 17.8) for a, b in D1]; om = porte(MD[1] + .35, MD[0] - .35, 12.0, 18.0, 18.45)
+    wall = sg.box(lo, 11.4, hi, 18.78).difference(shapely.unary_union(o1 + od + [om])); pl(wall, 0, 'brique', BRIQUE)
+    for h, o in [(h, -.34) for h in o1] + [(h, -.51) for h in od] + [(om, -.61)]: joue(h, o)
+    for (a, b), h in zip(W1, o1):
+        pl(porte(b, a, 14.4, 17.45, 18.1).difference(h), .07, 'lisse', PIERRE); qd(a - .2, b + .2, 14.6, 17.95, -.33, 'fen2', BLEU, U); bt((a + b) / 2 + .3, (a + b) / 2 - .3, 17.75, 18.6, 0, .2, 'lisse', PIERRE, False)
+        for k in range(5): bt(a - .3 - (a - b - .6) * (k + .5) / 5 + .015, a - .3 - (a - b - .6) * (k + .5) / 5 - .015, 14.7, 17.7, -.16, -.13, 'metal', FER, False)
+        for k in range(1, 7): bt(a - .28, b + .28, 14.7 + k * .43, 14.73 + k * .43, -.16, -.13, 'metal', FER, False)
+    for (a, b), h in zip(D1, od): pl(porte(b, a, 12.0, 17.0, 18.1).difference(h), .07, 'lisse', PIERRE); qd(a - .2, b + .2, 11.6, 18.0, -.5, 'porte2', (66, 46, 38), U); bt((a + b) / 2 + .3, (a + b) / 2 - .3, 17.75, 18.6, 0, .2, 'lisse', PIERRE, False)
+    pl(porte(MD[1] - .15, MD[0] + .15, 12.0, 18.2, 18.78).difference(om), .16, 'lisse', PIERRE); qd(MD[0] - .25, MD[1] + .25, 11.6, 18.6, -.6, 'porte2', (52, 40, 36), U)
+    for a, b in PIER:
+        for a, b in [(a, b)] if not any(b + .05 < v < a - .05 for v in PLAN[:, 0]) else [(x, y) for y, x in zip(*(lambda C: (C[:-1], C[1:]))(sorted({a, b, *[v for v in PLAN[:, 0] if b + .05 < v < a - .05]})))]:
+            bt(a, b, 11.4, 13.85, 0, .16, 'granit', GRIS); bt(a, b, 13.85, 18.78, 0, .10, 'brique', BRIQUE, False, top=False)
+            for z0, z1 in ((13.87, 14.6), (15.0, 15.38), (15.84, 16.2), (16.6, 16.96), (17.36, 17.73), (18.12, 18.5)): bt(a, b, z0, z1, 0, .14, 'lisse', PIERRE)
+    for a, b in segs: bt(a, b, 11.4, 13.5, 0, .05, 'granit', GRIS, False); bt(a, b, 18.78, 19.05, 0, .2, 'lisse', CORN); bt(a, b, 19.05, 19.32, 0, .42, 'lisse', CORN)
+    # ---- 2・3 階
+    o2 = [porte(b + .3, a - .3, 19.3, 23.74, 24.05) for a, b in W2]; o3 = [porte(b + .29, a - .29, 25.62, 27.62, 27.93) for a, b in W2]; ow = porte(AX - 1.18, AX + 1.18, 20.0, 23.95, 25.12)
+    pl(sg.box(lo, 19.3, hi, 30.0).difference(shapely.unary_union(o2 + o3 + [ow])), 0, 'brique', BRIQUE)
+    for h in (*o2, *o3, ow): joue(h, -.35)
+    for (a, b), h, k in zip(W2, o2, o3):
+        c = (a + b) / 2; pl(porte(b, a, 19.3, 23.95, 24.42).difference(h), .07, 'lisse', PIERRE); pl(porte(b, a, 25.36, 28.02, 28.36).difference(k), .07, 'lisse', PIERRE); qd(a - .22, b + .22, 19.35, 24.2, -.33, 'fen2', BLEU, U); qd(a - .22, b + .22, 25.55, 28.05, -.33, 'fen2', BLEU, U)
+        bt(c + .36, c - .36, 24.15, 24.95, 0, .2, 'lisse', PIERRE, False); bt(c + .2, c - .2, 28.0, 28.5, 0, .18, 'lisse', PIERRE, False)
+        bt(a + .25, b - .25, 19.32, 19.42, 0, .5, 'lisse', CORN, False); qd(a + .22, b - .22, 19.42, 20.35, .46, 'fer2', FER, [[0, 0], [2.6, 0], [2.6, 1], [0, 1]]); bt(a + .25, b - .25, 20.33, 20.39, .42, .5, 'metal', FER, False); [bt(c + x + .17, c + x - .17, 19.68, 20.04, .47, .5, 'metal', OR, False) for x in (-.75, 0, .75)]
+    pl(porte(AX - 1.55, AX + 1.55, 20.0, 23.95, 25.55).difference(ow), .1, 'lisse', PIERRE); qd(AX + 1.4, AX - 1.4, 19.9, 25.3, -.34, 'fen2', BLEU, U); bt(AX + .4, AX - .4, 25.3, 26.1, 0, .25, 'lisse', PIERRE, False); bt(AX + 1.95, AX - 1.95, 19.3, 19.5, 0, .75, 'lisse', PIERRE); qd(AX + 1.95, AX - 1.95, 19.5, 20.5, .72, 'fer2', FER, [[0, 0], [3.9, 0], [3.9, 1], [0, 1]])
+    for a, b in PIL:
+        bt(a + .12, b - .12, 19.32, 20.45, 0, .34, 'lisse', PIERRE, top=True); bt(a + .05, b - .05, 20.45, 20.75, 0, .32, 'lisse', PIERRE, False); bt(a, b, 20.75, 27.7, 0, .22, 'pierre', PIERRE); bt(a + .04, b - .04, 27.7, 28.2, 0, .3, 'lisse', PIERRE, False)
+        for x in (a + .02, b + .32): bt(x + .05, x - .35, 28.12, 28.42, 0, .42, 'lisse', PIERRE, False)
+        bt(a + .14, b - .14, 28.42, 28.57, 0, .44, 'lisse', PIERRE)
+    for a, b in ((-2.5, -5.2), (-8.0, -10.85), (-14.5, -17.35), (-20.1, -22.85)): bt(a, b, 19.32, 20.5, 0, 1.3, 'lisse', PIERRE); bt(a - .9, b + .9, 20.5, 28.5, 0, .12, 'pierre', (186, 178, 164))
+    f, s = face(AX + 9, AX - 9, 0, 24)
+    for v in COL:                                                             # 桃色の大理石の丸い柱
+        c = f.p([s(v)], 0, .72)[0]; g = G(c); x = al(f, s(v), 24); n = 14; an = np.arange(n + 1) * 2 * math.pi / n; cs = np.c_[np.cos(an), np.sin(an)]
+        for r0, z0, r1, z1, m, k in ((.66, 20.5, .66, 20.62, 'lisse', PIERRE), (.64, 20.62, .54, 20.9, 'lisse', PIERRE), (.52, 20.9, .52, 23.4, 'lisse', MARBRE), (.52, 23.4, .45, 27.62, 'lisse', MARBRE), (.47, 27.62, .6, 28.2, 'lisse', PIERRE)):
+            P = np.r_[np.c_[c[0] + cs[:, 0] * r0, c[1] + cs[:, 1] * r0, np.full(n + 1, z0)], np.c_[c[0] + cs[:, 0] * r1, c[1] + cs[:, 1] * r1, np.full(n + 1, z1)]]; N = np.c_[np.r_[cs, cs], np.zeros(2 * n + 2)]; i = np.arange(n); I = np.r_[np.c_[i, i + 1, i + n + 2], np.c_[i, i + n + 2, i + n + 1]]; vr = .88 + .12 * np.sin(an * 2 + v); [q.add(P, N, np.c_[np.r_[an, an] * r0, P[:, 2]], M[m], k, I, x * np.r_[vr, vr]) for q in (g[0], g[2])]
+        bt(v + .66, v - .66, 28.14, 28.42, .1, 1.36, 'lisse', PIERRE, False); bt(v + .6, v - .6, 28.42, 28.57, .1, 1.3, 'lisse', PIERRE)
+        for q in (-.52, .52): bt(v + q + .16, v + q - .16, 27.98, 28.3, .2, 1.42, 'lisse', PIERRE, False)
+    # ---- 上の帯と軒。まん中は柱の上へ張り出す
+    mid = (AX + 10.6, AX - 10.6); ss = [(a, b) for a, b in segs2 if b >= mid[0] - .3 or a <= mid[1] + .3]
+    def corniche(a, b, e):
+        bt(a, b, 28.55, 29.1, 0, e + .14, 'lisse', PIERRE); bt(a, b, 29.1, 29.82, 0, e + .04, 'lisse' if e > .5 else 'brique', ROUGE if e > .5 else BRIQUE); bt(a, b, 29.82, 30.12, 0, e + .24, 'lisse', (176, 158, 124)); bt(a, b, 30.12, 30.5, 0, e + .85, 'lisse', CORN); bt(a, b, 30.5, 30.86, 0, e + .62, 'zinc', (150, 150, 148))
+        n = max(1, int((a - b) / .5)); [bt(a - (i + .25) * (a - b) / n, a - (i + .75) * (a - b) / n, 29.9, 30.1, e + .2, e + .42, 'lisse', (196, 176, 138), False) for i in range(n)]
+    for a, b in ss: corniche(a, b, 0)
+    corniche(*mid, 1.25)
+    L = dict(C=[(1, .85, .6, 1, .2, 1, 0, .7, 0, .3, .2, 0, .6, 0, 1, .15)], A=[(0, 0, .5, 1, 1, 0), (.2, .35, .8, .35)], P=[(0, 0, 0, 1, .7, 1, .9, .78, .7, .5, 0, .5)], I=[(0, 0, 0, 1)], T=[(0, 1, 1, 1), (.5, 1, .5, 0)], O=[(.25, 0, 0, .3, 0, .7, .25, 1, .75, 1, 1, .7, 1, .3, .75, 0, .25, 0)], L=[(0, 1, 0, 0, .8, 0)], U=[(0, 1, 0, .25, .25, 0, .7, 0, .95, .25, .95, 1)], M=[(0, 0, .1, 1, .5, .2, .9, 1, 1, 0)])
+    x = AX + 3.75
+    for ch in 'CAPITOLIUM':
+        w = .07 if ch == 'I' else .46
+        for q in L[ch]: [trait(x - q[i] * w, 29.22 + q[i + 1] * .46, x - q[i + 2] * w, 29.22 + q[i + 3] * .46, .07, 1.29, 1.33, 'metal', OR) for i in range(0, len(q) - 2, 2)]
+        x -= w + .36
+    # ---- まん中の切妻
+    zb, za, hw = 30.86, 35.2, 10.9; T = sg.Polygon([(AX - hw + .6, zb), (AX + hw - .6, zb), (AX, za - .35)]); pl(T, 1.25, 'brique', BRIQUE, seg=False)
+    for k in (-1, 1): trait(AX + k * (hw + .55), zb + .05, AX, za + .05, .5, 0, 2.1, 'lisse', CORN, True); trait(AX + k * (hw - .2), zb - .05, AX, za - .42, .26, 1.0, 1.55, 'lisse', (176, 158, 124), True); trait(AX + k * (hw + .6), zb + .32, AX, za + .36, .1, 0, 2.15, 'zinc', (150, 150, 148), True)
+    an = np.linspace(0, 2 * math.pi, 25)[:-1]; ro = lambda r, z, k=1.: sg.Polygon(np.c_[AX + np.cos(an) * r, z + np.sin(an) * r * k]); rel = sg.Polygon([(AX - 4.9, 31.0), (AX + 4.9, 31.0), (AX + 4.9, 31.4), (AX + 3.6, 31.6), (AX + 3.2, 32.6), (AX + 1.5, 33.0), (AX, 33.6), (AX - 1.5, 33.0), (AX - 3.2, 32.6), (AX - 3.6, 31.6), (AX - 4.9, 31.4)])
+    pl(rel, 1.34, 'lisse', (196, 184, 164), seg=False); pl(ro(1.05, 32.25), 1.46, 'lisse', PIERRE, seg=False); pl(ro(.8, 32.25), 1.48, 'lisse', (176, 164, 146), False, False)
+    # ---- 時計
+    pl(ro(1.13, 27.35), .1, 'lisse', (168, 164, 156), seg=False); pl(ro(.98, 27.35), .12, 'lisse', (240, 240, 234), seg=False); pl(ro(.5, 27.35), .125, 'lisse', (226, 224, 214), False, False)
+    for i in range(12): c, q = math.cos(i * math.pi / 6), math.sin(i * math.pi / 6); trait(AX + c * .62, 27.35 + q * .62, AX + c * .9, 27.35 + q * .9, .07, .1, .14, 'metal', (40, 44, 60))
+    trait(AX, 27.35, AX + .5, 27.55, .09, .1, .16, 'metal', (30, 32, 40)); trait(AX, 27.35, AX + .62, 27.05, .06, .1, .16, 'metal', (30, 32, 40))
+    # ---- 両はしの弓形の切妻と、手すり壁
+    for c in (PN, PS):
+        w = 5.3; A_ = arc(c - w, c + w, 30.86, 33.0, 12); pl(sg.Polygon(np.r_[A_, [(c + w, 30.8), (c - w, 30.8)]]).buffer(0), .1, 'brique', BRIQUE, seg=False); pl(sg.box(c - 1.3, 31.2, c + 1.3, 32.2), .2, 'lisse', PIERRE, False, False)
+        for p, q in zip(A_[:-1], A_[1:]): trait(p[0], p[1] + .1, q[0], q[1] + .1, .5, -.5, .95, 'lisse', CORN, True)
+    post = sorted([(a + b) / 2 for a, b in PIL if AX + 11 < (a + b) / 2 < PN - 5 or PS + 5 < (a + b) / 2 < AX - 11])
+    for a, b in ss:
+        if b > PN - 5.4 and a < PN + 5.4 or b > PS - 5.4 and a < PS + 5.4: continue
+        bt(a, b, 30.8, 31.15, -.5, .05, 'lisse', PIERRE); bt(a, b, 32.42, 32.64, -.55, .1, 'lisse', PIERRE)
+        if 3.2 < b and a < 23.5 or -28.9 > a and b > -49: n = int((a - b) / .42); [bt(a - (i + .2) * (a - b) / n, a - (i + .7) * (a - b) / n, 31.15, 32.42, -.38, -.12, 'lisse', PIERRE, False, bot=False, top=False) for i in range(n) if all(abs(a - (i + .45) * (a - b) / n - p) > .62 for p in post)]; qd(a, b, 31.15, 32.42, -.45, 'lisse', (120, 116, 108), None, True)
+        else: bt(a, b, 31.15, 32.42, -.45, 0, 'lisse', PIERRE)
+    for p in post: bt(p + .55, p - .55, 30.8, 32.7, -.55, .12, 'lisse', PIERRE)
+    statues(G, M)
+
+def statues(G, M):
+    """屋根の上の像: 前の版で測った形を、0.26 m の升にまとめて軽くした物"""
+    J = json.load(open(W + '/out/game/v2/capi.json')); D = lambda k, t: np.frombuffer(base64.b64decode(J[k]), t); P = D('p', '<i2').reshape(-1, 3) / J['u']; I = D('i', '<u4').reshape(-1, 3)
+    u, v, z = 49 + P[:, 0], AX + P[:, 1], J['o'][2] + P[:, 2]; X = np.c_[285 + u * CA - v * SA, 620 + u * SA + v * CA, z]
+    r = np.abs(v - AX); haut = np.where(r < 11.6, np.maximum(35.65 - r * .3985, 32.72), np.where(np.minimum(abs(v - PN), abs(v - PS)) < 5.6, 30.9 + 2.5 * np.sqrt(np.maximum(0, 1 - (np.minimum(abs(v - PN), abs(v - PS)) / 5.6) ** 2)), 32.72)); ok = (z > haut)[I].all(1); T = X[I[ok]]
+    k = np.round(T.reshape(-1, 3) / .26).astype(int); K, inv = np.unique(k, axis=0, return_inverse=True); inv = inv.ravel(); C = np.stack([np.bincount(inv, T.reshape(-1, 3)[:, a]) / np.bincount(inv) for a in range(3)], 1); I = inv.reshape(-1, 3); I = I[(I[:, 0] != I[:, 1]) & (I[:, 1] != I[:, 2]) & (I[:, 0] != I[:, 2])]; _, j = np.unique(np.sort(I, 1), axis=0, return_index=True); I = I[j]
+    n = np.cross(C[I[:, 1]] - C[I[:, 0]], C[I[:, 2]] - C[I[:, 0]]); q = n @ [CA, SA, 0] > 0; I[q] = I[q][:, ::-1]; n[q] *= -1; N = np.zeros_like(C); [np.add.at(N, I[:, a], n) for a in range(3)]; N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9); m = C[I].mean(1); tl = np.floor(m[:, :2] / 125).astype(int)
+    for t in np.unique(tl, axis=0):
+        q = I[(tl == t).all(1)]; w, iv = np.unique(q, return_inverse=True); g = G(np.r_[(t + .5) * 125, 20]); iv = iv.reshape(-1, 3); x = .62 + .38 * np.clip(-(N[w] @ [CA, SA, 0]) + .35 * N[w, 2] + .2, 0, 1)
+        for k in (0, 2): g[k].add(C[w], N[w], C[w, :2], M['lisse'], (200, 190, 172), iv, x); g[k].add(C[w], -N[w], C[w, :2], M['lisse'], (200, 190, 172), iv[:, ::-1], .7)
+    return len(I)
+
+def place(t, g, M):
+    """広場の石の格子と十字: 地面の種類の図（0.25 m、行 0 = 北）に描き足す"""
+    import capitole as C
+    n = g.shape[0]; x, y = np.meshgrid((np.arange(n) + .5) * .25 + t[0] * 125, t[1] * 125 + 125 - (np.arange(n) + .5) * .25); u, v = C.uv(x, y); w = (u > -42.9) & (u < 46.5) & (v > -62.9) & (v < 38.1)
+    if not w.any(): return g
+    c = C.pattern(u, v, .13).mean(-1); g = g.copy(); g[w & (c >= 105)] = M['dalle']; g[w & (c < 105) & (c >= 74)] = M['pavage']; g[w & (c < 74)] = M['route']; return g
