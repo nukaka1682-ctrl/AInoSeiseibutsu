@@ -266,9 +266,9 @@ def eglise(c, WL, o, off):
         if w['vis'].is_empty: continue
         b = w['vis'].bounds; h = b[3] - b[1]; L = b[2] - b[0]; d = float(w['a'] @ w['d']) - w['so']
         if h < 3. or L < 1.05: continue
-        ba = b[1] < zg + 1.; z0 = b[1] + (h * .42 if ba and h > 7 else 2. if ba else h * .22); z1 = min(b[3] - max(.7, h * .12), z0 + 6.)
+        ba = b[1] < zg + 1.; z0 = b[1] + (h * .42 if ba and h > 7 else 2. if ba else h * .22); z1 = min(b[3] - max(.7, h * .12), z0 + (13. if h > 18 else 6.))
         if z1 - z0 < 1.1: continue
-        n = max(1, round(L / 5.4)) if L > 2.6 else 1; ww = min(1.35, L / n * .36, (z1 - z0) * .5) if L > 2.6 else L * .5; z1 = min(z1, z0 + ww * 3.4)
+        n = max(1, round(L / 5.4)) if L > 2.6 else 1; ww = min(1.35, L / n * .36, (z1 - z0) * .5) if L > 2.6 else L * .5; z1 = min(z1, z0 + ww * (8 if h > 18 else 3.4))
         if L < 2.6 and len(c['walls']) > 2: F.append((L, [(b[0] + b[2]) / 2 - d, z0, z1, ww]))
         else: R += [['w', b[0] - d + (k + .5) * L / n - ww / 2, z0, b[0] - d + (k + .5) * L / n + ww / 2, z1, None] for k in range(n)]
     F.sort(key=lambda a: a[1][0]); R += [['w', m - w / 2, z0, m + w / 2, z1, None] for _, (m, z0, z1, w) in F[len(F) // 5 if len(F) > 2 else 0::2 if len(F) < 6 else 3]]
@@ -276,26 +276,31 @@ def eglise(c, WL, o, off):
     for d in D: R = [e for e in R if e[3] < d[1] - .3 or e[1] > d[3] + .3 or e[2] > d[4] + .5]
     return [['d', d[1], zg + .02, d[3], d[4]] for d in D], R, [], None
 
-def sernin(G, sky, Face, M):
-    """サン・セルナンの西の正面: 2 つならびの大きな入口、5 つの小さなアーチ窓、ばら窓（浮き彫りで足す）"""
-    n = np.array([-.87, -.5]); n /= np.linalg.norm(n); d = np.array([-n[1], n[0]]); q = np.array([135.85, 1028.3]); f = Face(d, n, float(q @ n) + .03, float(q @ d)); c = float(q @ d); gn, gf, gl = G(q); z = 12.5; st_, no, br = (206, 194, 172), (40, 38, 42), (150, 92, 72); al = float(np.mean(sky(f.p([c], z + 12, .5), n)))
+FRONTS = {                                                                      # 教会の正面: 点, 外向きの向き, 地面の高さ, 入口 [(横, 半幅, 肩の高さ, とがり?)], ばら窓 (横, 高さ, 半径), 小さいアーチの列の高さ, 窓を消す円の半径, 奥の壁
+    (574000, 6280000): dict(q=(135.85, 1028.3), n=(-.87, -.5), z=12.5, po=[(-1.75, 1.15, 3.6, 0), (1.75, 1.15, 3.6, 0)], ros=(0, 16.2, 2.3), gal=8.2, r=6, fond=16),
+    (574750, 6279000): dict(q=(797.0, 81.2), n=(-.99, -.12), z=13.83, po=[(-3.1, 1.5, 4.4, 1)], ros=(0, 15.6, 3.3), gal=None, r=4, fond=0),
+}
+def fronton(G, sky, Face, M, X, Y):
+    """教会の正面の入口とばら窓（浮き彫りで足す）"""
+    t = FRONTS[X, Y]; n = np.array(t['n']); n = n / np.linalg.norm(n); d = np.array([-n[1], n[0]]); q = np.array(t['q']); f = Face(d, n, float(q @ n) + .03, float(q @ d)); c = float(q @ d); gn, gf, gl = G(q); z = t['z']; st_, no, br = (206, 194, 172), (40, 38, 42), (150, 92, 72); al = float(np.mean(sky(f.p([c], z + 12, .5), n)))
     def pl(p, o, k, col, loin=True, a=1.):
         f.c += o
         for r in polys(p): V, I = tri(r); V = V + [c, z]; [g.mur(f, V, I, M[k], col, np.full(len(V), al * a)) for g in ((gn, gl) if loin else (gn,))]
         f.c -= o
-    for s in (-1, 1):
-        x = s * 1.75; pl(porte(x - 1.15, x + 1.15, -.5, 3.6, 4.75), .02, 'lisse', (54, 40, 32))
-        for r0, r1, o, k, col in ((1.15, 1.35, .08, 'lisse', st_), (1.35, 1.55, .16, 'brique', br), (1.55, 1.74, .26, 'lisse', st_)): pl(porte(x - r1, x + r1, -.5, 3.6, 3.6 + r1).difference(porte(x - r0, x + r0, -1, 3.6, 3.6 + r0)), o, k, col, r0 < 1.2)
-        for y in (x - 1.25, x + 1.25): f.box(gn, c + y - .13, z + 3.1, c + y + .13, z + 3.6, 0, .32, M['lisse'], st_, a=al)
-    f.box(gn, c - 4.2, z + 5.7, c + 4.2, z + 5.95, 0, .35, M['lisse'], st_, a=al); f.box(gl, c - 4.2, z + 5.7, c + 4.2, z + 5.95, 0, .35, M['lisse'], st_, a=al)
-    for k in range(-2, 3):
-        x = k * 1.5; pl(porte(x - .42, x + .42, 8.2, 10.6, 11.02), .02, 'lisse', no); pl(porte(x - .62, x + .62, 8.2, 10.6, 11.22).difference(porte(x - .42, x + .42, 8, 10.6, 11.02)), .1, 'lisse', st_, False)
-    f.box(gn, c - 4, z + 7.9, c + 4, z + 8.1, 0, .2, M['lisse'], st_, a=al)
-    an = np.linspace(0, 2 * math.pi, 33)[:-1]; ro = lambda r, x=0, y=16.2: sg.Polygon(np.c_[x + np.cos(an) * r, y + np.sin(an) * r]); pl(ro(2.3), .02, 'lisse', no)
-    for r0, r1, o, k, col in ((2.3, 2.5, .08, 'lisse', st_), (2.5, 2.85, .14, 'brique', br), (2.85, 3.02, .2, 'lisse', st_), (.28, .46, .07, 'lisse', st_)): pl(ro(r1).difference(ro(r0)), o, k, col, r0 > 2)
+    bx = lambda x0, x1, z0, z1, o, loin=False: [f.box(g, c + x0, z + z0, c + x1, z + z1, 0, o, M['lisse'], st_, a=al) for g in ((gn, gl) if loin else (gn,))]
+    for x, w, zs, og in t['po']:
+        A_ = (lambda r, z0: mitre(x, zs, r, z0, 1.35)) if og else (lambda r, z0: porte(x - r, x + r, z0, zs, zs + r)); pl(A_(w, -.5), .02, 'lisse', (54, 40, 32))
+        for r0, r1, o, k, col in ((w, w + .2, .08, 'lisse', st_), (w + .2, w + .4, .16, 'lisse' if og else 'brique', (186, 172, 150) if og else br), (w + .4, w + .6, .26, 'lisse', st_)): pl(A_(r1, -.5).difference(A_(r0, -1)), o, k, col, r0 == w)
+        for y in (x - w - .1, x + w + .1): bx(y - .13, y + .13, zs - .5, zs, .32)
+        if og: pl(sg.Polygon([(x - w - 1., zs + .6), (x, zs + w * 2.9), (x + w + 1., zs + .6), (x + w + .55, zs + .6), (x, zs + w * 2.5), (x - w - .55, zs + .6)]), .2, 'lisse', st_); [bx(y - .28, y + .28, 0, zs + 2.4, .5, True) for y in (x - w - 1.1, x + w + 1.1)]
+    if t['gal']:
+        h = t['gal']; bx(-4.2, 4.2, 5.7, 5.95, .35, True); bx(-4, 4, h - .3, h - .1, .2)
+        for k in range(-2, 3): x = k * 1.5; pl(porte(x - .42, x + .42, h, h + 2.4, h + 2.82), .02, 'lisse', no); pl(porte(x - .62, x + .62, h, h + 2.4, h + 3.02).difference(porte(x - .42, x + .42, h - 1, h + 2.4, h + 2.82)), .1, 'lisse', st_, False)
+    xr, zr, R = t['ros']; an = np.linspace(0, 2 * math.pi, 33)[:-1]; ro = lambda r: sg.Polygon(np.c_[xr + np.cos(an) * r, zr + np.sin(an) * r]); pl(ro(R), .02, 'lisse', no)
+    for r0, r1, o, k, col in ((R, R + .2, .08, 'lisse', st_), (R + .2, R + .55, .14, 'brique', br), (R + .55, R + .72, .2, 'lisse', st_), (.28, .46, .07, 'lisse', st_), (R * .6, R * .6 + .1, .06, 'lisse', st_)): pl(ro(r1).difference(ro(r0)), o, k, col, r0 >= R)
     for k in range(12):
-        t = k * math.pi / 6; u, v = np.array([math.cos(t), math.sin(t)]), np.array([-math.sin(t), math.cos(t)]) * .05; pl(sg.Polygon([u * .44 - v + [0, 16.2], u * 2.32 - v + [0, 16.2], u * 2.32 + v + [0, 16.2], u * .44 + v + [0, 16.2]]), .05, 'lisse', st_, False)
-    pl(sg.box(-16, -1, 16, 5), -1.6, 'brique', br, True, .6)          # 通りぬけて見える入口のおく
+        a = k * math.pi / 6; u, v = np.array([math.cos(a), math.sin(a)]), np.array([-math.sin(a), math.cos(a)]) * .05; o = [xr, zr]; pl(sg.Polygon([u * .44 - v + o, u * (R + .02) - v + o, u * (R + .02) + v + o, u * .44 + v + o]), .05, 'lisse', st_, False)
+    if t['fond']: pl(sg.box(-t['fond'], -1, t['fond'], 5), -1.6, 'brique', br, True, .6)          # 通りぬけて見える入口のおく
 
 def bord(p, n):
     """キャピトル広場に面した壁か（どれも同じ赤れんがの建物）"""

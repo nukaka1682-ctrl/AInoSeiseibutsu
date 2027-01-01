@@ -50,10 +50,10 @@ def hsv(c): return cv2.cvtColor(np.uint8([[c]]), cv2.COLOR_RGB2HSV)[0, 0].astype
 # ---------------------------------------------------------------- 壁の見た目を決める
 def style(c, key, use):
     """測った壁の色 → 模様と、日の当たり方をならした色"""
-    r = rnd(key); c = np.array(c, float); y = c @ [.299, .587, .114]; q = c / max(y, 20); q[2] = min(q[2], q[1] * .90); q[0] = np.clip(q[0], q[1] * 1.04, 1.36); red = q[0] - q[2]; W3 = np.array([.299, .587, .114])
+    r = rnd(key); c = np.array(c, float); y = c @ [.299, .587, .114]; q = c / max(y, 20); q[2] = np.clip(q[2], q[1] * .70, q[1] * .90); q[0] = np.clip(q[0], q[1] * 1.04, 1.36); red = q[0] - q[2] if q[0] > q[1] * 1.13 else min(q[0] - q[2], .2); W3 = np.array([.299, .587, .114])
     L = np.clip(y, 95, 195) * .6 + 150 * .4
-    if red > .40 and y < 168: m = 'brique'; q = q * .5 + np.array([1.30, .91, .75]) * .5; L = L * .55 + 122 * .45 + 16 * (r - .5)
-    elif red > .24: m = 'brique' if y < 128 or r < .3 else 'enduit'; q = q * .65 + np.array([1.22, .93, .78]) * .35; L += -12 if m == 'brique' else 12
+    if red > .40 and y < 168: m = 'brique'; q = q * .5 + np.array([1.30, .91, .75]) * .5; L = L * .5 + 130 * .5 + 16 * (r - .5)
+    elif red > .24: m = 'brique' if y < 128 or r < .3 else 'enduit'; k = .62 if m == 'brique' else .35; q = q * (1 - k) + np.array([1.24, .93, .78]) * k; L = L * .5 + 132 * .5 + 14 * (r - .5) if m == 'brique' else L + 12
     elif red > .07: m = 'enduit'; q = q * .8 + np.array([1.12, .97, .83]) * .2; L += 18
     else: m = 'beton' if r < .3 else 'enduit'; q = q * .5 + np.array([1.06, .99, .9]) * .5; L += 14
     q = q / (q @ W3)
@@ -61,7 +61,7 @@ def style(c, key, use):
 
 def plan(c, v, o, key, src):
     """チャート 1 枚の開口の並び: [種類, s0, z0, s1, z1, よろい戸の色 or None]"""
-    if c.get('nu'): return [], [], [], None
+    if c.get('nu') or c['src'] == 'civ': return [], [], [], None                   # 塔・岸の石垣など
     zg, L, z1 = c['zg'], c['len'], c['z1']; out = []; r = rnd(key, 'p'); D = [d for d in (o or {}).get('o', [])]; H = c['hz']
     g = lambda k, t: [d for d in D if d[0] == k and d[5] > t]
     shop, door, win, bal = g('s', .16), g('d', .16), g('w', .09), g('b', .12); hit = lambda a, L_, f=.15: any(min(a[3], b[3]) - max(a[1], b[1]) > f * min(a[3] - a[1], b[3] - b[1]) and min(a[4], b[4]) - max(a[2], b[2]) > f * min(a[4] - a[2], b[4] - b[2]) for b in L_)
@@ -472,6 +472,7 @@ def cell(X, Y):
     for i, c in enumerate(C):
         o = OU.get(str(i))
         if o: BO.setdefault(c['b'], []).append((c['area'] * o['q'], o['c']))
+    MC = {}
     for i, c in enumerate(C):
         b = B[c['b']]; rec = b['rec']; w0 = max((WL[k] for k in c['walls']), key=lambda w: w['vis'].area, default=None)
         if w0 is not None: m_ = w0['d'] * ((w0['vis'].bounds[0] + w0['vis'].bounds[2]) / 2 if not w0['vis'].is_empty else 0) + w0['n'] * w0['c']
@@ -486,18 +487,23 @@ def cell(X, Y):
             if base is None: base = PAL[int(rnd(rec['id'], 'c') * len(PAL))]
             mat, col = style(base, rec['id'] if not o else (rec['id'], tuple(int(a) // 24 for a in base)), at.get('use')); k = str(rec['id']); CO[k] = max(CO.get(k, (0,)), (float(c['area']), *(int(v) for v in col)))
         if at.get('use') == 'Religieux' and src != 'civ':
-            c['egl'] = True; v_ = float(np.dot(base, [.3, .59, .11]))
-            if (base[0] - base[2]) / max(v_, 1) < .22 and v_ > 110: mat, col = 'pierre', np.clip(np.array([206, 194, 172.]) * .7 + col * .3, 0, 235)
-            else: mat, col = 'brique', np.array([178, 116, 90.]) + 8 * (rnd(rec['id'], 'eg') - .5)
+            c['egl'] = True; mat, col = 'brique', np.array([178, 116, 90.]) + 8 * (rnd(rec['id'], 'eg') - .5)
         if src != 'civ' and w0 is not None and (X, Y) in ((574250, 6279500), (574000, 6279500), (574000, 6279250), (574250, 6279250)) and MO.bord(m_, w0['n']): mat, col = 'brique', np.array([170, 116, 94.]) + 8 * (rnd(rec['id'], 'pl') - .5)
-        if c.get('egl') and np.hypot(m_[0] - 135.85, m_[1] - 1028.3) < 6: c['egl'] = False; c['nu'] = True            # サン・セルナンの正面は monuments.sernin
+        q = MO.FRONTS.get((X, Y))
+        if c.get('egl') and q and np.hypot(*(m_ - q['q'])) < q['r'] and w0['n'] @ q['n'] > .8: c['egl'] = False; c['nu'] = True             # 正面は monuments.fronton
         if TO.face(C[i]): mat, col, c['nu'] = 'brique', np.array([176, 112, 86.]), True          # 塔の壁: 窓や飾りは monuments.clochers
-        walls(c, WL, TL, mat, col, (rec['id'], i), G, sk.wall)
+        MC.setdefault(c['b'], (mat, col)); walls(c, WL, TL, mat, col, (rec['id'], i), G, sk.wall)
+    pris = {k for c in C for k in c['walls']}                                  # どのチャートにも入らない細い壁（幅 0.6 m 以下の出っぱりなど）は、同じ色でうめる
+    for k, w in enumerate(WL):
+        v = w['vis']
+        if k in pris or v.is_empty or w['b'] not in MC or v.area < .12 or ((X, Y) == (574250, 6279500) and MO.devant(w)) or ((X, Y) == (574000, 6279500) and MO.arcade(w)): continue
+        mat, col = MC[w['b']]; q = v.bounds; f = Face(w['d'], w['n'], w['c'], (q[0] + q[2]) / 2); gn, gf, gl = G(f.p([(q[0] + q[2]) / 2], q[1], 0)[0])
+        for p in polys(v.simplify(.02)): V, I = earcut(p); a = sk.wall(f.p(V[:, 0], V[:, 1], 0), w['n']); [g.mur(f, V, I, M[mat], col, a) for g in ((gn, gl) if v.area > 2 else (gn,))]
     os.makedirs(W + '/d3/col', exist_ok=True); json.dump({k: v[1:] for k, v in CO.items()}, open(f'{W}/d3/col/{X}_{Y}.json', 'w'))     # 遠くの街（fond.py）用
     if (X, Y) == (574250, 6279500): MO.capitole(G, sk.wall, Face, M)               # 市庁舎の正面
     if (X, Y) == (574000, 6279500): MO.ouest(G, sk.wall, Face, M)                  # 広場の西側のアーケード
     MO.clochers(G, sk.wall, Face, M, X, Y)
-    if (X, Y) == (574000, 6280000): MO.sernin(G, sk.wall, Face, M)
+    if (X, Y) in MO.FRONTS: MO.fronton(G, sk.wall, Face, M, X, Y)
     foot = np.zeros((1000, 1000), np.uint8)
     for b in B:
         if b['rec'].get('attr', {}).get('src') in ('civ', 'fen'): continue

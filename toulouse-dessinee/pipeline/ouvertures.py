@@ -1,7 +1,7 @@
 """壁ごとの窓・扉・店・バルコニーの位置と、壁の色を測る。
 前の版で作った「正面から見た壁の図」を、見分けるモデル（YOLOE）に見せて、枠だけを取り出す。図（写真）そのものは保存しない。
 使い方: python3 ouvertures.py <並列> X,Y …   → d3/ouv/X_Y.json {チャート番号: {o: [[種類, s0, z0, s1, z1, 確かさ], …], c: [明るい壁の色 RGB], q: 質}}"""
-import sys, os, json, pickle, numpy as np, cv2
+import math, sys, os, json, pickle, numpy as np, cv2
 W = os.environ['WORK']; OUT = W + '/d3/ouv'; P = 48.                      # 1 m あたりの画素
 WORDS = json.load(open(W + '/models/yoloe/fac.json')); K = {}
 for k, q in dict(w=['window', 'glass window', 'window frame', 'shutter', 'window screen', 'blind', 'floor window', 'bay window'], d=['door', 'doorway', 'barn door', 'garage door', 'archway', 'glass door'], a=['arch'], b=['balcony', 'grille'], s=['storefront', 'shopfront', 'shop window', 'display window'], n=['awning'], g=['signage', 'sign'], x=['box', 'tree', 'car'], c=['cornice']).items():
@@ -39,6 +39,11 @@ def detect(S, im):
         if L: B = np.array([o[1:5] for o in L]); R += [L[i] for i in nms(B, np.array([o[5] for o in L]))]
     return R
 
+def voir(S, im, k):
+    """k < 1: 小さくしてから探す（1.6 km より外側。1.8 倍速い）"""
+    if k == 1.: return detect(S, im)
+    return [(d[0], *(float(x) / k for x in d[1:5]), *d[5:]) for d in detect(S, cv2.resize(im, None, fx=k, fy=k, interpolation=cv2.INTER_AREA))]
+
 MOT = []
 def moteur():
     """計算エンジン。OpenVINO があれば使う（AMX のある CPU で約 3 倍速い）。なければ ONNX Runtime"""
@@ -59,7 +64,7 @@ def run(cel):
         if not v or v['len'] < 1.5 or not v.get('ids') or (v['q'] < .2 and not (v['miss'] < .05 and v['q'] > .1 and v['len'] > 5)): continue
         im, zt = image(v)
         if min(im.shape[:2]) < 40: continue
-        D = detect(S, im) if (v['q'] >= .3 and v['miss'] < .6 or v['miss'] < .05) and v['len'] > 2.2 else []                 # 写りの悪い壁は色だけ（窓は規則で並べる）
+        D = voir(S, im, 1. if math.hypot(cel[0] + 125 - 574285, cel[1] + 125 - 6279620) < 1600 else .75) if (v['q'] >= .3 and v['miss'] < .6 or v['miss'] < .05) and v['len'] > 2.2 else []                 # 写りの悪い壁は色だけ（窓は規則で並べる）
         g = im.reshape(-1, 3).astype(float); y = g @ [.114, .587, .299]; ok = (y > 25); m = np.zeros(im.shape[:2], bool)
         for d in D:
             if d[0] in 'wdsnbg': x0, y0, x1, y1 = np.maximum(0, np.array(d[1:5])).astype(int); m[y0:y1, x0:x1] = 1
