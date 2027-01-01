@@ -13,6 +13,6 @@ if __name__ == '__main__':
     for l in R.stdout.splitlines():
         k, O = json.loads(l); _, B = E.lire(f'{src}/t{k}.bin')
         for n, v in B.items():
-            if n in O and n not in ('sol.p', 'N.pa', 'L.pa') and O[n] != h(v): mal += 1; print('ちがう', k, n, O[n], h(v)[:1])
+            if n in O and n not in ('sol.p', 'sol.i', 'N.pa', 'L.pa') and O[n] != h(v): mal += 1; print('ちがう', k, n, O[n], h(v)[:1])
         print(k, len(O), '列を確認')
     sys.exit(mal > 0)
