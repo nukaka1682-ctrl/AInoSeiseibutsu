@@ -155,3 +155,58 @@ def place(t, g, M):
     n = g.shape[0]; x, y = np.meshgrid((np.arange(n) + .5) * .25 + t[0] * 125, t[1] * 125 + 125 - (np.arange(n) + .5) * .25); u, v = C.uv(x, y); w = (u > -42.9) & (u < 46.5) & (v > -62.9) & (v < 38.1)
     if not w.any(): return g
     c = C.pattern(u, v, .13).mean(-1); g = g.copy(); g[w & (c >= 105)] = M['dalle']; g[w & (c < 105) & (c >= 74)] = M['pavage']; g[w & (c < 74)] = M['route']; return g
+
+def fleche(o, cin):
+    """開口の上の弓形の高さ（0 = 四角）。れんがの浅い弓形"""
+    w, h = o[3] - o[1], o[4] - o[2]; return w * .13 if cin and o[0] == 'w' and w < 2.6 and h > 1. else 0
+def arcade(w):
+    """広場の西側の、1 階がアーチの柱廊になった建物の正面か（専用に作るので、ふつうの壁は作らない）"""
+    b = w['vis'].bounds
+    if not b: return False
+    for t in np.linspace(b[0], b[2], 5):
+        p = w['d'] * t + w['n'] * w['c']; u, v = uv(p[0], p[1])
+        if not (-43.4 < u < -41.6 and -65.2 < v < 40.6): return False
+    return w['n'][0] > .5
+
+def sol(p):
+    """地面の高さ"""
+    import fmt
+    t = (int(p[0] // 125), int(p[1] // 125)); T = sol.T.get(t) or sol.T.setdefault(t, fmt.tile(W + '/out/game/v2', *t)); h = T['h']; n = h['n']; H = fmt.undelta(h['d'], 1).reshape(n, n) / 100.; k = 125 / (n - 1); return float(H[int(round((p[1] - t[1] * 125) / k)), int(round((p[0] - t[0] * 125) / k))])
+sol.T = {}
+
+def ouest(G, sky, Face, M, B0=(-64.55, 40.05), N=30):
+    """広場の西側の長い正面: れんがのアーチの柱廊と、同じ窓がならぶ 2 階・3 階（1 枚の正面写真から測った寸法）"""
+    P, Q = xy(-42.25, B0[0]), xy(-42.95, B0[1]); L = float(np.linalg.norm(Q - P)); d = (Q - P) / L; n = np.array([d[1], -d[0]]); st = L / N; br, br2, pi, ve = (170, 116, 94), (150, 98, 78), (206, 194, 172), (198, 204, 206); U = [[0, 0], [1, 0], [1, 1], [0, 1]]; PR = 4.2
+    zs = [np.median([sol(P + d * (i + .5) * st + n * o) for o in (.6, 1.5, 2.5, 3.5)]) for i in range(N)]; zs = np.array([np.median(zs[max(0, i - 2):i + 3]) for i in range(N)]); ze = np.interp(np.arange(N + 1) - .5, np.arange(N), zs)
+    for i in range(N):
+        t0 = float(P @ d) + i * st; c, t1 = t0 + st / 2, t0 + st; f = Face(d, n, P @ n, c); m = f.p([c], 20, 0)[0]; gn, gf, gl = G(m); zg = float(zs[i]); a = [float(np.mean(sky(f.p([c], z, .3), n))) for z in (15, 18, 22, 26, 29)]
+        bx = lambda x0, x1, z0, z1, o0, o1, k, col, q=2, loin=False, **K: [f.box(g, x0, z0, x1, z1, o0, o1, M[k], col, a=a[q], **K) for g in ((gn, gl) if loin else (gn,))]
+        ar = porte(c - 1.32, c + 1.32, zg - .5, 17.35, 18.7); w1, w2 = sg.box(c - .62, 20.68, c + .62, 23.35), sg.box(c - .62, 25.12, c + .62, 27.35)
+        for g, H in ((gn, (ar, w1, w2)), (gl, (ar,))):
+            for p in polys(sg.box(t0, zg - .5, t1, 29.9).difference(shapely.unary_union(H))): V, I = tri(p); g.mur(f, V, I, M['brique'], br, np.array([float(np.interp(z, (15, 18, 22, 26, 29), a)) for z in V[:, 1]]))
+        # アーチの厚み・柱・天井・奥の店
+        A_ = arc(c - 1.32, c + 1.32, 17.35, 18.7, 10); fo = f.c
+        for p, q in zip(A_[:-1], A_[1:]):
+            e = (q - p) / np.linalg.norm(q - p); k = d * e[1]; N3 = np.array([k[0], k[1], -e[0]]); gn.add([f.p([p[0]], p[1], 0)[0], f.p([p[0]], p[1], -.75)[0], f.p([q[0]], q[1], -.75)[0], f.p([q[0]], q[1], 0)[0]], N3, [[0, 0], [.75, 0], [.75, .4], [0, .4]], M['brique'], br, [[0, 1, 2], [0, 2, 3]], a[1] * .7)
+        for r0, r1, o in ((1.32, 1.58, .05), (1.58, 1.68, .1)):                     # アーチのふち
+            f.c = fo + o
+            for p in polys(porte(c - r1, c + r1, 17.35, 17.35, 17.35 + r1 * 1.023).difference(porte(c - r0, c + r0, 17, 17.35, 17.35 + r0 * 1.023)).intersection(sg.box(t0, 0, t1, 99))): V, I = tri(p); gn.mur(f, V, I, M['brique'], br2 if o > .06 else br, np.full(len(V), a[1]))
+            f.c = fo
+        for x0, x1 in ((t0, c - 1.32), (c + 1.32, t1)):
+            bx(x0, x1, zg - .5, zg + .7, -.75, .07, 'pierre', pi, 0, True); bx(x0, x1, zg + .7, 16.95, -.75, .03, 'brique', br, 0); bx(x0, x1, 16.95, 17.35, -.8, .1, 'lisse', pi, 1, True)
+        k = [float(np.mean(a[:2])) * x for x in (.62, .5, .42)]; f.quad(gn, t0, zg, t1, 18.9, -PR, M['enduit'], (196, 170, 140), None, k[1]); f.quad(gl, t0, zg, t1, 18.9, -PR, M['enduit'], (170, 146, 120), None, k[2])
+        sc = [(40, 44, 48), (34, 52, 72), (70, 34, 32), (38, 62, 52), (92, 84, 74), (24, 24, 26)][i * 7 % 6]; f.quad(gn, c - 1.35, zg + .03, c + 1.35, zg + 2.9, -PR + .06, M['vitrine'], sc, [[i * .5, 0], [i * .5 + 1, 0], [i * .5 + 1, 1], [i * .5, 1]], 1.); li = (i * 5 % 8) / 8; f.box(gn, c - 1.4, zg + 2.9, c + 1.4, zg + 3.5, -PR, -PR + .14, M['enseigne'], sc, a=.9, uvf=[[.15, li], [.85, li], [.85, li + .125], [.15, li + .125]])
+        gn.add(f.p([t0, t1, t1, t0], [18.9] * 4, [0, 0, -PR, -PR]), (0, 0, -1), [[0, 0], [st, 0], [st, PR], [0, PR]], M['enduit'], (190, 176, 156), [[0, 2, 1], [0, 3, 2]], k[1]); gn.add(f.p([t0, t1, t1, t0], np.array([ze[i], ze[i + 1], ze[i + 1], ze[i]]) + .03, [.0, .0, -PR, -PR]), (0, 0, 1), f.p([t0, t1, t1, t0], [0] * 4, [0, 0, -PR, -PR])[:, :2], M['dalle'], (170, 160, 148), [[0, 1, 2], [0, 2, 3]], k[0])
+        # 2 階: 手すり子つきの窓とひさし、3 階: ふちつきの窓
+        for z0, z1, q in ((20.68, 23.35, 2), (25.12, 27.35, 3)):
+            gn.cmd(f, 2 | 4, c - .62, z0, c + .62, z1, -.24, 0, M['brique'], br2, a[q]); f.quad(gn, c - .62, z0, c + .62, z1, -.24, M['fen2'], ve, U, a[q]); f.quad(gl, c - .62, z0, c + .62, z1, .03, M['fen2'], ve, U, a[q])
+            for x0, x1 in ((c - .88, c - .7), (c + .7, c + .88)): bx(x0, x1, z0, z1 + .08, 0, .07, 'brique', br2, q, top=False, bot=False)
+            bx(c - .88, c + .88, z1 + .08, z1 + .28, 0, .08, 'brique', br2, q)
+        bx(c - .76, c + .76, 25.0, 25.12, 0, .16, 'lisse', pi, 3); bx(c - 1.2, c + 1.2, 24.08, 24.22, 0, .22, 'brique', br2, 2); bx(c - 1.28, c + 1.28, 24.22, 24.4, 0, .36, 'lisse', br2, 2, True)
+        for x in (c - 1.02, c + 1.02): bx(x - .09, x + .09, 23.35, 24.08, 0, .2, 'lisse', br2, 2)
+        bx(c - .8, c + .8, 19.88, 20.0, 0, .22, 'lisse', pi, 2); bx(c - .8, c + .8, 20.56, 20.68, 0, .24, 'lisse', pi, 2, True)
+        for q in range(7): x = c - .66 + q * .22; bx(x - .055, x + .055, 20.0, 20.56, .06, .18, 'lisse', pi, 2, top=False, bot=False)
+        # 帯と軒
+        for z0, z1, o, co in ((19.38, 19.52, .1, br2), (19.52, 19.66, .2, pi), (20.58, 20.66, .04, br2), (24.92, 25.02, .08, br2), (28.0, 28.12, .07, br2), (28.4, 28.55, .1, br2), (29.3, 29.5, .18, br2), (29.5, 29.68, .34, pi), (29.68, 29.9, .5, pi)):
+            for x0, x1 in ((t0, t1),) if z0 > 20.7 or z0 < 20 else ((t0, c - .82), (c + .82, t1)): bx(x0, x1, z0, z1, 0, o, 'lisse' if co is pi or o > .1 else 'brique', co, 2 if z0 < 24 else 4, z0 > 29.6 or 19.5 < z0 < 19.6)
+        if i % 3 == 0: bx(t0 - .05, t0 + .05, zg, 29.4, .03, .13, 'zinc', (120, 116, 110), 2)

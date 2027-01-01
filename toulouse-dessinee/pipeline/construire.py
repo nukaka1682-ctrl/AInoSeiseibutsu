@@ -172,13 +172,13 @@ def walls(c, WL, tiles, mat, col, key, G, sky):
     zg = c['zg']; out, win, bal, vol = plan(c, None, c['o'], key, c['src']); big_ = c['street'] and c['H'] > 12.5 and c['len'] > 6 and mat != 'beton' and c['src'] != 'civ' and rnd(c['b'], 'grand') < .8; bal = grand(c, out, win, bal, key) if big_ else bal; brick = mat == 'brique'; r = rnd(key, 'x'); civ = c['src'] == 'civ'
     trim = (STONE if r < .6 else CREAM) * (1 if brick or r < .5 else 1.05) if c['H'] > 5 else col * .96; trim = np.clip(trim, 0, 240)
     wood = np.array([(232, 230, 222), (214, 208, 196), (118, 96, 78), (196, 204, 204)][int(rnd(key, 'f') * 4)], float); dcol = np.array([(62, 74, 66), (88, 60, 44), (46, 62, 84), (116, 34, 32), (92, 92, 88), (128, 104, 78)][int(rnd(key, 'd') * 6)], float)
-    lin = int(rnd(key, 'l') * 4); iron = M['fer2'] if rnd(key, 'i') < .4 else M['fer']; fen = M['fen'] if rnd(key, 'fe') < .6 else M['fen2']; old = c['H'] < 24 and mat != 'beton'
+    lin = int(rnd(key, 'l') * 4); iron = M['fer2'] if rnd(key, 'i') < .4 else M['fer']; fen = M['fen'] if rnd(key, 'fe') < .6 else M['fen2']; old = c['H'] < 24 and mat != 'beton'; cin = int(old and lin == 3 and c['street'] and r < .6)          # cin: 上が弓形の窓
     if not old: fen = M['fenmod']
     for i in c['walls']:
         w = WL[i]; v = w['vis']
-        if v.is_empty or (c.get('capi') and MO.devant(w)): continue
+        if v.is_empty or (c['capi'] == 1 and MO.devant(w)) or (c['capi'] == 2 and MO.arcade(w)): continue
         v = v.simplify(.015); off = float(w['a'] @ w['d']) - w['so']; b = v.bounds; f = Face(w['d'], w['n'], w['c'], (b[0] + b[2]) / 2); mid = f.p([(b[0] + b[2]) / 2], b[1], 0)[0]; gn, gf, gl = G(mid)
-        ops = openings_in(w, out, off) + openings_in(w, win, off); holes = [sg.box(*o[1:5]) for o in ops]
+        ops = openings_in(w, out, off) + openings_in(w, win, off); holes = [MO.porte(o[1], o[3], o[2], o[4] - MO.fleche(o, cin), o[4]) if MO.fleche(o, cin) else sg.box(*o[1:5]) for o in ops]
         sk = lambda P: sky(P, w['n'])
         def face(g, poly, a_=1.):
             for p in polys(poly): V, I = earcut(p); P = f.p(V[:, 0], V[:, 1], 0); g.mur(f, V, I, M[mat], col, a_ * sk(P))
@@ -199,6 +199,10 @@ def walls(c, WL, tiles, mat, col, key, G, sky):
             a_ = float(np.mean(sk(f.p([(t0 + t1) / 2], (z0 + z1) / 2, 0))))
             # くぼみの 4 面
             gn.cmd(f, 2 | (k != 'd') * 4, t0, z0, t1, z1, -dp, 0, M['lisse'], rc, a_)
+            if MO.fleche((k, t0, z0, t1, z1), cin):                           # 弓形のふち
+                fl = MO.fleche((k, t0, z0, t1, z1), cin); tw = .22 if k == 's' else .16; q = MO.porte(t0 - tw, t1 + tw, z0 if k == 's' else z1 - fl, z1 - fl, z1 + tw).difference(MO.porte(t0, t1, z0 - 1, z1 - fl, z1)); f.c += .03
+                for p in polys(q.intersection(v)): V, I = earcut(p); gn.mur(f, V, I, M['brique'], np.clip(col * .55 + np.array([168, 104, 80]) * .45, 0, 235), np.full(len(V), a_))
+                f.c -= .03
             if k == 'w':
                 two = W_ > 1.75 and old; pt = [(t0, t1)] if not two else [(t0, (t0 + t1) / 2), ((t0 + t1) / 2, t1)]
                 for x0, x1 in pt: f.quad(gn, x0, z0, x1, z1, -dp, fen, wood, U(), a_); f.quad(gl, x0, z0, x1, z1, .03, fen, wood, U(), a_ * .9)
@@ -467,7 +471,7 @@ def cell(X, Y):
         b = B[c['b']]; rec = b['rec']; w0 = max((WL[k] for k in c['walls']), key=lambda w: w['vis'].area, default=None)
         if w0 is not None: m_ = w0['d'] * ((w0['vis'].bounds[0] + w0['vis'].bounds[2]) / 2 if not w0['vis'].is_empty else 0) + w0['n'] * w0['c']
         ouvert = w0 is not None and not w0['vis'].is_empty and c['len'] > 3 and all(len(tree.query(sg.Point(*(m_ + w0['n'] * q)), predicate='within')) == 0 for q in (2.5, 5., 8.))
-        at = rec.get('attr', {}); src = at.get('src'); o = OU.get(str(i)); c['o'] = o; c['zg'] = float(rec['zg']); c['src'] = src; c['own'] = b['own']; c['capi'] = (X, Y) == (574250, 6279500)
+        at = rec.get('attr', {}); src = at.get('src'); o = OU.get(str(i)); c['o'] = o; c['zg'] = float(rec['zg']); c['src'] = src; c['own'] = b['own']; c['capi'] = {(574250, 6279500): 1, (574000, 6279500): 2}.get((X, Y))
         if src in ('fen',) or CH.rail(b) or not b['own']: continue
         c['hz'] = c['H'] = c['z1'] - c['zg']; c['street'] = (bool(o) or ouvert) and c['base']; c['blind'] = not c['base'] or (not o and not ouvert and rnd(X, Y, i) < .35); c['shop'] = at.get('use') in ('Commercial et services',) or rnd(rec['id'], 's') < PS
         gf = 3.9 if c['H'] > 7.5 else 3.2; c['bands'] = [c['zg'] + gf + .05] + [c['zg'] + gf + 3.25 * k for k in range(1, 6)]
@@ -479,6 +483,7 @@ def cell(X, Y):
         walls(c, WL, TL, mat, col, (rec['id'], i), G, sk.wall)
     os.makedirs(W + '/d3/col', exist_ok=True); json.dump({k: v[1:] for k, v in CO.items()}, open(f'{W}/d3/col/{X}_{Y}.json', 'w'))     # 遠くの街（fond.py）用
     if (X, Y) == (574250, 6279500): MO.capitole(G, sk.wall, Face, M)               # 市庁舎の正面
+    if (X, Y) == (574000, 6279500): MO.ouest(G, sk.wall, Face, M)                  # 広場の西側のアーケード
     foot = np.zeros((1000, 1000), np.uint8)
     for b in B:
         if b['rec'].get('attr', {}).get('src') in ('civ', 'fen'): continue

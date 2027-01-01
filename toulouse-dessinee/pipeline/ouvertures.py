@@ -56,10 +56,11 @@ def run(cel):
     if os.path.exists(f'{OUT}/{cel[0]}_{cel[1]}.json'): return cel, 'deja'
     S = moteur(); F = pickle.load(open(f'{W}/out/fac/{cel[0]}_{cel[1]}.pkl', 'rb')); R = {}
     for i, v in F.items():
-        if not v or v['len'] < 1.5 or not v.get('ids') or v['q'] < .2: continue
+        if not v or v['len'] < 1.5 or not v.get('ids') or (v['q'] < .2 and not (v['miss'] < .05 and v['q'] > .1 and v['len'] > 5)): continue
         im, zt = image(v)
         if min(im.shape[:2]) < 40: continue
-        D = detect(S, im); g = im.reshape(-1, 3).astype(float); y = g @ [.114, .587, .299]; ok = (y > 25); m = np.zeros(im.shape[:2], bool)
+        D = detect(S, im) if (v['q'] >= .3 and v['miss'] < .6 or v['miss'] < .05) and v['len'] > 2.2 else []                 # 写りの悪い壁は色だけ（窓は規則で並べる）
+        g = im.reshape(-1, 3).astype(float); y = g @ [.114, .587, .299]; ok = (y > 25); m = np.zeros(im.shape[:2], bool)
         for d in D:
             if d[0] in 'wdsnbg': x0, y0, x1, y1 = np.maximum(0, np.array(d[1:5])).astype(int); m[y0:y1, x0:x1] = 1
         m[int(len(m) * .9):] = 1; ok &= ~m.ravel(); q = g[ok] if ok.sum() > 400 else g; yy = q @ [.114, .587, .299]; c_ = np.median(q[yy >= np.percentile(yy, 45)], 0)[::-1]
