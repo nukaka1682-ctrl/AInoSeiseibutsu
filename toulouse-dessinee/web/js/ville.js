@@ -1,6 +1,7 @@
 // 街: 125 m のタイルを読み、近い所だけ細かい形、遠くは簡単な形で出す
 import * as T from 'three';
 import { U, matMur, matFer, matSol, matTrait, matEau, matFeuille, matTronc, ombMur, ombFer, ombFeuille } from './rendu.js';
+import { ecrire } from './ecritures.js';
 export const TS = 125;
 const geo = (q, t) => { if (!q) return null; const g = new T.BufferGeometry(), at = (n, a, c, z = false) => a && g.setAttribute(n, new T.BufferAttribute(a, c, z)); at('position', q.p, t ? 3 : 4); at('normal', q.n, 4, true); at('aU', q.u, 2); at('aC', q.c, 4, true); g.setIndex(new T.BufferAttribute(q.i, 1)); return g; };
 const SPH = y => new T.Sphere(new T.Vector3(6250, y, -6250), 9600);
@@ -23,7 +24,7 @@ export class Ville {
   demande(t, det) { const I = Math.floor(t.i / 4), J = Math.floor(t.j / 4), w = this.w[((I * 7 + J * 3) % this.w.length + this.w.length) % this.w.length], id = this.nw++; return new Promise((ok, no) => { this.att.set(id, [ok, no]); w.postMessage({ id, k: t.k, det, url: `${this.base}/b${I}_${J}.webp` }); }); }
   async load(i, j) { const k = i + '_' + j, t = { i, j, k, st: 1, dt: 0, g: {} }; this.t.set(k, t); this.busy++; try { this.file.push([t, await this.demande(t, 0), 0]); } catch (e) { t.st = 3; this.busy--; console.warn(k, e.message); } }
   async detail(t) { t.dt = 1; this.busy++; try { this.file.push([t, await this.demande(t, 1), 1]); } catch (e) { t.dt = 3; this.busy--; console.warn(t.k, e.message); } }
-  image(t, m, R) { const x = new T.DataTexture(R.img.d, R.img.n, R.img.n, T.RGBAFormat); x.magFilter = x.minFilter = T.NearestFilter; x.colorSpace = T.NoColorSpace; x.needsUpdate = true; m.uniforms.uG.value = x; m.uniforms.uGn.value = R.img.n; m.uniforms.uGon.value = 1; return x; }
+  image(t, m, R) { const x = new T.DataTexture(R.img.d, R.img.n, R.img.n, T.RGBAFormat); x.magFilter = x.minFilter = T.NearestFilter; x.colorSpace = T.NoColorSpace; x.needsUpdate = true; m.uniforms.uG.value = x; m.uniforms.uGn.value = R.img.n; m.uniforms.uP.value = R.zo; m.uniforms.uGon.value = 1; return x; }
   build(t, R) {
     const O = R.o, G = t.grp = new T.Group(), S = t.sgr = new T.Group(), hy = R.h[(R.n * R.n) >> 1]; for (const g of [G, S]) { g.position.set(O[0], 0, -O[1]); g.updateMatrix(); g.matrixAutoUpdate = false; } this.scene.add(G); this.omb.scene.add(S); t.h = R.h; t.n = R.n;
     t.pres = new T.Group(); t.loin = new T.Group(); t.spres = new T.Group(); G.add(t.pres, t.loin); S.add(t.spres);
@@ -41,11 +42,11 @@ export class Ville {
   mat() { const m = matSol.clone(); for (const u in U) m.uniforms[u] = U[u]; m.uniforms.uGon.value = 0; return m; }
   buildPres(t, R) { const hy = t.hy; maille(geo(R.near), matMur, t.pres, null, null, hy); maille(geo(R.fer), matFer, t.pres, t.spres, ombFer, hy); maille(geo(R.bord), matMur, t.pres, null, null, hy); t.mp = this.mat(); if (R.img) t.tp = this.image(t, t.mp, R); maille(geo(R.sol, 1), t.mp, t.pres, null, null, hy);
     if (R.trait) { const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(R.trait.p, 3)); g.setAttribute('aC', new T.BufferAttribute(R.trait.c, 3)); g.setIndex(new T.BufferAttribute(R.trait.i, 1)); g.boundingSphere = new T.Sphere(new T.Vector3(62.5, hy / 100, -62.5), 100); const m = new T.Mesh(g, matTrait); m.matrixAutoUpdate = false; t.pres.add(m); }
-    if (t.pont) t.pont.material = t.mp; t.dt = 2; t.lod = -1; }
-  dropPres(t) { for (const g of [t.pres, t.spres]) { g.traverse(o => o.geometry?.dispose()); g.clear(); } if (t.pont) t.pont.material = t.ms; t.tp?.dispose(); t.mp?.dispose(); t.tp = t.mp = null; t.dt = 0; t.lod = -1; }
+    if (R.tx?.length) { t.txt = ecrire(R.tx); t.pres.add(t.txt); } if (t.pont) t.pont.material = t.mp; t.dt = 2; t.lod = -1; }
+  dropPres(t) { for (const g of [t.pres, t.spres]) { g.traverse(o => o.geometry?.dispose()); g.clear(); } t.txt?.fin(); t.txt = null; if (t.pont) t.pont.material = t.ms; t.tp?.dispose(); t.mp?.dispose(); t.tp = t.mp = null; t.dt = 0; t.lod = -1; }
   // 毎コマ: 前に聞いた答えを受け取り、見える区画だけを出す
 cache(gl, p) { for (const t of this.t.values()) if (t.st === 2) t.grp.visible = t.bo.lis(gl, !this.sans && this.dist(t.i, t.j, p) >= 25); }
-  drop(t) { for (const f of this.onTile) f(t, false); this.scene.remove(t.grp); t.bo.fin(this.scene, this.gl); this.omb.scene.remove(t.sgr); for (const g of [t.grp, t.sgr]) g?.traverse(o => o.geometry?.dispose()); t.tex?.dispose(); t.ms?.dispose(); t.tp?.dispose(); t.mp?.dispose(); this.t.delete(t.k); }
+  drop(t) { for (const f of this.onTile) f(t, false); this.scene.remove(t.grp); t.bo.fin(this.scene, this.gl); this.omb.scene.remove(t.sgr); for (const g of [t.grp, t.sgr]) g?.traverse(o => o.geometry?.dispose()); t.tex?.dispose(); t.ms?.dispose(); t.tp?.dispose(); t.mp?.dispose(); t.txt?.fin(); this.t.delete(t.k); }
   update(p) {
     if (this.file.length) { const [t, R, d] = this.file.shift(); this.busy--; if (this.t.get(t.k) === t) { if (d) this.buildPres(t, R); else { this.build(t, R); t.st = 2; for (const f of this.onTile) f(t, true); } this.at.x = 1e9; this.omb.dirty = true; } }      // 1 コマに 1 枚だけ組み込む
     if (Math.hypot(p.x - this.at.x, p.z - this.at.z) < 6 && !this.force) return; this.force = false; this.at.copy(p);

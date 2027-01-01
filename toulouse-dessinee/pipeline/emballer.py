@@ -34,9 +34,8 @@ def paquet(head, A):
 def png(a): return ('r', (q := cv2.imencode('.png', a, [cv2.IMWRITE_PNG_COMPRESSION, 9])[1].tobytes()), len(q), 'u1')
 def tuile(p):
     J, A = lire(p); n = J['n']; h = A['h.h'].reshape(n, n).astype(np.int64)
-    if 'png.d' in A:                                                           # 地面の図: 空の見え方は 0.5 m・64 段、種類と向きは 0.25 m
-        im = cv2.imdecode(A.pop('png.d'), 1); g, d = im[..., 2], im[..., 1]; A['sky.d'] = png(cv2.resize(im[..., 0], (250, 250), interpolation=cv2.INTER_AREA) >> 2); A['g.d'] = png(g); d = np.where((g >= 11) & (g <= 13), d, 0)
-        if d.any(): A['dir.d'] = png(d)
+    if 'png.d' in A:                                                           # 地面の図: 空の見え方は 0.5 m・64 段、区画の番号は 0.25 m
+        im = cv2.imdecode(A.pop('png.d'), 1); A['sky.d'] = png(cv2.resize(im[..., 0], (250, 250), interpolation=cv2.INTER_AREA) >> 2); A['g.d'] = png(im[..., 2])
     for k in ('toit', 'near'): A.pop(k + '.u', None)                            # 屋根の模様の座標は、向きから計算できる
     for k in ('N.pa', 'L.pa', 'toit.c', 'near.c'):
         if k in A: x = A[k]; A[k] = (np.minimum(255, (x.astype(int) + 2) // 4 * 4)).astype(np.uint8) if k[1:] == '.pa' else x
@@ -45,7 +44,7 @@ def tuile(p):
     R = [base64.b64decode(q[9] + '=' * (-len(q[9]) % 4)) for q in J['tr']]; kb = [np.array(k).reshape(-1, 4) for k in J.pop('kb')]                # 木の升目・縁石の線は、文字でなく数の列にする
     if R: A['arb.d'] = np.frombuffer(b''.join(R), np.uint8); J['tr'] = [[*q[:9], len(r), *q[10:]] for q, r in zip(J['tr'], R)]
     if kb: A['kb.d'] = np.concatenate(kb).T.ravel().astype(np.int16)
-    loin = {k: v for k, v in A.items() if k.startswith(LOIN)}; pres = {k: v for k, v in A.items() if k not in loin}; return paquet(J, loin), paquet(dict(n=n, kb=[len(k) for k in kb]), pres)
+    tx = J.pop('tx', None); loin = {k: v for k, v in A.items() if k.startswith(LOIN)}; pres = {k: v for k, v in A.items() if k not in loin}; return paquet(J, loin), paquet(dict(n=n, kb=[len(k) for k in kb], **(dict(tx=tx) if tx else {})), pres)
 MINI = cv2.imencode('.webp', np.full((2, 2, 3), 128, np.uint8), [cv2.IMWRITE_WEBP_QUALITY, 50])[1].tobytes()
 def boite(f, R):
     ix = {}; o = 0

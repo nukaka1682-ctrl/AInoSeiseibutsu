@@ -23,7 +23,7 @@ export function paint() {
   // 0 漆喰
   lay(0, (x, y, i) => [.81 + (F1[i] - .5) * .10 + (F3[i] - .5) * .05, 1, F2[i] * .6 + F3[i] * .25], 1.4);
   // 1 れんが: トゥールーズの平たいれんが（長さ 40 cm、厚さ 5 cm、目地 1.5 cm）
-  lay(1, (x, y, i) => { const [m, a, b] = bond(x, y, 5, 31, .5, .035, .20, 1, .5), c = .74 + (a - .5) * .17 + (F2[i] - .5) * .16, hot = (b - .5) * .12, mo = .80 + (F2[i] - .5) * .2, t = ss(.25, .8, m); return [[mix(mo * 1.02, c * (1 + hot * .3), t), mix(mo * 1.14, c * (1 - hot), t), mix(mo * 1.22, c * (1 - hot * 1.5), t)], 1, t * .8 + F2[i] * .35]; }, 1.5);
+  lay(1, (x, y, i) => { const [m, a, b] = bond(x, y, 5, 31, .5, .035, .20, 1, .5), c = .74 + (a - .5) * .13 + (F2[i] - .5) * .12 + (F1[i] - .5) * .08, hot = (b - .5) * .10, mo = .75 + (F2[i] - .5) * .14, t = ss(.25, .8, m); return [[mix(mo, c * (1 + hot * .3), t), mix(mo * 1.08, c * (1 - hot), t), mix(mo * 1.13, c * (1 - hot * 1.5), t)], 1, t * .55 + F2[i] * .3]; }, 1.3);
   // 2 切石
   lay(2, (x, y, i) => { const [m, a] = bond(x, y, 3, 6, .5, .02, .035, 2), c = .78 + (a - .5) * .13 + (F1[i] - .5) * .16; return [mix(.60, c, m), 1, m * .8 + F2[i] * .4]; }, 1.3);
   // 3 なめらかな石・漆喰のふち
@@ -56,8 +56,8 @@ export function paint() {
   const glass = (x, y, i, k) => { const cur = k && ss(.62, .58, Math.abs(Math.sin(x * 46 + F4[i] * 3)) * .2 + (x % .5 < .25 ? x % .5 : .5 - x % .5) * 2.4), b = .10 + .07 * y; return [mix(b, .46, cur * .55), mix(b * 1.05, .45, cur * .55), mix(b * 1.15, .42, cur * .55)]; };
   const win = (l, rows, imp) => lay(l, (x, y, i) => { const X = x < .5 ? x * 2 : (1 - x) * 2; let f = X < .13 || X > .90 || y < .05 || y > .965, h = f ? 1 : 0; if (X > .965) h = 1.5; const top = imp ? .74 : .965; if (imp && Math.abs(y - .74) < .022) { f = true; h = 1.3; } for (let r = 1; r < rows; r++) if (Math.abs(y - .05 - (top - .05) * r / rows) < .009 && X > .1) { f = true; h = .8; } if (f) return [.86 + (F2[i] - .5) * .08, 1, h, .12]; const g = glass(x, y, i, l === 19); return [g, 0, 0, 1]; }, 3, true);
   win(19, 3, false); win(20, 3, true);
-  // 21 新しい建物の窓: 細い金物の枠
-  lay(21, (x, y, i) => { const f = fr(x, y, .035, .03) || Math.abs(x - .5) < .02; if (f) return [.84, 1, 1, .3]; const s = y > .72 ? .35 : 0, g = .11 + .06 * y; return [s ? [.44, .44, .42] : [g, g * 1.08, g * 1.18], 0, 0, s ? .1 : 1]; }, 2.5);
+  // 21 新しい建物の窓: 細い枠の引き戸・開き戸。うすいカーテン
+  lay(21, (x, y, i) => { const X = x * 2 % 1, f = fr(x, y, .035, .03) || fr(X, y, .045, .05); if (f) return [.84 + (F2[i] - .5) * .05, 1, 1, .25]; const g = .11 + .06 * y, k = ss(.34, .30, X + Math.sin(x * 60) * .01) * (x < .5 ? 1 : 0) * .45; return [[mix(g, .5, k), mix(g * 1.08, .5, k), mix(g * 1.18, .48, k)], 0, 0, 1 - k * .6]; }, 2.5);
   // 22 店の窓: 中の明かりと品物がぼんやり見えるガラス
   lay(22, (x, y, i) => { const sh = Math.floor(y * 4), u = Math.floor(x * 14), q = H2(u, sh + 3), top = ((y * 4) % 1), it = top < .2 + q * .55 && sh < 3 ? 1 : 0, lamp = ss(.25, 0, Math.hypot((x * 3 % 1) - .5, (y - .9) * 2.2)), bk = .13 + .08 * F1[i] + lamp * .55; const g = .10 + q * .20, c = it ? [g * (.9 + H2(u, sh + 9) * .5), g * .95, g * (.7 + H2(u + 4, sh) * .5)] : [bk * 1.08, bk, bk * .86]; const s = top < .03 && sh ? .25 : 0; return [c.map(v => v + s * .4), 0, 0, .85]; }, 0);
   // 23 玄関の扉（鏡板） / 24 大きな門

@@ -7,8 +7,10 @@ function bordures(L) { const P = [], N = [], I = [], UV = []; for (const a of L)
 // まとめファイルは、続けて使うので 6 つまで覚えておく
 const BL = new Map(); const bloc = u => { let p = BL.get(u); if (p) BL.delete(u); else { p = fetch(u).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.arrayBuffer(); }).then(boite); p.catch(() => BL.delete(u)); } BL.set(u, p); while (BL.size > 6) BL.delete(BL.keys().next().value); return p; };
 const pix = async a => { const b = await createImageBitmap(new Blob([a], { type: 'image/png' }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }), c = new OffscreenCanvas(b.width, b.height), x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(b, 0, 0); return { n: b.width, d: x.getImageData(0, 0, b.width, b.height).data }; };
-// 地面の図: R = 種類, G = 向き, B = 空の見え方。遠く用は 1 m、近く用は 0.25 m の升目（下の行が南 = 0 行目）
-function carte(g, s, d, n) { const o = new Uint8Array(n * n * 4), f = g.n / n, e = s.n / n; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const q = ((n - 1 - y) * n + x) * 4, a = ((y * f + f / 2 | 0) * g.n + (x * f + f / 2 | 0)) * 4; o[q] = g.d[a]; o[q + 1] = d ? d.d[a] : 0; const u = Math.max(0, Math.min(s.n - 1.001, (x + .5) * e - .5)), v = Math.max(0, Math.min(s.n - 1.001, (y + .5) * e - .5)), i = u | 0, j = v | 0, p = u - i, r = v - j, k = (j * s.n + i) * 4, l = k + s.n * 4, S = s.d; o[q + 2] = ((S[k] * (1 - p) + S[k + 4] * p) * (1 - r) + (S[l] * (1 - p) + S[l + 4] * p) * r) * 4 + 1.5; o[q + 3] = 255; } return { n, d: o }; }
+// 地面の図: R = 区画の番号, B = 空の見え方。遠く用は 1 m、近く用は 0.25 m の升目（下の行が南 = 0 行目）
+function carte(g, s, n) { const o = new Uint8Array(n * n * 4), f = g.n / n, e = s.n / n; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const q = ((n - 1 - y) * n + x) * 4, a = ((y * f + f / 2 | 0) * g.n + (x * f + f / 2 | 0)) * 4; o[q] = g.d[a]; const u = Math.max(0, Math.min(s.n - 1.001, (x + .5) * e - .5)), v = Math.max(0, Math.min(s.n - 1.001, (y + .5) * e - .5)), i = u | 0, j = v | 0, p = u - i, r = v - j, k = (j * s.n + i) * 4, l = k + s.n * 4, S = s.d; o[q + 2] = ((S[k] * (1 - p) + S[k + 4] * p) * (1 - r) + (S[l] * (1 - p) + S[l + 4] * p) * r) * 4 + 1.5; o[q + 3] = 255; } return { n, d: o }; }
+// 区画の一覧: [模様, 向き, r, g, b]… → 色と、模様の番号 + 向き（0〜1 = 0〜180°）
+const palette = z => { const o = new Float32Array(256); if (!z) { for (let i = 0; i < 64; i++) o.set(i === 9 ? [.142, .136, .13, i] : i === 15 ? [.078, .094, .04, i] : [.22, .19, .165, i], i * 4); return o; } for (let i = 0, q = 0; i < z.length; i += 5, q += 4) { for (let k = 0; k < 3; k++) o[q + k] = (z[i + 2 + k] / 255) ** 2; o[q + 3] = z[i] + z[i + 1] / 257; } return o; };
 const sol = (P, I, h, n, dk) => { const c = P.length / 3, N = new Int8Array(c * 4); for (let i = 0; i < c; i++) { let a = 0, l = 127, b = 0; if (!dk) { const X = Math.max(1, Math.min(n - 2, Math.round(P[i * 3] / 100))), Y = Math.max(1, Math.min(n - 2, Math.round(-P[i * 3 + 2] / 100))), k = Y * n + X; a = -(h[k + 1] - h[k - 1]) / 200; b = -(h[k + n] - h[k - n]) / 200; l = 127 / Math.hypot(a, 1, b); a *= l; b *= -l; } N[i * 4] = a; N[i * 4 + 1] = l; N[i * 4 + 2] = b; } return { p: P, n: N, i: I }; };
 // 遠くから見る分: 屋根・平らな壁・粗い地面・木・橋の床
 async function loin(k, B) {
@@ -16,16 +18,16 @@ async function loin(k, B) {
   { const P = [], I = [], s = 5, m = (n - 1) / s; for (let y = 0; y <= m; y++) for (let x = 0; x <= m; x++) P.push(x * s * 100, h[y * s * n + x * s], -y * s * 100); for (let y = 0; y < m; y++) for (let x = 0; x < m; x++) { const a = y * (m + 1) + x, b = a + m + 1; I.push(a, a + 1, b, a + 1, b + 1, b); } R.sol2 = sol(new Int16Array(P), new Uint16Array(I), h, n); }
   if (A['dk.p']) { R.dk = sol(tisse(A['dk.p'], 3, 3, Int16Array), A['dk.i'], h, n, true); R.dkw = { w: Float32Array.from(R.dk.p, (v, i) => v / 100 + [J.o[0], 0, -J.o[1]][i % 3]), i: R.dk.i.slice() }; }
   if (A['eau.p']) R.eau = { p: tisse(A['eau.p'], 3, 3, Int16Array), i: A['eau.i'] };
-  if (A['g.d']) { const g = await pix(A['g.d']), s = await pix(A['sky.d']); R.img = carte(g, s, null, 125); }
+  if (A['g.d']) { const g = await pix(A['g.d']), s = await pix(A['sky.d']); R.img = carte(g, s, 125); R.zo = palette(J.zo); }
   if (A['arb.d']) { let o = 0; for (const q of J.tr) { const l = q[9]; q[9] = A['arb.d'].subarray(o, o += l); } }
   if (J.tr.length) R.arb = trees(J.tr, J.o); return R;
 }
 // 近くへ来た時の分: 窓の奥行き・手すり・縁石・細かい地面
 async function pres(k, B) {
-  const [J, L] = await Promise.all([ouvre(B, k + '+'), ouvre(B, k)]), A = J.A, n = J.n, h = L.A['h.h'], R = {}; R.near = joint(murs(A, 'N'), brut(A, 'near')); R.fer = murs(A, 'R'); { const q = A['kb.d'], m = (q?.length || 0) / 4; let o = 0; R.bord = bordures(J.kb.map(l => { const a = []; for (let i = o; i < o + l; i++) a.push(q[i], q[m + i], q[2 * m + i], q[3 * m + i]); o += l; return a; })); }
+  const [J, L] = await Promise.all([ouvre(B, k + '+'), ouvre(B, k)]), A = J.A, n = J.n, h = L.A['h.h'], R = {}; R.near = joint(murs(A, 'N'), brut(A, 'near')); R.fer = murs(A, 'R'); R.tx = J.tx || null; { const q = A['kb.d'], m = (q?.length || 0) / 4; let o = 0; R.bord = bordures(J.kb.map(l => { const a = []; for (let i = o; i < o + l; i++) a.push(q[i], q[m + i], q[2 * m + i], q[3 * m + i]); o += l; return a; })); }
   const xz = A['sol.p'], c = xz.length / 2, P = new Int16Array(c * 3), z = A['sol.z']; for (let i = 0; i < c; i++) { const x = xz[i], y = -xz[c + i], X = Math.max(0, Math.min(n - 1, Math.floor(x / 100))), Y = Math.max(0, Math.min(n - 1, Math.floor(y / 100))); P[i * 3] = x; P[i * 3 + 1] = h[Y * n + X] + (z[i] >> 1 ^ -(z[i] & 1)); P[i * 3 + 2] = -y; } R.sol = sol(P, A['sol.i'], h, n);
   if (A['trait.p']) R.trait = { p: Float32Array.from(tisse(A['trait.p'], 3, 3, Int16Array), v => v / 100), c: Float32Array.from(tisse(A['trait.c'], 3, 3, Uint8Array), v => (v / 255) ** 2.2), i: A['trait.i'] };
-  if (L.A['g.d']) { const [g, s, d] = await Promise.all([pix(L.A['g.d']), pix(L.A['sky.d']), A['dir.d'] ? pix(A['dir.d']) : null]); R.img = carte(g, s, d, g.n); } return R;
+  if (L.A['g.d']) { const [g, s] = await Promise.all([pix(L.A['g.d']), pix(L.A['sky.d'])]); R.img = carte(g, s, g.n); R.zo = palette(L.zo); } return R;
 }
 const voir = (o, L) => { if (!o || typeof o !== 'object') return L; if (ArrayBuffer.isView(o)) { L.add(o.buffer); return L; } if (Array.isArray(o)) return L; for (const v of Object.values(o)) voir(v, L); return L; };
 // 遠くの街（pipeline/fond.py）: 500 m 四方を 1 つの形にする。並び: 地面・水・大きい建物・木と小さい建物（遠い所は前の方だけ描く）

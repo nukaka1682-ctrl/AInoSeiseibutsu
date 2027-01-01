@@ -149,13 +149,6 @@ def statues(G, M):
         for k in (0, 2): g[k].add(C[w], N[w], C[w, :2], M['lisse'], (200, 190, 172), iv, x); g[k].add(C[w], -N[w], C[w, :2], M['lisse'], (200, 190, 172), iv[:, ::-1], .7)
     return len(I)
 
-def place(t, g, M):
-    """広場の石の格子と十字: 地面の種類の図（0.25 m、行 0 = 北）に描き足す"""
-    import capitole as C
-    n = g.shape[0]; x, y = np.meshgrid((np.arange(n) + .5) * .25 + t[0] * 125, t[1] * 125 + 125 - (np.arange(n) + .5) * .25); u, v = C.uv(x, y); w = (u > -42.9) & (u < 46.5) & (v > -62.9) & (v < 38.1)
-    if not w.any(): return g
-    c = C.pattern(u, v, .13).mean(-1); g = g.copy(); g[w & (c >= 105)] = M['dalle']; g[w & (c < 105) & (c >= 74)] = M['pavage']; g[w & (c < 74)] = M['route']; return g
-
 def fleche(o, cin):
     """開口の上の弓形の高さ（0 = 四角）。れんがの浅い弓形"""
     w, h = o[3] - o[1], o[4] - o[2]
