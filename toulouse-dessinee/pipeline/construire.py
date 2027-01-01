@@ -8,7 +8,7 @@ import numba, numpy as np, cv2, shapely, shapely.geometry as sg, shapely.affinit
 from common import *
 import fmt
 from code_ import Cmd
-import monuments as MO, ponts as PO
+import monuments as MO, ponts as PO, metro as MTO
 OD = os.environ.get('SORTIE', W + '/d3/web'); TS = 125
 # ---- 模様の番号（web/js/motifs.js と同じ）
 M = dict(enduit=0, brique=1, pierre=2, lisse=3, tuile=4, ardoise=5, zinc=6, plat=7, beton=8, route=9, trottoir=10, pave=11, dalle=12, pavage=13, sable=14, herbe=15, galet=16, bois=17, volet=18, fen=19, fen2=20, fenmod=21, vitrine=22, porte=23, porte2=24, rideau=25, fer=26, fer2=27, metal=28, feuille=29, ecorce=30, enseigne=31, eau=32, granit=33, sol=63)
@@ -386,12 +386,14 @@ def sol_h(T, h):
         grow = cv2.dilate(vide.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0; grow = grow if not grow.all() else vide; _, lb = cv2.distanceTransformWithLabels(grow.astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL); v = np.zeros(lb.max() + 1); v[lb[~grow]] = h[~grow]; h = np.where(grow, v[lb], h)
     return h, int(bad.sum())
 
-def boucher(P, I, eau, h, foot):
+def boucher(P, I, eau, h, foot, O):
     """建物の下で地面がぬけている所（柱廊・通りぬけの下など）を、4 m の面でふさぐ"""
     c = np.zeros((500, 500), np.uint8); n = h.shape[0]; V, J = [], []
     for p, i in [(P, I)] + eau:
         for q in p[i.reshape(-1, 3)][:, :, :2]: cv2.fillConvexPoly(c, np.round(q / 25. * 16).astype(np.int32), 1, shift=4)
-    vide = (c == 0) & (cv2.dilate(foot[::-1], np.ones((9, 9), np.uint8)) > 0); vide = cv2.morphologyEx(vide.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    K, L, S, _ = cv2.connectedComponentsWithStats((c == 0).astype(np.uint8)); petit = (c == 0) & (S[L, 4] < 120 * 16) & (L > 0)                       # 道のまん中の小さな穴もふさぐ。ただし地下鉄の階段は残す
+    for q in MTO.near(O[0], O[1], O[0] + TS, O[1] + TS): cv2.fillPoly(c, [np.int32((np.array(MTO.rect(q).exterior.coords) - O) * 4)], 1); petit &= c == 0
+    vide = petit | (c == 0) & (cv2.dilate(foot[::-1], np.ones((9, 9), np.uint8)) > 0); vide = cv2.morphologyEx(vide.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     def carre(x0, y0, s_):
         if not vide[y0 * 4:(y0 + s_) * 4, x0 * 4:(x0 + s_) * 4].any(): return
         x1, y1 = min(x0 + s_, n - 1), min(y0 + s_, n - 1); H = h[y0:y1 + 1, x0:x1 + 1]
@@ -541,7 +543,7 @@ def cell(X, Y):
         PO.dessine(t, TS, gf, gn, gl, M)
         roofs(T, t, B, tree, gr, gn, sk); bd = bords(T, t, gn) + [(p, q, n_) for k in (fmt.undelta(k, 4) for k in T.get('kb') or []) for p, q in zip(k[:-1, :2] / 100. + [t[0] * TS, t[1] * TS], k[1:, :2] / 100. + [t[0] * TS, t[1] * TS]) if np.linalg.norm(q - p) > .01 for n_ in [np.array([-(q - p)[1], (q - p)[0]]) / np.linalg.norm(q - p)]]; O = np.array([t[0] * TS, t[1] * TS, 0.]); gm = ground_map(t, sk, foot_, bd)
         arr = dict(near=packgeo(gn.raw, O, 0), fer=packgeo(gf.raw, O, 0), far=packgeo(gl.raw, O, 0), N=gn.out(O), R=gf.out(O), L=gl.out(O), toit=packgeo(gr, O, 0), h=dict(h=(h * 100).round().astype(np.int16).ravel()))
-        P = fmt.undelta(T['t']['p'], 3); lo = P[:, 2] < -150; P[lo, 2] = np.round(h[np.clip(np.round(P[lo, 1] / 100).astype(int), 0, n - 1), np.clip(np.round(P[lo, 0] / 100).astype(int), 0, n - 1)] * 100); i0, j0 = int(t[0] * TS + E0 - X) * 4, int(t[1] * TS + N0 - Y) * 4; P, I = boucher(P, fmt.unhwm(T['t']['i']), [(fmt.undelta(T['wa']['p'], 3), fmt.unhwm(T['wa']['i']))] if T.get('wa') else [], h, foot[1000 - j0 - 500:1000 - j0, i0:i0 + 500])
+        P = fmt.undelta(T['t']['p'], 3); lo = P[:, 2] < -150; P[lo, 2] = np.round(h[np.clip(np.round(P[lo, 1] / 100).astype(int), 0, n - 1), np.clip(np.round(P[lo, 0] / 100).astype(int), 0, n - 1)] * 100); i0, j0 = int(t[0] * TS + E0 - X) * 4, int(t[1] * TS + N0 - Y) * 4; P, I = boucher(P, fmt.unhwm(T['t']['i']), [(fmt.undelta(T['wa']['p'], 3), fmt.unhwm(T['wa']['i']))] if T.get('wa') else [], h, foot[1000 - j0 - 500:1000 - j0, i0:i0 + 500], np.array([t[0] * TS, t[1] * TS]))
         arr['sol'] = dict(p=(P[:, [0, 2, 1]] * [1, 1, -1]).astype(np.int16), i=I.astype(np.uint16))
         if T.get('wa'): P = fmt.undelta(T['wa']['p'], 3); arr['eau'] = dict(p=(P[:, [0, 2, 1]] * [1, 1, -1]).astype(np.int16), i=fmt.unhwm(T['wa']['i']).astype(np.uint16))
         if T.get('d'): P = fmt.undelta(T['d']['p'], 3); arr['dk'] = dict(p=(P[:, [0, 2, 1]] * [1, 1, -1]).astype(np.int16), i=fmt.unhwm(T['d']['i']).astype(np.uint16))
