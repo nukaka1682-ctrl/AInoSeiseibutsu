@@ -46,7 +46,7 @@ export function paint() {
   lay(12, (x, y, i) => { const [m, a] = bond(x, y, 4, 6, .5, .018, .028, 5), c = .78 + (a - .5) * .16 + (F1[i] - .5) * .14 + (F3[i] - .5) * .08; return [mix(.52, c, m), 1, m * .5 + F3[i] * .15, .12]; }, 1.1);
   lay(13, (x, y, i) => { const [m, a] = bond(x, y, 7, 11, .5, .03, .05, 6), c = .76 + (a - .5) * .20 + (F2[i] - .5) * .12; return [mix(.52, c, m), 1, m * .5 + F3[i] * .15]; }, 1.1);
   lay(14, (x, y, i) => [.72 + (F3[i] - .5) * .26 + (F1[i] - .5) * .26, 1, F3[i] * .7], 1);
-  lay(15, (x, y, i) => { const g = .58 + (F3[i] - .5) * .5 + (F1[i] - .5) * .3; return [[g * .95, g * 1.1, g * .6], 1, F3[i] * 1.5]; }, 1.4);
+  lay(15, (x, y, i) => { const g = .58 + (F3[i] - .5) * .5 + (F1[i] - .5) * .3; return [[g * .96, g * 1.02, g * .72], 1, F3[i] * 1.5]; }, 1.4);
   lay(16, (x, y, i) => { let d = 9, a = 0; const X = x * 12, Y = y * 12; for (let p = -1; p < 2; p++) for (let q = -1; q < 2; q++) { const I = Math.floor(X) + p, J = Math.floor(Y) + q, h = H2((I + 12) % 12, (J + 12) % 12), k = H2((J + 12) % 12, (I + 12) % 12 + 50), e = Math.hypot(X - I - .25 - h * .5, Y - J - .25 - k * .5); if (e < d) { d = e; a = h; } } const m = ss(.62, .2, d); return [mix(.42, .62 + a * .3, m), 1, m * 1.5]; }, 2);
   lay(17, (x, y, i) => { const g = F2[(Math.floor(y * S) * S + Math.floor(x * 90 % 1 * 8 + x * 40) % S) % (S * S)]; return [.78 + (g - .5) * .22, 1, g * .3, .1]; }, .8);
   // 18 よろい戸: 斜めの羽根板。0〜1 で 1 枚
