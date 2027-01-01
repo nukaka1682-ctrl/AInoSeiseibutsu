@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>Toulouse dessinée</title><meta name="claude:search" content="写真を使わず、立体の形と計算の模様だけで描いたトゥールーズのメス通りを、自転車で走る 3D ブラウザゲームの試作。ポン・ヌフ、エスキロル広場、アセザ館の前、ドラード河岸から出発できる。画質と時刻を選べる。別名: 自転車ゲーム、街の 3D 散歩。"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #b9cfe2; color: #fff; font: 15px/1.6 "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", system-ui, sans-serif; }
+#vue, #vue canvas { position: fixed; inset: 0; display: block; outline: 0; touch-action: none; }
+#titre { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; padding: 0 max(5vw, 22px) max(5vh, 26px); background: linear-gradient(transparent 35%, rgba(38, 20, 14, .72)); transition: opacity .5s; } #titre.off { opacity: 0; pointer-events: none; }
+h1 { font: 700 clamp(40px, 7.5vw, 84px)/1 Georgia, serif; margin: 0 0 10px; letter-spacing: -.02em; text-shadow: 0 2px 20px rgba(30, 14, 8, .5); } p { margin: 0 0 14px; max-width: 46em; text-shadow: 0 1px 8px rgba(30, 14, 8, .7); }
+#dep { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; } button, select { font: inherit; color: #fff; background: rgba(255, 255, 255, .16); border: 1px solid rgba(255, 255, 255, .5); border-radius: 10px; padding: 9px 18px; cursor: pointer; backdrop-filter: none; } button:hover, button:focus-visible { background: #c8553a; } select option { color: #222; } #dep button:first-child { background: #c8553a; border-color: #e6947c; font-weight: 700; }
+body:not(.pret) #dep button { opacity: .5; pointer-events: none; } #att { display: block; } .pret #att { display: none; }
+.reg { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; } .reg label { display: flex; gap: 8px; align-items: center; } input[type=range] { width: 150px; accent-color: #e07a5f; }
+#hud { position: fixed; inset: auto 18px 14px auto; text-align: right; display: none; text-shadow: 0 1px 6px #0008; } .jeu #hud { display: block; } #vit { font: 700 44px/1 Georgia, serif; } #vit small { font-size: 15px; margin-left: 4px; } #inf { font-size: 13px; opacity: .85; } #menu { position: fixed; top: 14px; left: 14px; display: none; padding: 6px 14px; background: rgba(30, 20, 16, .4); } .jeu #menu { display: block; } .jeu #titre:not(.off) ~ #menu { display: none; }
+#tac { position: fixed; inset: auto 0 20px 0; display: none; justify-content: space-between; padding: 0 16px; pointer-events: none; } #tac b { pointer-events: auto; display: inline-flex; width: 66px; height: 66px; align-items: center; justify-content: center; border-radius: 50%; background: rgba(30, 20, 16, .4); border: 1px solid #fff8; font-size: 24px; margin: 0 5px; user-select: none; touch-action: none; } @media (pointer: coarse) { .jeu #tac { display: flex; } #hud { inset: 12px 16px auto auto; } }
+.dev #titre, .dev #menu, .dev #hud, .dev #tac, .nu #hud, .nu #menu { display: none !important; }
+</style><script type="importmap">{"imports":{"three":"./lib/three.module.min.js"}}</script></head>
+<body><div id="vue"></div>
+<div id="titre"><h1>Toulouse dessinée</h1><p>写真を 1 枚も使わず、立体と計算の模様だけで描いたメス通りです。矢印キーか WASD で走り、Shift で全力、スペースでブレーキ。C でカメラ、R で道に戻ります。</p><p id="att">街を組み立てています…</p><div id="dep"></div>
+<div class="reg"><label>画質 <select id="q"><option value="auto">自動</option><option value="0">とても軽い</option><option value="1">軽い</option><option value="2">ふつう</option><option value="3">きれい</option></select></label><label>時刻 <input id="h" type="range" min="8" max="20.5" step=".1" value="15.5" aria-label="時刻"></label></div></div>
+<button id="menu">メニュー</button><div id="hud"><div id="vit"></div><div id="inf"></div></div>
+<div id="tac"><span><b id="tg">◀</b><b id="td">▶</b></span><span><b id="tf">■</b><b id="tp">▲</b></span></div>
+<script type="module" src="./js/main.js"></script></body></html>

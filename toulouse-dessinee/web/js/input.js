@@ -1,0 +1,14 @@
+// 操作: キーボード・ゲームパッド・タッチ・マウス
+export class Input {
+  constructor(el) {
+    this.k = new Set(); this.p = {}; this.look = [0, 0]; this.zoom = 0; this.t = { steer: 0, go: 0, brake: 0 }; this.on = {}; this.pad = {}; this.touch = matchMedia('(pointer: coarse)').matches;
+    addEventListener('keydown', e => { if (e.target.closest?.('input,textarea')) return; if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)) e.preventDefault(); if (!e.repeat) { this.k.add(e.code); this.fire(e.code); } }); addEventListener('keyup', e => this.k.delete(e.code)); addEventListener('blur', () => this.k.clear());
+    let id = null, x = 0, y = 0, pinch = 0; const P = new Map(); el.addEventListener('pointerdown', e => { P.set(e.pointerId, [e.clientX, e.clientY]); el.setPointerCapture(e.pointerId); if (P.size === 1) { id = e.pointerId; x = e.clientX; y = e.clientY; } else if (P.size === 2) { const [a, b] = [...P.values()]; pinch = Math.hypot(a[0] - b[0], a[1] - b[1]); } }); el.addEventListener('pointermove', e => { if (!P.has(e.pointerId)) return; P.set(e.pointerId, [e.clientX, e.clientY]); if (P.size === 2) { const [a, b] = [...P.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); this.zoom += (pinch - d) * .01; pinch = d; return; } if (e.pointerId === id) { this.look[0] += e.clientX - x; this.look[1] += e.clientY - y; x = e.clientX; y = e.clientY; } }); const up = e => { P.delete(e.pointerId); if (e.pointerId === id) id = null; }; el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up); el.addEventListener('wheel', e => { this.zoom += Math.sign(e.deltaY) * .5; e.preventDefault(); }, { passive: false }); el.addEventListener('contextmenu', e => e.preventDefault());
+  }
+  fire(c) { this.on[c]?.(); }
+  read() {
+    const k = c => this.k.has(c) ? 1 : 0, o = { steer: k('ArrowRight') + k('KeyD') - k('ArrowLeft') - k('KeyA'), go: k('ArrowUp') || k('KeyW'), brake: k('ArrowDown') || k('KeyS') || k('Space'), sprint: k('ShiftLeft') || k('ShiftRight'), lx: 0, ly: 0 }; o.steer = Math.max(-1, Math.min(1, o.steer));
+    const g = [...(navigator.getGamepads?.() || [])].find(p => p && p.connected); if (g) { const d = v => Math.abs(v) < .12 ? 0 : (v - Math.sign(v) * .12) / .88, b = i => g.buttons[i]?.value || 0; if (d(g.axes[0])) o.steer = d(g.axes[0]); o.go = Math.max(o.go, b(7), b(0)); o.brake = Math.max(o.brake, b(6), b(1)); o.sprint = o.sprint || b(5) > .5 || b(10) > .5 ? 1 : 0; o.lx = d(g.axes[2] || 0) * 14; o.ly = d(g.axes[3] || 0) * 9; for (const [i, c] of [[2, 'KeyB'], [3, 'KeyC'], [8, 'KeyM'], [9, 'Escape'], [12, 'KeyP'], [4, 'KeyR']]) { const v = b(i) > .5; if (v && !this.pad[i]) this.fire(c); this.pad[i] = v; } }
+    if (this.t.steer) o.steer = this.t.steer; o.go = Math.max(o.go, this.t.go); o.brake = Math.max(o.brake, this.t.brake); if (this.t.sprint) o.sprint = 1; o.lx += this.look[0]; o.ly += this.look[1]; this.look = [0, 0]; o.zoom = this.zoom; this.zoom = 0; return o;
+  }
+}
