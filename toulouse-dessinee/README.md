@@ -12,7 +12,7 @@
 1. `pipeline/ouvertures.py <並列> X,Y …` … 壁の窓・扉・店・バルコニーと色を測る
 2. `pipeline/marquage.py <並列> X,Y …` … 道の白線を測る
 3. `pipeline/construire.py <並列> X,Y …` … タイル `t{i}_{j}.bin` と目次 `index.json` を書く
-4. `web/` と、書き出したフォルダを `ville/` という名前で並べて配信する（`web/` の中身と同じ階層）。`?data=` で場所を変えられる
+4. `pipeline/emballer.py <タイルのフォルダ> <出力>` … ページにする形（`web/` の中身 + `ville/`、タイルは JSON）に組み立てる。これをそのまま配信する
 
 ## 軽くする工夫
 - タイルごとに、近く用（窓の奥行き・鉄の手すりまで）と遠く用（平らな窓）の 2 種類の形

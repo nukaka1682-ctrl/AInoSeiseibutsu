@@ -2,8 +2,11 @@
 import { trees } from './trees.js';
 const TY = { i1: Int8Array, u1: Uint8Array, i2: Int16Array, u2: Uint16Array, i4: Int32Array, u4: Uint32Array, f4: Float32Array };
 async function lire(url) {
-  const r = await fetch(url); if (!r.ok) throw new Error(url); let b = await r.arrayBuffer(); const u = new Uint8Array(b, 0, 2); if (u[0] === 31 && u[1] === 139) b = await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
-  const n = new DataView(b).getUint32(0, true), J = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n))), A = {}; for (const [k, [o, c, t]] of Object.entries(J.a)) { const C = TY[t]; A[k] = new C(b, 4 + n + o, c); } J.A = A; return J;
+  const r = await fetch(url); if (!r.ok) throw new Error(url + ' ' + r.status); const s = atob((await r.json()).z), u = new Uint8Array(s.length); for (let i = 0; i < u.length; i++) u[i] = s.charCodeAt(i);
+  const b = await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(), n = new DataView(b).getUint32(0, true), J = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n))), A = {};
+  // 差にして上下のバイトを分けた列（印 d）を、元の数に戻す
+  for (const [k, [o, c, t]] of Object.entries(J.a)) { const C = TY[t.slice(0, 2)], w = C.BYTES_PER_ELEMENT, q = new Uint8Array(b, 4 + n + o, c * w); if (t[2] !== 'd') { A[k] = new C(q.slice().buffer); continue; } const x = new C(c); let v = 0; if (w === 2) for (let i = 0; i < c; i++) x[i] = v = v + (q[i] | q[c + i] << 8) & 65535; else for (let i = 0; i < c; i++) { const z = (q[i] | q[c + i] << 8 | q[2 * c + i] << 16 | q[3 * c + i] << 24) >>> 0; v += z & 1 ? -((z + 1) / 2) : z / 2; x[i] = v; } A[k] = x; }
+  J.A = A; return J;
 }
 // 別々の列（x だけ、y だけ …）を 1 つの頂点の列に編む
 const tisse = (a, k, K, C, last) => { const n = a.length / k, o = new C(n * K); for (let j = 0; j < k; j++) for (let i = 0, s = j * n; i < n; i++) o[i * K + j] = a[s + i]; if (last) for (let i = 0; i < n; i++) o[i * K + K - 1] = last[i]; return o; };

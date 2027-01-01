@@ -14,7 +14,7 @@ export class Ville {
   height(x, z) { const i = Math.floor(x / TS), j = Math.floor(-z / TS), t = this.t.get(i + '_' + j); if (!t || !t.h) return null; const n = t.n, a = Math.max(0, Math.min(n - 1.001, x - i * TS)), b = Math.max(0, Math.min(n - 1.001, -z - j * TS)), p = a | 0, q = b | 0, u = a - p, v = b - q, h = t.h, k = q * n + p; return ((h[k] * (1 - u) + h[k + 1] * u) * (1 - v) + (h[k + n] * (1 - u) + h[k + n + 1] * u) * v) / 100; }
   async load(i, j) {
     const k = i + '_' + j, t = { i, j, k, st: 1, g: {} }; this.t.set(k, t); this.busy++;
-    try { const R = await this.demande(k, `${this.base}/t${k}.bin`); this.file.push([t, R]); } catch (e) { t.st = 3; this.busy--; console.warn(k, e.message); }
+    try { const R = await this.demande(k, `${this.base}/t${k}.json`); this.file.push([t, R]); } catch (e) { t.st = 3; this.busy--; console.warn(k, e.message); }
   }
   demande(k, url) { const w = this.w[this.nw++ % this.w.length]; return new Promise((ok, no) => { this.att.set(k, [ok, no]); w.postMessage({ k, url }); }); }
   build(t, R) {

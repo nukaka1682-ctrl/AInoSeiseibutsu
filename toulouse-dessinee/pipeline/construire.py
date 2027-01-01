@@ -329,6 +329,20 @@ def roofs(T, t, B, tree, G, Gn, sk):
             if k == 'e' and s < .25: mm = M['lisse']; col = np.array([196, 176, 150.]) if s > -.5 else np.array([170, 128, 100.]); al = al * (.8 if s < -.5 else 1)
             h = np.array([-nn[1], nn[0], 0]); l = np.linalg.norm(h); h = h / l if l > .05 else np.array([1., 0, 0]); u = np.cross(nn, h); (Gn if k == 'e' and s < .25 else G).add(q, nn, np.c_[q @ h, q @ u], mm, col, [[0, 1, 2]], al)
 
+def sol_h(T, h):
+    """高さの格子を、見えている地面の三角形に合わせる（河岸などで、格子だけが下の段を指している所がある）"""
+    P = fmt.undelta(T['t']['p'], 3) / 100.; Q = P[fmt.unhwm(T['t']['i']).reshape(-1, 3)]; n = h.shape[0]; m = np.full_like(h, -999.)
+    D = (Q[:, 1, 0] - Q[:, 0, 0]) * (Q[:, 2, 1] - Q[:, 0, 1]) - (Q[:, 2, 0] - Q[:, 0, 0]) * (Q[:, 1, 1] - Q[:, 0, 1]); k = (np.abs(D) > .02) & (Q[:, :, 2].max(1) - Q[:, :, 2].min(1) < 1.5) & (Q[:, :, 2].min(1) > -20)
+    for q, d in zip(Q[k], D[k]):
+        x = np.arange(max(0, math.ceil(q[:, 0].min() - .01)), min(n - 1, math.floor(q[:, 0].max() + .01)) + 1); y = np.arange(max(0, math.ceil(q[:, 1].min() - .01)), min(n - 1, math.floor(q[:, 1].max() + .01)) + 1)
+        if not len(x) or not len(y): continue
+        X, Y = np.meshgrid(x, y); b = ((X - q[0, 0]) * (q[2, 1] - q[0, 1]) - (q[2, 0] - q[0, 0]) * (Y - q[0, 1])) / d; c = ((q[1, 0] - q[0, 0]) * (Y - q[0, 1]) - (X - q[0, 0]) * (q[1, 1] - q[0, 1])) / d; ok = (b > -.01) & (c > -.01) & (b + c < 1.01)
+        if ok.any(): z = q[0, 2] + b * (q[1, 2] - q[0, 2]) + c * (q[2, 2] - q[0, 2]); m[Y[ok], X[ok]] = np.maximum(m[Y[ok], X[ok]], z[ok])
+    bad = (m > -900) & (m > h + .6); h = np.where(bad, m, h); vide = h < -1.5                # 高さのない所（建物の中など）は、いちばん近い高さでうめる
+    if vide.any() and not vide.all():
+        grow = cv2.dilate(vide.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0; grow = grow if not grow.all() else vide; _, lb = cv2.distanceTransformWithLabels(grow.astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL); v = np.zeros(lb.max() + 1); v[lb[~grow]] = h[~grow]; h = np.where(grow, v[lb], h)
+    return h, int(bad.sum())
+
 def dkz(dk, z, t):
     """高さ: 橋の床があればその上、なければ地面"""
     if dk is None: return z
@@ -441,10 +455,10 @@ def cell(X, Y):
     for t, (gn, gf, gl, gr) in TL.items():
         T = fmt.tile(W + '/out/game/v2', *t)
         if T is None: continue
-        hz = T['h']; n = hz['n']; h = fmt.undelta(hz['d'], 1).reshape(n, n) / 100.; foot_ = dict(m=foot, z=lambda x, y, h=h, t=t: cv2.remap(h.astype(np.float32), np.float32(x - t[0] * TS)[None], np.float32(y - t[1] * TS)[None], cv2.INTER_LINEAR)[0])
+        hz = T['h']; n = hz['n']; h = fmt.undelta(hz['d'], 1).reshape(n, n) / 100.; h, nb = sol_h(T, h); foot_ = dict(m=foot, z=lambda x, y, h=h, t=t: cv2.remap(h.astype(np.float32), np.float32(x - t[0] * TS)[None], np.float32(y - t[1] * TS)[None], cv2.INTER_LINEAR)[0])
         roofs(T, t, B, tree, gr, gn, sk); bd = bords(T, t, gn) + [(p, q, n_) for k in (fmt.undelta(k, 4) for k in T.get('kb') or []) for p, q in zip(k[:-1, :2] / 100. + [t[0] * TS, t[1] * TS], k[1:, :2] / 100. + [t[0] * TS, t[1] * TS]) if np.linalg.norm(q - p) > .01 for n_ in [np.array([-(q - p)[1], (q - p)[0]]) / np.linalg.norm(q - p)]]; O = np.array([t[0] * TS, t[1] * TS, 0.]); gm = ground_map(t, sk, foot_, bd)
-        arr = dict(near=packgeo(gn, O, 0), fer=packgeo(gf, O, 0), far=packgeo(gl, O, 0), toit=packgeo(gr, O, 0), h=dict(h=(h * 100).round().astype(np.int16)))
-        P = fmt.undelta(T['t']['p'], 3); arr['sol'] = dict(p=(P[:, [0, 2, 1]] * [1, 1, -1]).astype(np.int16), i=fmt.unhwm(T['t']['i']).astype(np.uint16))
+        arr = dict(near=packgeo(gn, O, 0), fer=packgeo(gf, O, 0), far=packgeo(gl, O, 0), toit=packgeo(gr, O, 0), h=dict(h=(h * 100).round().astype(np.int16).ravel()))
+        P = fmt.undelta(T['t']['p'], 3); lo = P[:, 2] < -150; P[lo, 2] = np.round(h[np.clip(np.round(P[lo, 1] / 100).astype(int), 0, n - 1), np.clip(np.round(P[lo, 0] / 100).astype(int), 0, n - 1)] * 100); arr['sol'] = dict(p=(P[:, [0, 2, 1]] * [1, 1, -1]).astype(np.int16), i=fmt.unhwm(T['t']['i']).astype(np.uint16))
         if T.get('wa'): P = fmt.undelta(T['wa']['p'], 3); arr['eau'] = dict(p=(P[:, [0, 2, 1]] * [1, 1, -1]).astype(np.int16), i=fmt.unhwm(T['wa']['i']).astype(np.uint16))
         if T.get('d'): P = fmt.undelta(T['d']['p'], 3); arr['dk'] = dict(p=(P[:, [0, 2, 1]] * [1, 1, -1]).astype(np.int16), i=fmt.unhwm(T['d']['i']).astype(np.uint16))
         kerb = [k for k in (fmt.undelta(k, 4) for k in T.get('kb') or []) if len(k) > 1]
@@ -452,7 +466,7 @@ def cell(X, Y):
         if tr: arr['trait'] = tr
         if gm is not None: arr['png'] = dict(d=np.frombuffer(cv2.imencode('.png', gm, [cv2.IMWRITE_PNG_COMPRESSION, 9])[1].tobytes(), np.uint8))
         head = dict(o=[t[0] * TS, t[1] * TS], n=n, kb=[fmt.undelta(k, 4).ravel().tolist() for k in T.get('kb') or []], tr=T.get('tr') or [], pr=T.get('pr') or {}, c=[fmt.undelta(k, 2).ravel().tolist() for k in T.get('c') or []], gd=T.get('gd') or [])
-        write(f'{OD}/t{t[0]}_{t[1]}.bin', head, arr); rep.append((t, *(0 if arr[k] is None else len(arr[k]['i']) for k in ('near', 'fer', 'far', 'toit', 'sol')), os.path.getsize(f'{OD}/t{t[0]}_{t[1]}.bin') // 1024))
+        write(f'{OD}/t{t[0]}_{t[1]}.bin', head, arr); rep.append((t, nb, *(0 if arr[k] is None else len(arr[k]['i']) for k in ('near', 'fer', 'far', 'toit', 'sol')), os.path.getsize(f'{OD}/t{t[0]}_{t[1]}.bin') // 1024))
     return (X, Y), rep
 
 def job(a): return cell(*a)
@@ -460,14 +474,17 @@ def index():
     """目次: タイルの一覧・出発地点・道に戻る点"""
     L = sorted(f[1:-4] for f in os.listdir(OD) if f.startswith('t') and f.endswith('.bin')); J = json.load(open(W + '/out/game/v2/city.json')); R = []; n = J['n']
     for a in J['e']:                                                            # 道の上の点: [x, y, 向き]
-        x, y = n[a[0] * 2] / 100, n[a[0] * 2 + 1] / 100; d = a[8:]; P = [(x, y)]
-        for i in range(0, len(d) - 1, 2): x += d[i] / 100; y += d[i + 1] / 100; P.append((x, y))
-        P.append((n[a[1] * 2] / 100, n[a[1] * 2 + 1] / 100))
+        x, y = n[a[0] * 2] / 10, n[a[0] * 2 + 1] / 10; d = a[8:]; P = [(x, y)]
+        for i in range(0, len(d) - 1, 2): x += d[i] / 10; y += d[i + 1] / 10; P.append((x, y))
+        P.append((n[a[1] * 2] / 10, n[a[1] * 2 + 1] / 10))
         for p, q in zip(P[:-1], P[1:]):
             l = math.hypot(q[0] - p[0], q[1] - p[1])
             for k in range(max(1, int(l / 15))): t = (k + .5) / max(1, int(l / 15)); R.append([round(p[0] + (q[0] - p[0]) * t, 1), round(p[1] + (q[1] - p[1]) * t, 1), round(math.atan2(q[0] - p[0], q[1] - p[1]), 2)])
     S = {tuple(map(int, k.split('_'))) for k in L}
-    R = [q for q in R if (int(q[0] // TS), int(q[1] // TS)) in S]; json.dump(dict(t=L, dep=[dict(n='ポン・ヌフから走る', p=[-164.5, 32.9, 1.344]), dict(n='エスキロル広場から', p=[330, 146, -1.75]), dict(n='アセザ館の前から', p=[168, 122, 1.36]), dict(n='ドラード河岸から', p=[-6, 172, 2.9])], r=R), open(OD + '/index.json', 'w'), ensure_ascii=False, separators=(',', ':')); print(len(L), 'tuiles', sum(os.path.getsize(f'{OD}/t{k}.bin') for k in L) // 1024, 'Ko')
+    R = [q for q in R if (int(q[0] // TS), int(q[1] // TS)) in S]
+    def pres(x, y, h):                                                          # いちばん近い道の上で、行きたい向きに合わせる
+        q = min((q for q in R if abs(math.cos(q[2] - h)) > .9), key=lambda q: math.hypot(q[0] - x, q[1] - y)); return [q[0], q[1], q[2] if math.cos(q[2] - h) > 0 else q[2] + math.pi]
+    json.dump(dict(t=L, dep=[dict(n='ポン・ヌフから走る', p=[-164.5, 32.9, 1.344]), dict(n='エスキロル広場から', p=pres(335, 162, -1.8)), dict(n='アセザ館の前から', p=pres(150, 116, 1.36)), dict(n='ドラード河岸から', p=pres(14, 150, -.7))], r=R), open(OD + '/index.json', 'w'), ensure_ascii=False, separators=(',', ':')); print(len(L), 'tuiles', sum(os.path.getsize(f'{OD}/t{k}.bin') for k in L) // 1024, 'Ko')
 
 if __name__ == '__main__':
     from multiprocessing import Pool
