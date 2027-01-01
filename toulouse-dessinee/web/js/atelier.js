@@ -29,7 +29,7 @@ async function pres(k, B) {
 }
 const voir = (o, L) => { if (!o || typeof o !== 'object') return L; if (ArrayBuffer.isView(o)) { L.add(o.buffer); return L; } if (Array.isArray(o)) return L; for (const v of Object.values(o)) voir(v, L); return L; };
 // 遠くの街（pipeline/fond.py）: 500 m 四方を 1 つの形にする。並び: 地面・水・大きい建物・木と小さい建物（遠い所は前の方だけ描く）
-const ROOF = [[178, 122, 92], [96, 96, 102], [152, 158, 162], [158, 154, 146]];
+const ROOF = [[178, 122, 92], [96, 96, 102], [152, 158, 162], [158, 154, 146], [112, 138, 126]];
 function fond(J, part) {
   const A = J.A, g = n => A[n], nk = g('G.k') || [], NB = nk.length, nb = Math.ceil(NB * part), rl = g('G.r') || [], rn = g('G.n') || [], tp = g('T.p') || [], NT = tp.length / 5, nt = Math.ceil(NT * part), wp = g('W.p') || [], wx = g('W.px') || [], pp = g('P.p') || [], np = pp.length / 9;
   let cs = 0, ct = 0; for (let i = 0, q = 0; i < nb; i++) { for (let k = 0; k < rn[i]; k++) cs += rl[q++]; ct += nk[i]; }

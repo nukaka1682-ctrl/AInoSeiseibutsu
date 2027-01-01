@@ -8,10 +8,10 @@ import numba, numpy as np, cv2, shapely, shapely.geometry as sg, shapely.affinit
 from common import *
 import fmt
 from code_ import Cmd
-import monuments as MO, ponts as PO, metro as MTO
+import monuments as MO, ponts as PO, oeuvres as OE, sols as SO, metro as MTO
 OD = os.environ.get('SORTIE', W + '/d3/web'); TS = 125
 # ---- 模様の番号（web/js/motifs.js と同じ）
-M = dict(enduit=0, brique=1, pierre=2, lisse=3, tuile=4, ardoise=5, zinc=6, plat=7, beton=8, route=9, trottoir=10, pave=11, dalle=12, pavage=13, sable=14, herbe=15, galet=16, bois=17, volet=18, fen=19, fen2=20, fenmod=21, vitrine=22, porte=23, porte2=24, rideau=25, fer=26, fer2=27, metal=28, feuille=29, ecorce=30, enseigne=31, eau=32, granit=33, sol=63)
+M = dict(enduit=0, brique=1, pierre=2, lisse=3, tuile=4, ardoise=5, zinc=6, plat=7, beton=8, route=9, trottoir=10, pave=11, dalle=12, pavage=13, sable=14, herbe=15, galet=16, bois=17, volet=18, fen=19, fen2=20, fenmod=21, vitrine=22, porte=23, porte2=24, rideau=25, fer=26, fer2=27, metal=28, feuille=29, ecorce=30, enseigne=31, eau=32, granit=33, galets=34, sol=63)
 TR = lambda *c: np.array(c, float)
 STONE, CREAM, IRON = TR(206, 194, 172), TR(222, 212, 192), TR(38, 42, 46)
 
@@ -357,7 +357,7 @@ def ground_map(t, sk, foot, e=()):
     i0, j0 = int(t[0] * TS + E0 - X) * 4, int(t[1] * TS + N0 - Y) * 4; cut = lambda a: a[1000 - j0 - n:1000 - j0, i0:i0 + n]
     x, y = np.meshgrid(np.arange(TS) + .5 + t[0] * TS, np.arange(TS)[::-1] + .5 + t[1] * TS); z = foot['z'](x.ravel(), y.ravel()); a = sk.at(x.ravel(), y.ravel(), z + .2, sk.D).reshape(TS, TS); a = cv2.resize(cv2.GaussianBlur(np.float32(a), (0, 0), 1.), (n, n))
     f = cut(foot['m']); near = cv2.GaussianBlur(f.astype(np.float32), (0, 0), 2.6); a = np.clip(a, 0, 1) * (1 - .55 * np.clip(near * 1.6, 0, 1))
-    g = cut(g); g = MO.place(t, g, M) if 1 <= t[0] <= 3 and 3 <= t[1] <= 6 else g
+    g = cut(g); g = SO.carte(t, MO.place(t, g, M) if 1 <= t[0] <= 3 and 3 <= t[1] <= 6 else g, M)
     return np.dstack([(np.clip(a, 0, 1) * 255).astype(np.uint8), cut(d).astype(np.uint8), g.astype(np.uint8)])        # B G R
 
 ROOF = dict(tuile=(150, 108, 90), ardoise=(88, 88, 92), zinc=(146, 152, 156), plat=(150, 146, 138))
@@ -367,7 +367,7 @@ def roofs(T, t, B, tree, G, Gn, sk):
     for k in ('r', 'e'):
         g = T.get(k)
         if not g: continue
-        P = fmt.undelta(g['p'], 3) / 100. + O; I = fmt.unhwm(g['i']); Q = P[I]; n = np.cross(Q[:, 1] - Q[:, 0], Q[:, 2] - Q[:, 0]); a = np.linalg.norm(n, axis=1); ok = a > 1e-3; Q, n = Q[ok], n[ok] / a[ok, None]; c = Q.mean(1); ix = tree.query(shapely.points(c[:, :2]), predicate='within'); bi = np.full(len(Q), -1); bi[ix[0]] = ix[1]
+        P = fmt.undelta(g['p'], 3) / 100. + O; I = fmt.unhwm(g['i']); Q = P[I]; n = np.cross(Q[:, 1] - Q[:, 0], Q[:, 2] - Q[:, 0]); a = np.linalg.norm(n, axis=1); ok = (a > 1e-3) & ~(OE.efface_toit(Q.mean(1)) | SO.efface(Q.mean(1))); Q, n = Q[ok], n[ok] / a[ok, None]; c = Q.mean(1); ix = tree.query(shapely.points(c[:, :2]), predicate='within'); bi = np.full(len(Q), -1); bi[ix[0]] = ix[1]
         kk = fmt.undelta(g['k'], 1)[I][ok, 0, 0] if 'k' in g else np.zeros(len(Q), int)
         if k == 'e':
             near = tree.query_nearest(shapely.points(c[:, :2]), max_distance=2.); bi[near[0]] = near[1]
@@ -457,7 +457,7 @@ def traits(X, Y, t, z, kb):
         if kt is not None and np.median([min([kb[k].distance(sg.Point(u)) for k in kt.query(sg.Point(u).buffer(.6))] + [9]) for u in Q]) < .45: continue
         for u, v in zip(Q[:-1], Q[1:]):
             c_ = (u + v) / 2
-            if x0 <= c_[0] < x0 + TS and y0 <= c_[1] < y0 + TS: e = v - u; rect(*c_, math.atan2(e[1], e[0]), np.linalg.norm(e) + .01, m[0], [222, 220, 212])
+            if x0 <= c_[0] < x0 + TS and y0 <= c_[1] < y0 + TS and not SO.dalles(c_): e = v - u; rect(*c_, math.atan2(e[1], e[0]), np.linalg.norm(e) + .01, m[0], [222, 220, 212])
     for c in json.load(open(p)) if os.path.exists(p) else []:
         if not (x0 <= c['c'][0] < x0 + TS and y0 <= c['c'][1] < y0 + TS): continue
         d, n = np.array([math.cos(c['a']), math.sin(c['a'])]), np.array([-math.sin(c['a']), math.cos(c['a'])])
@@ -523,18 +523,21 @@ def cell(X, Y):
         if src != 'civ' and w0 is not None and (X, Y) in ((574250, 6279500), (574000, 6279500), (574000, 6279250), (574250, 6279250)) and MO.bord(m_, w0['n']): mat, col = 'brique', np.array([170, 116, 94.]) + 8 * (rnd(rec['id'], 'pl') - .5)
         q = MO.FRONTS.get((X, Y))
         if c.get('egl') and q and np.hypot(*(m_ - q['q'])) < q['r'] and w0['n'] @ q['n'] > .8: c['egl'] = False; c['nu'] = True             # 正面は monuments.fronton
+        if src != 'civ' and w0 is not None and (q_ := OE.mur(c, m_, [WL[k] for k in c['walls']], w0, rec['id'])): mat, col = q_
+        if w0 is not None and not OE.boutique(m_): c['shop'] = False; c['o'] = dict(o, o=[e for e in o['o'] if e[0] != 's']) if o else o
+        if mat is None: continue                                                # oeuvres.py が描く壁
         if TO.face(C[i]): mat, col, c['nu'] = 'brique', np.array([176, 112, 86.]), True          # 塔の壁: 窓や飾りは monuments.clochers
         MC.setdefault(c['b'], (mat, col)); walls(c, WL, TL, mat, col, (rec['id'], i), G, sk.wall)
     pris = {k for c in C for k in c['walls']}                                  # どのチャートにも入らない細い壁（幅 0.6 m 以下の出っぱりなど）は、同じ色でうめる
     for k, w in enumerate(WL):
         v = w['vis']
-        if k in pris or v.is_empty or w['b'] not in MC or v.area < .12 or ((X, Y) == (574250, 6279500) and MO.devant(w)) or ((X, Y) == (574000, 6279500) and MO.arcade(w)): continue
+        if k in pris or v.is_empty or w['b'] not in MC or v.area < .12 or OE.petit(w, B[w['b']]['rec']['id']) or ((X, Y) == (574250, 6279500) and MO.devant(w)) or ((X, Y) == (574000, 6279500) and MO.arcade(w)): continue
         mat, col = MC[w['b']]; q = v.bounds; f = Face(w['d'], w['n'], w['c'], (q[0] + q[2]) / 2); gn, gf, gl = G(f.p([(q[0] + q[2]) / 2], q[1], 0)[0])
         for p in polys(v.simplify(.02)): V, I = earcut(p); a = sk.wall(f.p(V[:, 0], V[:, 1], 0), w['n']); [g.mur(f, V, I, M[mat], col, a) for g in ((gn, gl) if v.area > 2 else (gn,))]
     os.makedirs(W + '/d3/col', exist_ok=True); json.dump({k: v[1:] for k, v in CO.items()}, open(f'{W}/d3/col/{X}_{Y}.json', 'w'))     # 遠くの街（fond.py）用
     if (X, Y) == (574250, 6279500): MO.capitole(G, sk.wall, Face, M)               # 市庁舎の正面
     if (X, Y) == (574000, 6279500): MO.ouest(G, sk.wall, Face, M)                  # 広場の西側のアーケード
-    MO.clochers(G, sk.wall, Face, M, X, Y)
+    MO.clochers(G, sk.wall, Face, M, X, Y); OE.dessine(G, sk.wall, Face, M, X, Y); SO.dessine(G, sk.wall, Face, M, X, Y)
     if (X, Y) in ((573750, 6279000), (574000, 6279000), (573750, 6278750), (574000, 6278750)): MO.pontneuf(G, sk.wall, M, X, Y)
     if (X, Y) in MO.FRONTS: MO.fronton(G, sk.wall, Face, M, X, Y)
     foot = np.zeros((1000, 1000), np.uint8)
@@ -553,12 +556,13 @@ def cell(X, Y):
         P = fmt.undelta(T['t']['p'], 3); lo = P[:, 2] < -150; P[lo, 2] = np.round(h[np.clip(np.round(P[lo, 1] / 100).astype(int), 0, n - 1), np.clip(np.round(P[lo, 0] / 100).astype(int), 0, n - 1)] * 100); i0, j0 = int(t[0] * TS + E0 - X) * 4, int(t[1] * TS + N0 - Y) * 4; P, I = boucher(P, fmt.unhwm(T['t']['i']), [(fmt.undelta(T['wa']['p'], 3), fmt.unhwm(T['wa']['i']))] if T.get('wa') else [], h, foot[1000 - j0 - 500:1000 - j0, i0:i0 + 500], np.array([t[0] * TS, t[1] * TS]))
         arr['sol'] = dict(p=(P[:, [0, 2, 1]] * [1, 1, -1]).astype(np.int16), i=I.astype(np.uint16))
         if T.get('wa'): P = fmt.undelta(T['wa']['p'], 3); arr['eau'] = dict(p=(P[:, [0, 2, 1]] * [1, 1, -1]).astype(np.int16), i=fmt.unhwm(T['wa']['i']).astype(np.uint16))
-        if T.get('d'): P = fmt.undelta(T['d']['p'], 3); arr['dk'] = dict(p=(P[:, [0, 2, 1]] * [1, 1, -1]).astype(np.int16), i=fmt.unhwm(T['d']['i']).astype(np.uint16))
+        P, I = SO.tabliers(t, *((PO.sol_pont(fmt.undelta(T['d']['p'], 3), t, TS), fmt.unhwm(T['d']['i'])) if T.get('d') else (None, None)))
+        if P is not None: arr['dk'] = dict(p=(P[:, [0, 2, 1]] * [1, 1, -1]).astype(np.int16), i=np.reshape(I, -1).astype(np.uint16))
         kerb = [k for k in (fmt.undelta(k, 4) for k in T.get('kb') or []) if len(k) > 1]
         tr = traits(X, Y, t, dkz(arr.get('dk'), foot_['z'], t), [shapely.LineString(np.array(k).reshape(-1, 4)[:, :2] / 100 + np.array([t[0] * TS, t[1] * TS])) for k in kerb])
         if tr: arr['trait'] = tr
         if gm is not None: arr['png'] = dict(d=np.frombuffer(cv2.imencode('.png', gm, [cv2.IMWRITE_PNG_COMPRESSION, 9])[1].tobytes(), np.uint8))
-        head = dict(o=[t[0] * TS, t[1] * TS], n=n, kb=[fmt.undelta(k, 4).ravel().tolist() for k in T.get('kb') or []], tr=T.get('tr') or [], pr=T.get('pr') or {}, c=[fmt.undelta(k, 2).ravel().tolist() for k in T.get('c') or []], gd=T.get('gd') or [])
+        head = dict(o=[t[0] * TS, t[1] * TS], n=n, kb=SO.contours([fmt.undelta(k, 4) for k in T.get('kb') or []], t), tr=T.get('tr') or [], pr=T.get('pr') or {}, c=SO.contours([fmt.undelta(k, 2) for k in T.get('c') or []], t) + SO.barres(t), gd=[q for q in T.get('gd') or [] if not SO.libre(np.array(q[:2]) / 100 + np.array(t) * TS, np.array(q[2:4]) / 100 + np.array(t) * TS)])
         write(f'{OD}/t{t[0]}_{t[1]}.bin', head, arr); rep.append((t, nb, *(0 if arr[k] is None else len(arr[k]['i']) for k in ('near', 'toit', 'sol')), len(gn.K), len(gf.K), len(gl.K), os.path.getsize(f'{OD}/t{t[0]}_{t[1]}.bin') // 1024))
     return (X, Y), rep
 

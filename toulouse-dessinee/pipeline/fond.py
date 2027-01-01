@@ -54,6 +54,9 @@ def cellule(a):
                     if q.geom_type == 'Polygon' and q.area > (5 if e > 6 else 14): PL.append((sg.Polygon(q.exterior), zg - 1.2, float(np.mean([f[0][:, 2].mean() for f in F])), c, t))
             continue
         out.append([p, zg - 1.2, z1, c, t])
+    import oeuvres as OE; g_ = OE.GRAVE; q = E0 + g_['c'][0], N0 + g_['c'][1]
+    if X <= q[0] < X + 250 and Y <= q[1] < Y + 250:                                 # ラ・グラーヴの青緑の丸屋根: 円い段を重ねる
+        for z0, z1, r_, t_, c_ in ((22, 38.6, 12.9, 4, g_['col']), (38, 42, 12.3, 4, (112, 138, 126)), (42, 46, 11., 4, (112, 138, 126)), (46, 49.5, 8.6, 4, (112, 138, 126)), (49.5, 52, 5.4, 4, (112, 138, 126)), (52, 60, 2.3, 4, (112, 128, 118))): PL.append((sg.Point(*g_['c']).buffer(r_, 4), z0, z1, np.array(c_, float), t_))
     # となりどうしで高さと屋根が近い建物は、1 つにまとめる
     out.sort(key=lambda v: -v[0].area); tr = shapely.STRtree([v[0] for v in out]) if out else None; used = set(); G = []
     for i, v in enumerate(out):
@@ -94,7 +97,7 @@ def cellule(a):
             if q.get('d') and q.get('wa'): dk.append((fmt.undelta(q['d']['p'], 3) / 100. + O)[fmt.unhwm(q['d']['i']).reshape(-1, 3)])
     os.makedirs(FO, exist_ok=True); pickle.dump(dict(G=[(shapely.to_wkb(p), *v) for p, *v in G + PL], T=T, Z=Z, S=S, wa=wa, dk=dk), open(f'{FO}/{X}_{Y}.pkl', 'wb'), 4); return a, len(G), len(PL), len(T)
 
-ROOF = [(178, 122, 92), (96, 96, 102), (152, 158, 162), (158, 154, 146)]
+ROOF = [(178, 122, 92), (96, 96, 102), (152, 158, 162), (158, 154, 146), (112, 138, 126)]
 def assemble():
     import emballer as EM; L = cel(); D = {c: pickle.load(open(f'{FO}/{c[0]}_{c[1]}.pkl', 'rb')) for c in L if os.path.exists(f'{FO}/{c[0]}_{c[1]}.pkl')}; B = {}
     for (X, Y), d in D.items(): B.setdefault((int((X - E0) // 500), int((Y - N0) // 500)), []).append(((X, Y), d))

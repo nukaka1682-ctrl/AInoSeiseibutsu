@@ -35,3 +35,36 @@ def dessine(t, TS, gf, gn, gl, M):
                 o = np.argsort(V[:, 2]); hi = o[2:]; lo = [min(o[:2], key=lambda i: np.hypot(*(V[i, :2] - V[j, :2]))) for j in hi]; W = np.array([V[hi[0]] * .88 + V[lo[0]] * .12, V[hi[1]] * .88 + V[lo[1]] * .12, V[hi[1]], V[hi[0]]]); [gl.add(W, q * nn, W[:, :2], M['metal'], c, np.array([[0, 1, 2], [0, 2, 3]])[:, ::q], .9) for q in (1, -1)]
             if a > .8 and g == 0: gl.add(V, nn, U, M[m], c, I, ao); gl.add(V, -nn, U, M[m], c, np.array(I)[:, ::-1], ao)
     return len(R)
+
+_D = {}
+def _dk(i, j, TS):
+    """前の版のタイルの橋の床の点（全体の座標, m）"""
+    import fmt, os
+    if (i, j) not in _D:
+        if len(_D) > 200: _D.clear()
+        W = os.environ['WORK'] + '/out/game/'; T = fmt.tile(W + 'v2', i, j) or fmt.tile(W + 'v5', i, j)
+        _D[i, j] = (fmt.undelta(T['d']['p'], 3) / 100. + [i * TS, j * TS, 0], fmt.unhwm(T['d']['i']).reshape(-1, 3)) if T and T.get('d') else None
+    return _D[i, j]
+def sol_pont(P, t, TS):
+    """橋の床から飛び出した点（点群が手すりや車を拾った所）を、まわりの面にもどす。となりのタイルの点も見るので、境目はずれない"""
+    from scipy.spatial import cKDTree
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    Q, E, k = [], [], 0
+    for i in (-1, 0, 1):
+        for j in (-1, 0, 1):
+            d = _dk(t[0] + i, t[1] + j, TS)
+            if d is not None: Q.append(d[0]); E.append(d[1] + k); k += len(d[0])
+    if not Q or t in ((-5, 2), (-4, 2), (-4, 3), (-3, 3), (-3, 4)): return P                            # サン・ピエール橋は歩道が本当に高い
+    Q, E = np.vstack(Q), np.vstack(E); u, ix = np.unique(np.round(Q * [20, 20, 5]).astype(np.int64), axis=0, return_inverse=True); ix = ix.ravel(); E = ix[E]; n = len(u); lab = connected_components(coo_matrix((np.ones(len(E) * 2), (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 2]])), (n, n)), False)[1][ix]
+    K = cKDTree(Q[:, :2]); R = P / 100. + [t[0] * TS, t[1] * TS, 0]; d, me = cKDTree(Q).query(R); O = P.copy()
+    for a, (r, m) in enumerate(zip(R, me)):
+        b = np.array(K.query_ball_point(r[:2], 17.)); b = b[(lab[b] == lab[m])]
+        if len(b) < 9: continue
+        q = Q[b] - [r[0], r[1], 0]; w = np.ones(len(b))
+        if np.linalg.svd(q[:, :2] - q[:, :2].mean(0), compute_uv=False)[1] / len(b) ** .5 < 2.5: continue        # 細い帯（擁壁の上など）はそのまま
+        z = np.full(len(b), np.percentile(q[:, 2], 35.))
+        for _ in range(12):
+            e = q[:, 2] - z; w = np.where(e > 0, 1 / (1 + (e / .10) ** 2), 1 / (1 + (e / .35) ** 2)) * np.exp(-(q[:, 0] ** 2 + q[:, 1] ** 2) / 200); A = np.c_[q[:, :2], np.ones(len(q))] * w[:, None] ** .5; c = np.linalg.lstsq(A, q[:, 2] * w ** .5, rcond=1e-6)[0]; z = q[:, :2] @ c[:2] + c[2]
+        if abs(c[0]) + abs(c[1]) < .2 and .25 < r[2] - c[2] < 4.5 and (q[:, 2] - q[:, :2] @ c[:2] - c[2] > .3).mean() < .7: O[a, 2] = round(c[2] * 100)
+    return O

@@ -1,9 +1,9 @@
 // 模様: れんが・石・漆喰・瓦・窓・よろい戸・手すりなどを、すべて計算で描く。写真は使わない
 // 1 枚目 T0 = 色（a: 1 なら頂点の色で染める、0 なら模様そのものの色。手すりと葉は透けぐあい）、2 枚目 T1 = でこぼこの向き xy・つや・くぼみの暗さ
 import * as T from 'three';
-export const S = 512, L = 34;
+export const S = 512, L = 35;
 // 模様 1 枚の大きさ [m]（0 = 0〜1 でぴったり）
-export const SIZE = [3, 2, 2.4, 2, 2.4, 2, 2, 4, 3, 4, 3, 1.5, 3, 2, 3, 3, 1.5, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1, 0, 8, 1];
+export const SIZE = [3, 2, 2.4, 2, 2.4, 2, 2, 4, 3, 4, 3, 1.5, 3, 2, 3, 3, 1.5, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1, 0, 8, 1, 1.5];
 let seed = 1; const R = () => { seed = Math.imul(seed ^ seed >>> 15, 2246822519) + 1013904223 | 0; return (seed >>> 0) / 4294967296; };
 const H2 = (a, b) => { let h = Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263) | 0; h = Math.imul(h ^ h >>> 13, 1274126177); return ((h ^ h >>> 16) >>> 0) / 4294967296; };
 // くり返せるむら（f = 1 枚あたりの目の数）
@@ -77,6 +77,14 @@ export function paint() {
   lay(31, (x, y, i) => { const k = Math.floor(y * 8), v = y * 8 - k, X = Math.min(S - 1, x * S | 0), Y = Math.min(S - 1, (k * S / 8 + (1 - v) * S / 8) | 0), t = txt ? txt[(Y * S + X) * 4 + 3] / 255 : 0; return t > .5 ? [[.88, .86, .80], 0, .6, .1] : [.80 + (F2[i] - .5) * .04 - (v < .06 || v > .94 ? .2 : 0), 1, .5, .18]; }, .8);
   lay(32, (x, y, i) => [[.5, .5, .5], 1, F1[i] * 1.6 + F2[i] * .8], 2.2);
   lay(33, (x, y, i) => [.80 + (F3[i] - .5) * .26 + (F1[i] - .5) * .1, 1, F3[i] * .4], .8);
+  // 34 れんがの薄い段と、川の丸石の段を交互に積んだ壁（トゥールーズの昔ながらの積み方）
+  lay(34, (x, y, i) => {
+    const Y = y * 8, j = Math.floor(Y), v = Y - j;
+    if (v < .36) { const X = x * 5 + (j % 2 ? .5 : 0) + (H2(j, 41) - .5) * .3, a = ((Math.floor(X) % 5) + 5) % 5, u = X - Math.floor(X), m = Math.min(ss(0, .035, u), ss(0, .035, 1 - u)) * Math.min(ss(0, .07, v), ss(0, .07, .36 - v)), k = .86 + H2(a + 3, j) * .26 + (F2[i] - .5) * .16; return [[mix(.70, .74 * k, m), mix(.62, .46 * k, m), mix(.52, .36 * k, m)], 0, m * 1.5 + F2[i] * .2, .05]; }
+    const w = (v - .36) / .64, n = 15, X = x * n + H2(j, 7) * 1.0, a0 = Math.floor(X); let d = 9, id = 0;
+    for (let k = -1; k <= 1; k++) { const a = a0 + k, h = H2(((a % n) + n) % n, j + 20), g = H2(((a % n) + n) % n + 50, j), dx = (X - a - .5 - (h - .5) * .3) / (.50 + g * .10), dy = (w - .5 - (g - .5) * .12) / (.44 + h * .07), q = Math.hypot(dx, dy); if (q < d) { d = q; id = h; } }
+    const m = ss(1, .78, d), z = Math.sqrt(Math.max(0, 1 - Math.min(1, d * d))), c = .40 + id * .30 + (F2[i] - .5) * .16, t = id * 7 % 1; return [[mix(.70, c * (1.02 + t * .08), m), mix(.63, c * .98, m), mix(.53, c * (.90 - t * .10), m)], 0, m * (1.2 + z * 2.2), .08];
+  }, 1.1);
   return [A, B];
 }
 export function motifs(gl, px) {
