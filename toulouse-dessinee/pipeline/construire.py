@@ -61,6 +61,7 @@ def style(c, key, use):
 
 def plan(c, v, o, key, src):
     """チャート 1 枚の開口の並び: [種類, s0, z0, s1, z1, よろい戸の色 or None]"""
+    if c.get('nu'): return [], [], [], None
     zg, L, z1 = c['zg'], c['len'], c['z1']; out = []; r = rnd(key, 'p'); D = [d for d in (o or {}).get('o', [])]; H = c['hz']
     g = lambda k, t: [d for d in D if d[0] == k and d[5] > t]
     shop, door, win, bal = g('s', .16), g('d', .16), g('w', .09), g('b', .12); hit = lambda a, L_, f=.15: any(min(a[3], b[3]) - max(a[1], b[1]) > f * min(a[3] - a[1], b[3] - b[1]) and min(a[4], b[4]) - max(a[2], b[2]) > f * min(a[4] - a[2], b[4] - b[2]) for b in L_)
@@ -169,11 +170,12 @@ def grand(c, out, win, bal, key):
 
 def walls(c, WL, tiles, mat, col, key, G, sky):
     """チャート 1 枚を描く。G(t) → (近く, 鉄, 遠く) の入れ物"""
-    zg = c['zg']; out, win, bal, vol = plan(c, None, c['o'], key, c['src']); big_ = c['street'] and c['H'] > 12.5 and c['len'] > 6 and mat != 'beton' and c['src'] != 'civ' and rnd(c['b'], 'grand') < .8; bal = grand(c, out, win, bal, key) if big_ else bal; brick = mat == 'brique'; r = rnd(key, 'x'); civ = c['src'] == 'civ'
+    zg = c['zg']; out, win, bal, vol = MO.eglise(c, WL, c['o'], 0) if c.get('egl') else plan(c, None, c['o'], key, c['src']); big_ = not c.get('egl') and c['street'] and c['H'] > 12.5 and c['len'] > 6 and mat != 'beton' and c['src'] != 'civ' and rnd(c['b'], 'grand') < .8; bal = grand(c, out, win, bal, key) if big_ else bal; brick = mat == 'brique'; r = rnd(key, 'x'); civ = c['src'] == 'civ'
     trim = (STONE if r < .6 else CREAM) * (1 if brick or r < .5 else 1.05) if c['H'] > 5 else col * .96; trim = np.clip(trim, 0, 240)
     wood = np.array([(232, 230, 222), (214, 208, 196), (118, 96, 78), (196, 204, 204)][int(rnd(key, 'f') * 4)], float); dcol = np.array([(62, 74, 66), (88, 60, 44), (46, 62, 84), (116, 34, 32), (92, 92, 88), (128, 104, 78)][int(rnd(key, 'd') * 6)], float)
-    lin = int(rnd(key, 'l') * 4); iron = M['fer2'] if rnd(key, 'i') < .4 else M['fer']; fen = M['fen'] if rnd(key, 'fe') < .6 else M['fen2']; old = c['H'] < 24 and mat != 'beton'; cin = int(old and lin == 3 and c['street'] and r < .6)          # cin: 上が弓形の窓
-    if not old: fen = M['fenmod']
+    lin = int(rnd(key, 'l') * 4); iron = M['fer2'] if rnd(key, 'i') < .4 else M['fer']; fen = M['fen'] if rnd(key, 'fe') < .6 else M['fen2']; old = c['H'] < 24 and mat != 'beton'; cin = 3 if c.get('egl') else int(old and lin == 3 and c['street'] and r < .6)          # cin: 上が弓形の窓
+    if c.get('egl'): lin, fen, wood, old = 3, M['lisse'], np.array([52, 56, 66.]), True
+    elif not old: fen = M['fenmod']
     for i in c['walls']:
         w = WL[i]; v = w['vis']
         if v.is_empty or (c['capi'] == 1 and MO.devant(w)) or (c['capi'] == 2 and MO.arcade(w)): continue
@@ -214,6 +216,9 @@ def walls(c, WL, tiles, mat, col, key, G, sky):
                         f.box(gn, t0 - tw, z1, t1 + tw, z1 + .2, 0, po + .01, M['lisse'], trim, a=a_)
                     elif lin == 2: f.box(gn, t0 - .14, z1 + .02, t1 + .14, z1 + .26, 0, po, M['lisse'], trim, a=a_); f.box(gn, t0 - .2, z1 + .26, t1 + .2, z1 + .34, 0, .16, M['lisse'], trim, a=a_)
                     f.box(gn, t0 - .1, z0 - .12, t1 + .1, z0, 0, .09, M['lisse'], trim, a=a_)
+                    if cin == 3:
+                        for q in np.arange(z0 + .6, z1 - .2, .62): f.box(gn, t0, q, t1, q + .04, -dp, -dp + .03, M['metal'], [70, 72, 76], a=a_ * .8)
+                        f.box(gn, (t0 + t1) / 2 - .03, z0, (t0 + t1) / 2 + .03, z1, -dp, -dp + .04, M['metal'], [70, 72, 76], top=False, bot=False, a=a_ * .8); continue
                     if vol is not None and W_ < 1.9 and z0 > zg + .5:
                         vw = W_ / 2; cl = rnd(key, round(t0, 1), round(z0, 1)); cv = vol * (.94 + .1 * cl)
                         if cl < .14:                                            # 閉じた戸
@@ -453,7 +458,7 @@ def write(path, head, arr):
     with open(path, 'wb') as f: f.write(gzip.compress(len(j).to_bytes(4, 'little') + j + b''.join(bufs), 7, mtime=0))
 
 def cell(X, Y):
-    import charts as CH
+    import charts as CH, tours as TO
     cp = f'{W}/d3/ch/{X}_{Y}.pkl'
     if os.path.exists(cp): B, WL, C = pickle.load(open(cp, 'rb'))
     else:
@@ -480,10 +485,19 @@ def cell(X, Y):
             L = BO.get(c['b']); base = o['c'] if o and c['area'] * o['q'] > 25 else max(L, key=lambda a: a[0])[1] if L else None
             if base is None: base = PAL[int(rnd(rec['id'], 'c') * len(PAL))]
             mat, col = style(base, rec['id'] if not o else (rec['id'], tuple(int(a) // 24 for a in base)), at.get('use')); k = str(rec['id']); CO[k] = max(CO.get(k, (0,)), (float(c['area']), *(int(v) for v in col)))
+        if at.get('use') == 'Religieux' and src != 'civ':
+            c['egl'] = True; v_ = float(np.dot(base, [.3, .59, .11]))
+            if (base[0] - base[2]) / max(v_, 1) < .22 and v_ > 110: mat, col = 'pierre', np.clip(np.array([206, 194, 172.]) * .7 + col * .3, 0, 235)
+            else: mat, col = 'brique', np.array([178, 116, 90.]) + 8 * (rnd(rec['id'], 'eg') - .5)
+        if src != 'civ' and w0 is not None and (X, Y) in ((574250, 6279500), (574000, 6279500), (574000, 6279250), (574250, 6279250)) and MO.bord(m_, w0['n']): mat, col = 'brique', np.array([170, 116, 94.]) + 8 * (rnd(rec['id'], 'pl') - .5)
+        if c.get('egl') and np.hypot(m_[0] - 135.85, m_[1] - 1028.3) < 6: c['egl'] = False; c['nu'] = True            # サン・セルナンの正面は monuments.sernin
+        if TO.face(C[i]): mat, col, c['nu'] = 'brique', np.array([176, 112, 86.]), True          # 塔の壁: 窓や飾りは monuments.clochers
         walls(c, WL, TL, mat, col, (rec['id'], i), G, sk.wall)
     os.makedirs(W + '/d3/col', exist_ok=True); json.dump({k: v[1:] for k, v in CO.items()}, open(f'{W}/d3/col/{X}_{Y}.json', 'w'))     # 遠くの街（fond.py）用
     if (X, Y) == (574250, 6279500): MO.capitole(G, sk.wall, Face, M)               # 市庁舎の正面
     if (X, Y) == (574000, 6279500): MO.ouest(G, sk.wall, Face, M)                  # 広場の西側のアーケード
+    MO.clochers(G, sk.wall, Face, M, X, Y)
+    if (X, Y) == (574000, 6280000): MO.sernin(G, sk.wall, Face, M)
     foot = np.zeros((1000, 1000), np.uint8)
     for b in B:
         if b['rec'].get('attr', {}).get('src') in ('civ', 'fen'): continue
@@ -492,6 +506,7 @@ def cell(X, Y):
     for t, (gn, gf, gl, gr) in TL.items():
         T = fmt.tile(W + '/out/game/v2', *t) or fmt.tile(W + '/out/game/v5', *t)
         if T is None: continue
+        MO.comble(T, t)
         hz = T['h']; n = hz['n']; h = fmt.undelta(hz['d'], 1).reshape(n, n) / 100.; h, nb = sol_h(T, h); foot_ = dict(m=foot, z=lambda x, y, h=h, t=t: cv2.remap(h.astype(np.float32), np.float32(x - t[0] * TS)[None], np.float32(y - t[1] * TS)[None], cv2.INTER_LINEAR)[0])
         roofs(T, t, B, tree, gr, gn, sk); bd = bords(T, t, gn) + [(p, q, n_) for k in (fmt.undelta(k, 4) for k in T.get('kb') or []) for p, q in zip(k[:-1, :2] / 100. + [t[0] * TS, t[1] * TS], k[1:, :2] / 100. + [t[0] * TS, t[1] * TS]) if np.linalg.norm(q - p) > .01 for n_ in [np.array([-(q - p)[1], (q - p)[0]]) / np.linalg.norm(q - p)]]; O = np.array([t[0] * TS, t[1] * TS, 0.]); gm = ground_map(t, sk, foot_, bd)
         arr = dict(near=packgeo(gn.raw, O, 0), fer=packgeo(gf.raw, O, 0), far=packgeo(gl.raw, O, 0), N=gn.out(O), R=gf.out(O), L=gl.out(O), toit=packgeo(gr, O, 0), h=dict(h=(h * 100).round().astype(np.int16).ravel()))
