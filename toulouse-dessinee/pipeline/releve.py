@@ -12,10 +12,10 @@
   g: バルコニー [s0, z0, s1, z1, 種類 fer/pierre/plein, 色, 床の有無]
   r: 横の帯 [z0, z1, Lab, s0, s1, 影 0/1]（影 = 上にある出っぱりの下の暗い所）
   gz: 壁に沿った地面の高さ（坂の時だけ）, so: 腰の石 [上の高さ, Lab], vu: 写真で見えている 1 m 四方 [横の数, 縦の数, '0/1…']（上から。全部見えていれば null）
-  v: 左右の戸の色, c: 窓のわくの色, t: 窓のふちの色と幅 [Lab, 幅, 壁との差]"""
+  v: 左右の戸の色, c: 窓のわくの色, t: 窓のふちの色と幅 [Lab, 幅, 壁との差], vt: 窓の桟 [段, 強さ, 枚数, 上の小窓の横木の強さ], no: いちばん暗い所の明るさ（写真のかぶり）"""
 import math, sys, os, json, pickle, numpy as np, cv2
 W = os.environ['WORK']; OUT = W + '/d3/rel'; P = 48.; K = 24.                     # P = 図の画素/m、K = 色を見る時の画素/m
-import ouvertures as OV, ouvertures2 as O2, teintes as TE, textes as TX, trame as TM
+import ouvertures as OV, ouvertures2 as O2, teintes as TE, textes as TX, trame as TM, vitres as VT
 cv2.setNumThreads(1)
 WL = np.float32([.8, 1.2, 1.2])
 de = lambda a, b: float(np.linalg.norm((np.asarray(a, float) - np.asarray(b, float)) * WL))
@@ -66,6 +66,7 @@ def arche(A, xc, w, z0, z1, zt):
     """幅 w の入口の上に半円のアーチがあるか: 円の内と外で、どの向きでも同じように色が変わる所をさがす → (中心 s, 中心 z, 半径, 強さ, そろい方)
     四角い入口では斜めの向き（すみ）で色が変わらないので、落ちる"""
     h, W_ = A.shape[:2]; I = A * np.float32([1, 1.6, 1.3]); best = (0, 0, 0, 0., 0.); zc = np.arange(z0, z1, .075)
+    if not len(zc): return best
     for r in np.arange(max(.6, .42 * w), min(2.7, (.64 if w > 2.3 else .8) * w), .06):
         for x in np.arange(xc - .42, xc + .43, .084):
             if x - .85 * r < 0 or x + .85 * r > W_ / K: continue
@@ -272,6 +273,11 @@ def releve(v, o, n, txt=None):
         if 1.3 < ww < 5.6:
             x, zc, r, g, q = arche(A, (s0 + s1) / 2, max(ww, 1.7), max(zg + 1.3, z1 - 1.9), min(zg + 5., z1 + 1.1), zt)
             if arc_ok((x, zc, r, g, q), s0, s1, z1, zg): ar = forme(A, (x, zc, r, g), zt, (s0, z0, s1, z1))
+        if en is not None and zs - zv > .15:
+            u_ = reg(A, s0 + .04 * ww, zv + .05, s1 - .04 * ww, zs - .04)
+            if u_.shape[0] > 2 and u_.shape[1] > 8:
+                c_ = np.median(u_, 0); k_ = np.array([de(q, en) < 15 or dm(q, zg + 3.2) > 10 and de(q, en) < 24 for q in c_]).mean(); en0 = en; w_ = dm(en, zg + 3.2)
+                if k_ < .5 and w_ > 8: en = None
         I = reg(A, s0 + .15 * ww, zg + .4, s1 - .15 * ww, zv - .25).reshape(-1, 3); ci = np.median(I, 0) if len(I) > 30 else None; wl = base(zg + 1.5)[0]; fe_ = int(len(I) > 30 and I[:, 0].std() < 7.5 * max(wl, 40) / 62 and (ci[0] > .74 * wl or ci[0] > 24 and np.hypot(ci[1], ci[2]) > 13))
         if not hi and ci is not None and wc is not None and (ww < 1.75 and de(ci, wc) < 13 or ww < 3.6 and de(ci, wc) < 7 and type(ar) is not list and I[:, 0].std() < 9) and not any(t[2] > zg + 2. for t in tx): PO_.append([*r2(s0, max(z0, zg), s1, z1), ar, r1(ci), round(cf, 2)]); continue
         BO.append([*r2(s0, max(z0, zg), s1, zs, zv), r1(wc) if wc is not None else None, r1(en) if en is not None else None, ar, round(cf, 2), r1(ci) if ci is not None else None, fe_])
@@ -354,7 +360,7 @@ def releve(v, o, n, txt=None):
     cv = cov[Y(zt - .02):Y(zg + .3)]; vz = None
     if cv.size and cv.mean() < .94: nx, ny = max(1, round(L)), max(1, round(Ht)); q = cv2.resize(cv, (nx, ny), interpolation=cv2.INTER_AREA); vz = [nx, ny, ''.join('1' if a > .5 else '0' for a in q.ravel())]
     s = TE.sol(v['ids'][0]) if v.get('ids') else None; kd = str(TE.H_['k'][TE.H_['i'][v['ids'][0]]]) if s is not None else ''
-    return dict(L=round(L, 2), zg=round(zg, 2), zt=round(zt, 2), q=round(float(v['q']), 2), m=round(float(v['miss']), 2), ns=round(float(s[:2] @ n), 2) if s is not None else None, el=round(float(s[2]), 2) if s is not None else None, k=kd, lu=round(float(v['lum'])), z=zones, f=FE, p=PO, b=BO, n=NO, e=T, g=BA, r=RG, v=r1(vc) if vc is not None else None, c=r1(np.median(cadre, 0)) if len(cadre) else None, t=tr, gz=gz, so=so, vu=vz)
+    return dict(L=round(L, 2), zg=round(zg, 2), zt=round(zt, 2), q=round(float(v['q']), 2), m=round(float(v['miss']), 2), ns=round(float(s[:2] @ n), 2) if s is not None else None, el=round(float(s[2]), 2) if s is not None else None, k=kd, lu=round(float(v['lum'])), z=zones, f=FE, p=PO, b=BO, n=NO, e=T, g=BA, r=RG, v=r1(vc) if vc is not None else None, c=r1(np.median(cadre, 0)) if len(cadre) else None, t=tr, gz=gz, so=so, vu=vz, vt=VT.carte(im, zt, FE), no=round(float(np.percentile(A[..., 0][cov > .5], 1)), 1) if (cov > .5).sum() > 99 else None)
 
 def run(a):
     X, Y = a[:2]; only = a[2] if len(a) > 2 else None; q = f'{OUT}/{X}_{Y}.json'; p = f'{W}/out/fac/{X}_{Y}'

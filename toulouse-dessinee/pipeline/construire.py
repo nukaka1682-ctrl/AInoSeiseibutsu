@@ -11,7 +11,7 @@ from code_ import Cmd
 import monuments as MO, ponts as PO, oeuvres as OE, sols as SO, metro as MTO, reperes as RE, parois as FA, terre as TER
 OD = os.environ.get('SORTIE', W + '/d3/web'); TS = 125
 # ---- 模様の番号（web/js/motifs.js と同じ）
-M = dict(enduit=0, brique=1, pierre=2, lisse=3, tuile=4, ardoise=5, zinc=6, plat=7, beton=8, route=9, trottoir=10, pave=11, dalle=12, pavage=13, sable=14, herbe=15, galet=16, bois=17, volet=18, fen=19, fen2=20, fenmod=21, vitrine=22, porte=23, porte2=24, rideau=25, fer=26, fer2=27, metal=28, feuille=29, ecorce=30, enseigne=31, eau=32, granit=33, galets=34, sol=63)
+M = dict(enduit=0, brique=1, pierre=2, lisse=3, tuile=4, ardoise=5, zinc=6, plat=7, beton=8, route=9, trottoir=10, pave=11, dalle=12, pavage=13, sable=14, herbe=15, galet=16, bois=17, volet=18, fen=19, fen2=20, fenmod=21, vitrine=22, porte=23, porte2=24, rideau=25, fer=26, fer2=27, metal=28, feuille=29, ecorce=30, enseigne=31, eau=32, granit=33, galets=34, sol=63, brique2=35, fen1=36, fen1i=37, fen22=38, fen4=39)
 TR = lambda *c: np.array(c, float)
 STONE, CREAM, IRON = TR(206, 194, 172), TR(222, 212, 192), TR(38, 42, 46)
 
@@ -305,8 +305,8 @@ def cell(X, Y):
         # 置く物
         if c['nu'] or src == 'civ': O = {k: [] for k in 'wdsngre'}
         elif c['egl']:
-            O = FA.plan(c, P, key); d_ = [['d', *e[1:5], 1.] for e in O['d']]; D, R, _, _ = MO.eglise(c, WL, dict(o=d_), 0); O = {**{k: [] for k in 'wdsngre'}, 'd': [e for e in O['d'] if any(abs(e[1] - d[1]) < .01 for d in D)], 'w': [['w', *e[1:5], dict(egl=True, arc=.5, fm=0., fc=None, vo=None, cad=None, tr=None)] for e in R]}
-        elif P: O = FA.plan(c, P, key); FA.complete(c, P, O, key)
+            O = FA.plan(c, P, key, vieux); d_ = [['d', *e[1:5], 1.] for e in O['d']]; D, R, _, _ = MO.eglise(c, WL, dict(o=d_), 0); O = {**{k: [] for k in 'wdsngre'}, 'd': [e for e in O['d'] if any(abs(e[1] - d[1]) < .01 for d in D)], 'w': [['w', *e[1:5], dict(egl=True, arc=.5, fm=0., fc=None, vo=None, cad=None, tr=None)] for e in R]}
+        elif P: O = FA.plan(c, P, key, vieux); FA.complete(c, P, O, key)
         else: O = FA.seul(c, key, ba['cad'], ba['tr'], c['street'] and c['b'] not in PORTE); PORTE.add(c['b']) if O['d'] else None
         if w0 is not None and not OE.boutique(m_): O['s'], O['n'], O['e'] = [], [], []
         c['so'] = None if force or src == 'civ' else FA.socle(c, P, vieux); mat, col = max(Z, key=lambda q: min(q[3], c['z1']) - max(q[2], c['zg']))[4:6]; k = str(rec['id']); MC.setdefault(c['b'], (mat, col))

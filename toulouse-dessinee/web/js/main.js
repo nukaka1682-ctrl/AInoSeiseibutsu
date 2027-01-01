@@ -16,7 +16,7 @@ const QL = [{ px: .55, near: 18, R: 260, sh: 0, nm: 0, pr: 70, F: 1800, fe: 0.6 
 let mode = store.get('q') ?? 'auto', lv = Q.has('q') ? N('q', 2) : mode === 'auto' ? 1 : +mode, k = 1, plafond = touch ? 1 : 2; if (Q.has('q')) mode = String(lv);
 const gl = new T.WebGLRenderer({ antialias: lv > 0, powerPreference: 'high-performance', preserveDrawingBuffer: DEV, stencil: true }); gl.outputColorSpace = T.LinearSRGBColorSpace; gl.toneMapping = T.NoToneMapping; gl.info.autoReset = false; gl.autoClear = false; $('#vue').prepend(gl.domElement);
 const scene = new T.Scene(), cam = new T.PerspectiveCamera(N('fov', 62), 1, .15, 7000), ombre = new Ombre(1024); scene.matrixAutoUpdate = false;
-const ciel = new T.Mesh(new T.IcosahedronGeometry(1, 3), matCiel); ciel.frustumCulled = false; ciel.renderOrder = 999; scene.add(ciel); soleil(N('h', 15.5), N('cloud', .4));
+const ciel = new T.Mesh(new T.IcosahedronGeometry(1, 3), matCiel); ciel.frustumCulled = false; ciel.renderOrder = 999; scene.add(ciel); soleil(N('h', 15.5), N('cloud', .24));
 const w = new Worker(new URL('./peintre.js', import.meta.url), { type: 'module' }), pat = new Promise((r, x) => { w.onmessage = e => r(e.data); w.onerror = x; w.postMessage(1); }).catch(async () => (await import('./motifs.js')).paint());
 const base = Q.get('data') || new URL('../ville', import.meta.url).href, ix = await (await fetch(base + '/index.json')).json();
 const ville = new Ville(scene, ombre, base, ix.t, QL[lv]), props = new Props(ville, scene, ombre, { R: QL[lv].pr, near: 22 }), monde = new World(ville, props), velo = new Bike(monde, scene, ombre), rig = new Rig(cam, monde), input = new Input(gl.domElement); ombre.scene.remove(velo.sg);

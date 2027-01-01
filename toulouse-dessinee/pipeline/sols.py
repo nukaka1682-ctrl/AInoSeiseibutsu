@@ -93,7 +93,7 @@ def capitole(t, z, P, M):
     if not w.any(): return z, P
     c = C.ramp_paint(C.pattern(u, v, .0625), u, v, .0625)[w]; K = np.float32([C.SETT, C.SLAB, C.SLAB * (C.SLAB / C.SETT) ** .25, (51, 56, 63), (148, 160, 170), (42, 48, 55), (53, 51, 50), (85, 96, 110), (64, 66, 66), (158, 166, 172)]); L = np.log(np.float32(c)); i = np.argmin(np.stack([np.abs(L - np.log(q)).sum(-1) for q in K]), 0); a = math.degrees(C.A) / 180 * 32
     st = (v > C.kn(u)) & (v < C.km(u)) | (v < C.ks(u)) & (v > C.kt(u)); g, h = (u - 11.71) % 18., (v - 14.50) % 18.01; al = (np.floor((u - 11.71) / 18.) * 3 + (g > 5.08) + (g > 12.92) + np.floor((v - 14.50) / 18.01) * 3 + (h > 5.08) + (h > 12.93)) % 2 > .5; i = np.where((i == 0) & al[w] & ~st[w], len(K), i)
-    Q = [(M['pavage'], a + 16), (M['dalle'], a), (M['dalle'], a), (M['dalle'], a), (M['dalle'], a), (M['dalle'], a), (M['lisse'], 0), (M['route'], 0), (M['lisse'], 0), (M['lisse'], 0), (M['pavage'], a)]; K = np.vstack([K, C.SETT[None]])
+    Q = [(M['pavage'], a + 16), (M['dalle'], a), (M['dalle'], a), (M['dalle'], a), (M['dalle'], a), (M['dalle'], a), (M['pave'], a), (M['route'], 0), (M['lisse'], 0), (M['lisse'], 0), (M['pavage'], a)]; K = np.vstack([K, C.SETT[None]]); K[6] = (74, 73, 72)
     z = cv2.resize(z, (n, n), interpolation=cv2.INTER_NEAREST); u_ = np.unique(z[~w]); t_ = np.zeros(256, np.uint8); t_[u_] = np.arange(len(u_)); o = t_[z]; R = [P[k] for k in u_]; j = np.unique(i); t2 = np.zeros(len(K), np.uint8); t2[j] = len(R) + np.arange(len(j)); o[w] = t2[i]; G = (np.float64(K)[:, ::-1] / 255) ** 2.2 * 1.05; return o, (R + [[Q[k][0], Q[k][1] % 32, *G[k]] for k in j])[:64]
 
 def alsace(x0, y1, g, d, M):

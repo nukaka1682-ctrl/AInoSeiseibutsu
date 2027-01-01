@@ -14,25 +14,25 @@ def lin(q): return np.maximum(cv2.cvtColor(np.float32([[q[:3]]]), cv2.COLOR_LAB2
 def lab(v): return cv2.cvtColor(np.float32([[np.clip(v, 0, 1)]]), cv2.COLOR_LRGB2LAB)[0, 0].astype(float)
 def juste(q):
     """明るさと色みの幅を、本物の壁らしい所へ: 写真どうしの明るさの誤差で広がった分を縮める。赤れんがは、しっくいより暗い"""
-    L, a, b = q; return np.array([69 + (min(L, 97.) - 74) * .62 - np.clip((a - 6) * .6, 0, 7), a * 1.12 + .6, b * 1.12 + 1.])
+    L, a, b = q; return np.array([69 + (min(L, 97.) - 74) * .62 - np.clip((a - 6) * .6, 0, 7), a, b])
 class Jour:
     """同じ写真の中の色を、そろえて直す係数（直線の RGB で色ごと）。壁の本当の色 K（couleurs.py がたくさんの写真から解いた物）が分かれば、写真の壁がその色になるように決める。
     なければ、壁の色 T（明るい順の 1〜2 色と割合）・写真の種類・壁と太陽の向きから見当をつける"""
-    def __init__(s, T, k, ns, el=None, K=None):
+    def __init__(s, T, k, ns, el=None, K=None, no=None):
         X = k == 'X'; V = [t for t in T if 7 < t[0] < 95.5] or [T[-1]]; m = max(V, key=lambda t: (t[3] if len(t) > 3 else 1.) * (1. if t[0] > 27 else .35)); c = np.array(m[:3], float); L = c[0]; deux = len(T) > 1 and T[0][0] - T[1][0] > 15; haut = (el or 0) > .05
         soleil = haut and (L > (60 if X else 54) and (ns or 0) > .03 or deux and m is T[0]); db = 0.
         if soleil: l = 75 + (L - 75) * .6 if X else 73 + (L - 64) * .65; s.q = max(.2, 1 - max(0, L - 84) * .06)
         else: l = 72 + (L - 50) * .85 if X else 70.5 + (L - 46) * .62; s.q = .85 if L > 24 else .45; db = 2.5 if X else .5; l = min(l, 84.) if haut or L < 70 else 74 + (L - 75) * .5
         l = float(np.clip(l, 44, 88)); f = min((l + 16) / (L + 16), 2.2); e = np.array([l, c[1] * f, (c[2] + db) * f]); n = 0.
         if K and K[3] >= 1: n = K[3] * min(1., 1.6 / max(K[4], .8)) ** 2; q = np.array(K[:3], float); q[0] = min(q[0], 97); p = np.array([66. if q[1] > 10 else 75., q[1], q[2]]); q = p + (q - p) * np.array([n / (n + 1.6), 1, 1]); w = n / (n + 1.); e = e * (1 - w) + q * w; s.q = max(s.q * (1 - w), .55 + .45 * w)
-        e = juste(e); s.c, s.L, s.n, s.m = e, float(e[0]), n, m; s.k = np.clip(lin(e) / lin(c), .25, 9.)
+        e = juste(e); s.c, s.L, s.n, s.m = e, float(e[0]), n, m; s.b = min(.85 * float(lin([no, 0, 0])[0]), .35 * float(lin(c).min())) if no else 0.; s.k = np.clip(lin(e) / (lin(c) - s.b), .25, 9.)                        # b = 写真の黒のうき（暗い看板や鉄が、明るくなりすぎないように引く）
     def __call__(s, q):
-        v = lin(q) * s.k; m = v.max(); v = v if m < .6 else v * ((.6 + .28 * (1 - math.exp(-(m - .6) / .28))) / m); return lab(v)                              # 明るすぎる色は、なめらかに頭打ち
+        v = np.maximum(lin(q) - s.b, 2e-4) * s.k; m = v.max(); v = v if m < .6 else v * ((.6 + .28 * (1 - math.exp(-(m - .6) / .28))) / m); return lab(v)                              # 明るすぎる色は、なめらかに頭打ち
 
 def matiere(c, bq):
     """直した色と、れんがの目の強さ → 模様"""
     C, h = math.hypot(c[1], c[2]), math.degrees(math.atan2(c[2], c[1])); net = bool(bq) and bq[2] >= 6 and bq[0] > 25 and bq[1] > .6; tex = net or bool(bq) and bq[2] >= 4 and bq[0] > 8 and bq[1] > .35
-    if c[1] > 10.5 and h < 64 or c[1] > 6.5 and h < 66 and tex or c[1] > 4. and net: return 'brique'
+    if c[1] > 8.2 and h < 65 or c[1] > 6.5 and h < 66 and tex or c[1] > 4. and net: return 'brique' if c[1] > 10 or c[0] < 66 else 'brique2'
     if C < 7 and c[0] < 74: return 'beton'
     return 'enduit'
 
@@ -41,14 +41,18 @@ class Pan:
     def __init__(p, s0, s1, r, f, K=None):
         p.s0, p.s1, p.r, p.f = s0, s1, r, f; Z = [q for q in r['z'] if q[2]]; p.J, p.Z, p.w = None, [], 0.
         if not Z: return
-        K = K or {}; nk = lambda k: k[3] * min(1., 1.6 / max(k[4], .8)) ** 2 if k else 0.; hb = (K.get('h'), K.get('b')); g, k = max([(Z[-1], hb[0]), (Z[0], hb[1] if len(Z) > 1 else hb[0] or hb[1])], key=lambda q: (q[0][1] - q[0][0]) * (1.5 if q[0] is Z[-1] else 1) * (.25 + min(nk(q[1]), 4.))); J = p.J = Jour(g[2], r['k'], r['ns'], r.get('el'), k); R = []                      # 壁 1 枚は 1 つの明るさ直し
+        K = K or {}; nk = lambda k: k[3] * min(1., 1.6 / max(k[4], .8)) ** 2 if k else 0.; hb = (K.get('h'), K.get('b')); g, k = max([(Z[-1], hb[0]), (Z[0], hb[1] if len(Z) > 1 else hb[0] or hb[1])], key=lambda q: (q[0][1] - q[0][0]) * (1.5 if q[0] is Z[-1] else 1) * (.25 + min(nk(q[1]), 4.))); J = p.J = Jour(g[2], r['k'], r['ns'], r.get('el'), k, r.get('no')); R = []                      # 壁 1 枚は 1 つの明るさ直し
         for a, b, T, bq in Z:
             if T is g[2]: c = J.c
             else:
                 m = max([t for t in T if t[0] < 95.5] or T, key=lambda t: t[3] if len(t) > 3 else 1.); m = min(T, key=lambda t: de(J(t), J.c)) if min(de(J(t), J.c) for t in T) < 9 and len(T) > 1 else m; c = J(m)
                 if g is Z[-1]: c = lab(lin(c) * 1.10)                            # 通りの下のほうは、空が見えない分だけ暗く写っている
+                kb = hb[1] if T is Z[0][2] else hb[0]; n = nk(kb)
+                if n > .6: q = np.array(kb[:3], float); q = juste([min(q[0], 97), q[1], q[2]]); w = 1. if c[0] < q[0] - 17 else n / (n + .8); c = c * (1 - w) + q * w
+                elif c[0] < J.c[0] - 21 and math.hypot(c[1], c[2]) < 11: c = J.c               # 店の中の暗がりを壁とまちがえた色は使わない
             R.append([a, b, c, matiere(c, bq), J.q])
         if len(R) == 2 and abs(R[0][2][1] - R[1][2][1]) < 6 and abs(R[0][2][2] - R[1][2][2]) < 7 and -16 < R[0][2][0] - R[1][2][0] < 5: R = [[R[0][0], R[1][1], *R[1][2:]]]                 # 下の階が通りの影で暗いだけ
+        if r['zt'] - r['zg'] < 3.2 and r['e']: t = max(r['e'], key=lambda e: (e[3] - e[1]) * e[7]); q = TE.lab(np.uint8([t[5][::-1]]))[0]; R = [[R[0][0], R[-1][1], np.array([min(float(q[0]) * 1.25, 92.), q[1], q[2]]), 'lisse', J.q]] if t[3] - t[1] > .1 * r['L'] else R
         p.Z = [[a if i else -99., b if i < len(R) - 1 else 999., *q] for i, (a, b, *q) in enumerate(R)]; p.w = (s1 - s0) * (r['zt'] - r['zg']) * max(r['q'], .05) * (1 - .8 * r['m']) * J.q
     def vu(p, s, z):
         """写真で見えていた所か"""
@@ -150,24 +154,41 @@ class Noms:
         i = min(k, key=lambda i: abs(u[i]) + .3 * abs(v[i])); s.pris.add(int(i)); return s.N[i]
 
 # ---------------------------------------------------------------- 並び
+def fer(c, mur):
+    """手すりの鉄の色: ほとんどは黒・こい灰色・こい緑。壁よりずっと明るく写っている時だけ白"""
+    l = float(c @ [.3, .59, .11]); return np.clip(c, 120, 226) if l > float(mur @ [.3, .59, .11]) + 34 and l > 165 else np.clip(c * min(1., 50. / max(l, 1.)), 22, 72)
+def neutre(q):
+    """窓わくの色: 青空に照らされて青く写った白いわくは、白にもどす"""
+    L, a, b = q; k = .35 if b < 0 and math.hypot(a, b) < 16 and L > 55 else 1.; return rgb([L, a * k, b * k])
+def carreau(v):
+    """測った桟 [段, 強さ, 枚数, らんま] → (段, らんまがあるか)。はっきりしない時は桟なし"""
+    if not v: return None
+    n, sc, N, im = v; n = n if n > 2 and sc > .27 or n == 2 and sc > .42 else 1; return min(n, 4), im > .42 and n != 2
 def boite(a, b): return max(0., min(a[3], b[3]) - max(a[1], b[1])) * max(0., min(a[4], b[4]) - max(a[2], b[2]))
-def plan(c, P, key):
+def plan(c, P, key, vieux=False):
     """測定票 → 置く物 {w 窓, d 扉, s 店, n 日よけ, g バルコニー, r 帯, e 文字}（座標は、いまの壁）"""
     L, zt, zg = c['len'], c['z1'], c['zg']; O = {k: [] for k in 'wdsngre'}
     for p in P:
-        r, f, J = p.r, p.f, p.J; dans = lambda a, b: p.s0 - .05 <= (a + b) / 2 + f <= p.s1 + .05; co = lambda q: rgb(J(q)) if q else None; cad = co(r['c']); vol = co(r['v']); tr = (co(r['t'][0]), r['t'][1]) if r['t'] else None
+        r, f, J = p.r, p.f, p.J; dans = lambda a, b: p.s0 - .05 <= (a + b) / 2 + f <= p.s1 + .05; co = lambda q: rgb(J(q)) if q else None; cad = neutre(J(r['c'])) if r['c'] else None; vt = carreau(r.get('vt')); L0 = len(O['w']); vol = co(r['v']); tr = (co(r['t'][0]), r['t'][1]) if r['t'] else None
+        clos = [J(q[6]) for q in r['f'] if q[6] and q[5] > .9]; store = not vieux and len(clos) >= .3 * len(r['f'])
         for s0, z0, s1, z1, arc, fm, fc, vo, cf, *ga in r['f']:
-            if dans(s0, s1): O['w'].append(['w', s0 + f, z0, s1 + f, z1, dict(arc=arc, fm=fm, fc=co(fc), vo=vol if vo else None, cad=cad, tr=tr, ga=bool(ga and ga[0]))])
+            q = J(fc) if fc else None
+            if q is not None and q[0] > 46 and q[2] < 7 and math.hypot(q[1], q[2]) < 15 and not store: fm, q = 0., None
+            if dans(s0, s1): O['w'].append(['w', s0 + f, z0, s1 + f, z1, dict(arc=arc, fm=fm, fc=neutre(q) if q is not None else None, vo=vol if vo else None, cad=cad, tr=tr, vt=vt, ga=bool(ga and ga[0]))])
+        for q in rangs(O['w'][L0:]): k_ = np.mean([e[5]['ga'] for e in q]); [e[5].update(ga=bool(k_ > .45 if len(q) > 2 else e[5]['ga'])) for e in q]        # 手すりは、同じ階でそろえる
         for s0, z0, s1, z1, ar, col, cf in r['p']:
             if dans(s0, s1): g = p.sol((s0 + s1) / 2 + f); O['d'].append(['d', s0 + f, g + .02, s1 + f, max(z1, g + 1.9), dict(ar=[ar[0] + f, *ar[1:3]] if type(ar) is list else None, arc=ar if type(ar) is float else 0., col=co(col), tr=tr)])
         for s0, z0, s1, z1, zv, wc, en, ar, cf, ci, fe in r['b']:
-            if dans(s0, s1): g = p.sol((s0 + s1) / 2 + f); O['s'].append(['s', s0 + f, g + .02, s1 + f, max(z1, g + 2.2), dict(zv=max(zv, g + 1.9), wc=co(wc), en=co(en), ar=[ar[0] + f, *ar[1:3]] if type(ar) is list else None, arc=ar if type(ar) is float else 0., ci=co(ci) if fe else None)])
+            if dans(s0, s1): g = p.sol((s0 + s1) / 2 + f); O['s'].append(['s', s0 + f, g + .02, s1 + f, max(z1, g + 2.2), dict(zv=max(zv, g + 1.9), wc=co(wc), en=co(en), ar=[ar[0] + f, *ar[1:3]] if type(ar) is list else None, arc=ar if type(ar) is float else 0., ci=co(ci) if fe else None, in_=co(ci) if ci and not fe else None)]) if en or z1 - zv < .15 else O['s'].append(['s', s0 + f, g + .02, s1 + f, max(zv, g + 2.2), dict(zv=max(zv, g + 2.2), wc=co(wc), en=None, ar=[ar[0] + f, *ar[1:3]] if type(ar) is list else None, arc=ar if type(ar) is float else 0., ci=co(ci) if fe else None, in_=co(ci) if ci and not fe else None)])
         for s0, z0, s1, z1, col in r['n']:
             if dans(s0, s1): O['n'].append(['n', s0 + f, z0, s1 + f, z1, dict(col=co(col))])
-        for s0, z0, s1, z1, t, col, dal in r['g']: O['g'] += [['g', max(s0 + f, p.s0), z0, min(s1 + f, p.s1), z1, dict(t=t, col=co(col), dal=dal)]] if dans(s0, s1) else []
+        for s0, z0, s1, z1, t, col, dal in r['g']: O['g'] += [['g', max(s0 + f, p.s0), z0, min(s1 + f, p.s1), z1, dict(t='fer' if t == 'plein' and col[0] < 37 else t, col=co(col), dal=dal)]] if dans(s0, s1) else []
         for z0, z1, col, s0, s1, om in r['r']: O['r'].append(['r', max(s0 + f, p.s0), z0, min(s1 + f, p.s1), z1, dict(col=co(col), om=om)])
         for t, s0, z0, s1, z1, bg, fg, cf in r['e']:
             if dans(s0, s1): O['e'].append(['e', s0 + f, z0, s1 + f, z1, dict(t=t, bg=rgb(J(TE.lab(np.uint8([bg[::-1]]))[0])), fg=rgb(J(TE.lab(np.uint8([fg[::-1]]))[0])), cf=cf)])
+    T_, O['e'] = sorted(O['e'], key=lambda e: -e[5]['cf'] * min(len(e[5]['t']), 12)), []                          # 同じ看板を 2 度読んだ文字は 1 つに
+    for e in T_:
+        if not any(boite(e, q) > .2 * min((e[3] - e[1]) * (e[4] - e[2]), (q[3] - q[1]) * (q[4] - q[2])) or plat(q[5]['t']) == plat(e[5]['t']) and abs(q[1] + q[3] - e[1] - e[3]) < 6 and abs(q[2] - e[2]) < 1.2 for q in O['e']): O['e'].append(e)
     S_ = sorted(O['s'], key=lambda e: e[1]); O['s'] = []                          # 店どうしの重なりは、まん中で切り分ける
     for e in S_:
         q = O['s'][-1] if O['s'] else None
@@ -239,6 +260,10 @@ def seul(c, key, cad=None, tr=None, porte_=False):
     return O
 
 # ---------------------------------------------------------------- 描く
+def vitrage(vt, W_, H_, key):
+    """窓の模様。桟が数えられなかった壁は、街の割合（桟なし 6 割）で決める"""
+    if vt is None: r = rnd(key, 'vt'); vt = (1 if r < .6 else 3 if r < .85 else 4, r * 7 % 1 < .3)
+    n, im = vt; im = im and H_ > 1.7 and H_ > 1.5 * W_; return ('fen1i' if im else 'fen1') if n == 1 else 'fen22' if n == 2 else 'fen2' if im else 'fen' if n == 3 else 'fen4'
 FER = np.array([38, 42, 46.]); BLANC = np.array([222, 220, 212.])
 def murs(c, WL, Z, O, key, G, sky, Face, M, NO=None, moderne=False, saute=lambda w: False):
     """Z = [(s0, s1, z0, z1, 模様, 色 RGB)] 壁の色の区切り、O = 置く物"""
@@ -291,7 +316,7 @@ def murs(c, WL, Z, O, key, G, sky, Face, M, NO=None, moderne=False, saute=lambda
                 for q in np.arange(z0 + .6, z1 - .2, .62): f.box(gn, t0, q, t1, q + .04, -dp, -dp + .03, M['metal'], [70, 72, 76], a=a_ * .8)
                 f.box(gn, (t0 + t1) / 2 - .03, z0, (t0 + t1) / 2 + .03, z1, -dp, -dp + .04, M['metal'], [70, 72, 76], top=False, bot=False, a=a_ * .8)
             elif k == 'w':
-                cad = o['cad'] if o['cad'] is not None else BLANC; fen = M['fenmod'] if moderne or W_ > 1.8 or W_ > 1.02 * H_ else M['fen2'] if H_ > 2.05 * W_ and H_ > 1.9 else M['fen']; n = max(1, round(W_ / 1.45)) if W_ > 1.8 else 1
+                cad = o['cad'] if o['cad'] is not None else BLANC; fen = M['fenmod'] if moderne or W_ > 1.8 or W_ > 1.02 * H_ else M[vitrage(o.get('vt'), W_, H_, key)]; n = max(1, round(W_ / 1.45)) if W_ > 1.8 else 1
                 if o['fm'] < .93:
                     for q in range(n): x0, x1 = t0 + W_ * q / n, t0 + W_ * (q + 1) / n; f.quad(gn, x0, z0, x1, z1, -dp, fen, cad, U(), a_); f.quad(gl, x0, z0, x1, z1, .03, fen, cad, U(), a_ * .9)
                 if o['fm'] > .1 and o['fc'] is not None: zf = z0 if o['fm'] > .93 else z1 - o['fm'] * H_; f.quad(gn, t0, zf, t1, z1, -dp + .07, M['rideau'], o['fc'], [[0, 0], [1, 0], [1, (z1 - zf) / 1.3], [0, (z1 - zf) / 1.3]], a_); f.quad(gl, t0, zf, t1, z1, .035, M['rideau'], o['fc'], U(), a_)
@@ -307,13 +332,13 @@ def murs(c, WL, Z, O, key, G, sky, Face, M, NO=None, moderne=False, saute=lambda
                 f.quad(gn, t0, z0, t1, z1, -dp, m, dc, U() if m != M['rideau'] else U(1, H_ / 1.3), a_); f.quad(gl, t0, z0, t1, z1, .03, m, dc, U() if m != M['rideau'] else U(1, H_ / 1.3), a_)
                 if gr and m != M['rideau'] and False: pass
             else:
-                sc = o['wc'] if o['wc'] is not None else np.array([70, 68, 64.]); en = o['en'] if o['en'] is not None else sc; zs = min(e[4], z1) if o['ar'] else z1; dz = float(np.clip(o['zv'], z0 + 1.4, zs)); n = max(1, round(W_ / 1.5)); r = rnd(key, round(t0, 1)); fm = o['ci'] is not None
+                sc = o['wc'] if o['wc'] is not None else np.array([70, 68, 64.]); en = o['en'] if o['en'] is not None else sc; zs = min(e[4], z1) if o['ar'] else z1; dz = float(np.clip(o['zv'], z0 + 1.4, zs)); vi = o['in_'] if o.get('in_') is not None else np.array([104, 98, 90.]); n = max(1, round(W_ / 1.5)); r = rnd(key, round(t0, 1)); fm = o['ci'] is not None
                 if fm: f.quad(gn, t0, z0, t1, dz, -dp + .06, M['rideau'], o['ci'], U(1, (dz - z0) / 1.3), a_); f.quad(gl, t0, z0, t1, dz, .03, M['rideau'], o['ci'], U(1, 2), a_)
                 else:
                     for q in range(n):
-                        x0, x1 = t0 + W_ * q / n, t0 + W_ * (q + 1) / n; f.quad(gn, x0, z0, x1, dz, -dp, M['vitrine'], sc, [[q * .5 + r, 0], [q * .5 + r + .5, 0], [q * .5 + r + .5, 1], [q * .5 + r, 1]], a_)
+                        x0, x1 = t0 + W_ * q / n, t0 + W_ * (q + 1) / n; f.quad(gn, x0, z0, x1, dz, -dp, M['vitrine'], vi, [[q * .5 + r, 0], [q * .5 + r + .5, 0], [q * .5 + r + .5, 1], [q * .5 + r, 1]], a_)
                         if q: f.box(gn, x0 - .03, z0, x0 + .03, dz, -dp, -dp + .07, M['metal'], sc, top=False, bot=False, a=a_)
-                    f.box(gn, t0, z0, t1, z0 + .3, -dp, -dp + .09, M['bois'], sc, bot=False, a=a_); f.quad(gl, t0, z0, t1, dz, .03, M['vitrine'], sc, [[r, 0], [r + n * .5, 0], [r + n * .5, 1], [r, 1]], a_)
+                    f.box(gn, t0, z0, t1, z0 + .3, -dp, -dp + .09, M['bois'], sc, bot=False, a=a_); f.quad(gl, t0, z0, t1, dz, .03, M['vitrine'], vi, [[r, 0], [r + n * .5, 0], [r + n * .5, 1], [r, 1]], a_)
                 dehors = not o['ar']; ob = (-.02, .1) if dehors else (-dp + .02, -.04)
                 if zs - dz > .12: f.box(gn, t0 - .05 * dehors, dz, t1 + .05 * dehors, zs + .03, *ob, M['lisse'], en, a=a_); f.quad(gl, t0, dz, t1, zs, .04, M['lisse'], en, None, a_)
                 for x in (t0 + .05, t1 - .05): f.box(gn, x - .06, z0, x + .06, dz, -dp, .03 if dehors else -.06, M['lisse'], sc, top=False, bot=False, a=a_)
@@ -335,7 +360,7 @@ def murs(c, WL, Z, O, key, G, sky, Face, M, NO=None, moderne=False, saute=lambda
             u = t1 - t0; zt = min(max(z1, z0 + .9), z0 + 1.15); o_ = (.72 if u > 2.2 else .45) if o['dal'] else .05; cc = o['col']; t = o['t']; dc = pierre if t != 'plein' else cc
             if o['dal']: f.box(gn, t0, z0 - .15, t1, z0, 0, o_, M['lisse'], dc, a=a0); f.box(gl, t0, z0 - .15, t1, z0, 0, o_, M['lisse'], dc, a=a0)
             if t == 'fer':
-                fc = np.clip(cc, 24, 90) if cc @ [.3, .59, .11] < 110 else cc; mo = M['fer2'] if u > 2.5 and rnd(c['b'], 'fer') < .5 else M['fer']; f.quad(gf, t0, z0, t1, zt, o_ - .03, mo, fc, [[0, 0], [u, 0], [u, 1], [0, 1]], a0); f.box(gn, t0, zt - .02, t1, zt + .03, max(o_ - .06, 0), o_, M['metal'], fc, a=a0); f.quad(gl, t0, z0, t1, zt, o_, M['metal'], fc * .6 + col * .4, None, a0)
+                fc = fer(cc, col); mo = M['fer2'] if u > 2.5 and rnd(c['b'], 'fer') < .5 else M['fer']; f.quad(gf, t0, z0, t1, zt, o_ - .03, mo, fc, [[0, 0], [u, 0], [u, 1], [0, 1]], a0); f.box(gn, t0, zt - .02, t1, zt + .03, max(o_ - .06, 0), o_, M['metal'], fc, a=a0); f.quad(gl, t0, z0, t1, zt, o_, M['metal'], fc * .6 + col * .4, None, a0)
                 if o['dal']:
                     for x, s_ in ((t0, -1), (t1, 1)): gf.cmd(f, 3 | (s_ > 0) * 4, x, z0, x, zt, 0, o_, mo, fc, a0, [[0, 0], [o_, 0], [o_, 1], [0, 1]])
             elif t == 'pierre':                                                  # 石の手すり: 小さな柱の列

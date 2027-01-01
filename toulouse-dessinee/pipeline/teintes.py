@@ -17,7 +17,12 @@ def heures():
 def sol(i):
     h = heures(); j = h['i'].get(i)
     if j is None: return None
-    if i not in h['s']: h['s'][i] = soleil(h['M'][j]['t'])
+    if i not in h['s']:
+        t = h['M'][j]['t']
+        if str(h['k'][j]) == 'osm' and t[:4] == '2024':                                              # 一般の人の写真は、現地の時刻が UTC として入っている（写真に写った太陽の位置で確かめた）
+            from zoneinfo import ZoneInfo
+            t = datetime.datetime.fromisoformat(t.replace('Z', '+00:00')).replace(tzinfo=ZoneInfo('Europe/Paris')).astimezone(datetime.timezone.utc).isoformat()
+        h['s'][i] = soleil(t)
     return h['s'][i]
 
 lab = lambda p: cv2.cvtColor(np.float32(p).reshape(-1, 1, 3) / 255, cv2.COLOR_BGR2LAB).reshape(-1, 3)

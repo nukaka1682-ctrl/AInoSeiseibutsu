@@ -1,9 +1,9 @@
 // 模様: れんが・石・漆喰・瓦・窓・よろい戸・手すりなどを、すべて計算で描く。写真は使わない
 // 1 枚目 T0 = 色（a: 1 なら頂点の色で染める、0 なら模様そのものの色。手すりと葉は透けぐあい）、2 枚目 T1 = でこぼこの向き xy・つや・くぼみの暗さ
 import * as T from 'three';
-export const S = 512, L = 35;
+export const S = 512, L = 41;
 // 模様 1 枚の大きさ [m]（0 = 0〜1 でぴったり）
-export const SIZE = [3, 2, 2.4, 2, 2.4, 2, 2, 4, 3, 4, 3, 1.5, 3, 2, 3, 3, 1.5, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1, 0, 8, 1, 1.5];
+export const SIZE = [3, 2, 2.4, 2, 2.4, 2, 2, 4, 3, 4, 3, 1.5, 3, 2, 3, 3, 1.5, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1, 0, 8, 1, 1.5, 3, 0, 0, 0, 0, 0];
 let seed = 1; const R = () => { seed = Math.imul(seed ^ seed >>> 15, 2246822519) + 1013904223 | 0; return (seed >>> 0) / 4294967296; };
 const H2 = (a, b) => { let h = Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263) | 0; h = Math.imul(h ^ h >>> 13, 1274126177); return ((h ^ h >>> 16) >>> 0) / 4294967296; };
 // くり返せるむら（f = 1 枚あたりの目の数）
@@ -42,9 +42,9 @@ export function paint() {
   lay(9, (x, y, i) => [.60 + (F3[i] - .5) * .18 + (F1[i] - .5) * .10 - pat(x, y, i) + ss(.495, .5, F4[i]) * ss(.505, .5, F4[i]) * -.10, 1, F3[i] * .9], 1.1);
   lay(10, (x, y, i) => [.68 + (F3[i] - .5) * .22 + (F1[i] - .5) * .16, 1, F3[i] * .6], .8);
   // 11 小さな敷石 / 12 大きな板石 / 13 平らな敷石
-  lay(11, (x, y, i) => { const [m, a, b] = bond(x, y, 12, 14, .5, .14, .14, 4, .4), c = .74 + (a - .5) * .34 + (F2[i] - .5) * .15; return [[mix(.38, c * (1 + (b - .5) * .08), m), mix(.36, c, m), mix(.33, c * (1 - (b - .5) * .1), m)], 1, m * 1.4 + F2[i] * .4]; }, 1.6);
-  lay(12, (x, y, i) => { const [m, a] = bond(x, y, 4, 6, .5, .018, .028, 5), c = .78 + (a - .5) * .16 + (F1[i] - .5) * .14 + (F3[i] - .5) * .08; return [mix(.52, c, m), 1, m * .5 + F3[i] * .15, .12]; }, 1.1);
-  lay(13, (x, y, i) => { const [m, a] = bond(x, y, 7, 11, .5, .03, .05, 6), c = .76 + (a - .5) * .20 + (F2[i] - .5) * .12; return [mix(.52, c, m), 1, m * .5 + F3[i] * .15]; }, 1.1);
+  lay(11, (x, y, i) => { const [m, a, b] = bond(x, y, 12, 14, .5, .12, .12, 4, .4), c = .74 + (a - .5) * .15 + (F2[i] - .5) * .12 + (F1[i] - .5) * .08; return [[mix(.54, c * (1 + (b - .5) * .05), m), mix(.525, c, m), mix(.505, c * (1 - (b - .5) * .06), m)], 1, m * .9 + F2[i] * .3]; }, 1.3);
+  lay(12, (x, y, i) => { const [m, a] = bond(x, y, 4, 6, .5, .014, .022, 5), c = .78 + (a - .5) * .07 + (F1[i] - .5) * .12 + (F3[i] - .5) * .08; return [mix(.62, c, m), 1, m * .35 + F3[i] * .15, .12]; }, 1.);
+  lay(13, (x, y, i) => { const [m, a] = bond(x, y, 7, 11, .5, .025, .04, 6), c = .76 + (a - .5) * .09 + (F2[i] - .5) * .10 + (F1[i] - .5) * .08; return [mix(.61, c, m), 1, m * .35 + F3[i] * .15]; }, 1.);
   lay(14, (x, y, i) => [.72 + (F3[i] - .5) * .26 + (F1[i] - .5) * .26, 1, F3[i] * .7], 1);
   lay(15, (x, y, i) => { const g = .58 + (F3[i] - .5) * .5 + (F1[i] - .5) * .3; return [[g * .96, g * 1.02, g * .72], 1, F3[i] * 1.5]; }, 1.4);
   lay(16, (x, y, i) => { let d = 9, a = 0; const X = x * 12, Y = y * 12; for (let p = -1; p < 2; p++) for (let q = -1; q < 2; q++) { const I = Math.floor(X) + p, J = Math.floor(Y) + q, h = H2((I + 12) % 12, (J + 12) % 12), k = H2((J + 12) % 12, (I + 12) % 12 + 50), e = Math.hypot(X - I - .25 - h * .5, Y - J - .25 - k * .5); if (e < d) { d = e; a = h; } } const m = ss(.62, .2, d); return [mix(.42, .62 + a * .3, m), 1, m * 1.5]; }, 2);
@@ -54,12 +54,14 @@ export function paint() {
   lay(18, (x, y, i) => { if (fr(x, y, .10, .035) || Math.abs(y - .5) < .025) return [.84 + (F2[i] - .5) * .08, 1, 1.2, .12]; const v = y * 34 % 1; return [mix(.42, .86, ss(0, .55, v)) + (F2[i] - .5) * .06, 1, v * .9, .1]; }, 2.2);
   // 19・20 フランス窓: 両開き。a = 0（窓枠の色だけ頂点の色で染める）
   const glass = (x, y, i, k) => { const cur = k && ss(.62, .58, Math.abs(Math.sin(x * 46 + F4[i] * 3)) * .2 + (x % .5 < .25 ? x % .5 : .5 - x % .5) * 2.4), b = .10 + .07 * y; return [mix(b, .46, cur * .55), mix(b * 1.05, .45, cur * .55), mix(b * 1.15, .42, cur * .55)]; };
-  const win = (l, rows, imp) => lay(l, (x, y, i) => { const X = x < .5 ? x * 2 : (1 - x) * 2; let f = X < .13 || X > .90 || y < .05 || y > .965, h = f ? 1 : 0; if (X > .965) h = 1.5; const top = imp ? .74 : .965; if (imp && Math.abs(y - .74) < .022) { f = true; h = 1.3; } for (let r = 1; r < rows; r++) if (Math.abs(y - .05 - (top - .05) * r / rows) < .009 && X > .1) { f = true; h = .8; } if (f) return [.86 + (F2[i] - .5) * .08, 1, h, .12]; const g = glass(x, y, i, l === 19); return [g, 0, 0, 1]; }, 3, true);
-  win(19, 3, false); win(20, 3, true);
+  const win = (l, rows, imp, cur = 0) => lay(l, (x, y, i) => { const X = x < .5 ? x * 2 : (1 - x) * 2; let f = X < .12 || X > .90 || y < .055 || y > .97, h = f ? 1 : 0; if (X > .965) h = 1.5; if (X > .992) h = .7; const top = imp ? .74 : .97; if (imp && Math.abs(y - .74) < .022) { f = true; h = 1.3; } for (let r = 1; r < rows; r++) if (Math.abs(y - .05 - (top - .05) * r / rows) < .009 && X > .1) { f = true; h = .8; } if (f) return [.86 + (F2[i] - .5) * .08, 1, h, .12]; const g = glass(x, y, i, cur); return [g, 0, 0, 1]; }, 3, true);
+  win(19, 3, false, 1); win(20, 3, true); win(36, 1, false, 1); win(37, 1, true); win(38, 2, false); win(39, 4, false);
+  // 35 明るい色に塗られた、または古びたれんが: 目地はほとんど見えない
+  lay(35, (x, y, i) => { const [m, a, b] = bond(x, y, 5, 31, .5, .035, .20, 1, .5), c = .78 + (a - .5) * .055 + (F2[i] - .5) * .08 + (F1[i] - .5) * .09, t = ss(.25, .8, m), mo = c * .95; return [[mix(mo, c, t), mix(mo, c, t), mix(mo, c * (1 - (b - .5) * .05), t)], 1, t * .22 + F2[i] * .3]; }, 1.2);
   // 21 新しい建物の窓: 細い枠の引き戸・開き戸。うすいカーテン
   lay(21, (x, y, i) => { const X = x * 2 % 1, f = fr(x, y, .035, .03) || fr(X, y, .045, .05); if (f) return [.84 + (F2[i] - .5) * .05, 1, 1, .25]; const g = .11 + .06 * y, k = ss(.34, .30, X + Math.sin(x * 60) * .01) * (x < .5 ? 1 : 0) * .45; return [[mix(g, .5, k), mix(g * 1.08, .5, k), mix(g * 1.18, .48, k)], 0, 0, 1 - k * .6]; }, 2.5);
-  // 22 店の窓: 中の明かりと品物がぼんやり見えるガラス
-  lay(22, (x, y, i) => { const sh = Math.floor(y * 4), u = Math.floor(x * 14), q = H2(u, sh + 3), top = ((y * 4) % 1), it = top < .2 + q * .55 && sh < 3 ? 1 : 0, lamp = ss(.25, 0, Math.hypot((x * 3 % 1) - .5, (y - .9) * 2.2)), bk = .13 + .08 * F1[i] + lamp * .55; const g = .10 + q * .20, c = it ? [g * (.9 + H2(u, sh + 9) * .5), g * .95, g * (.7 + H2(u + 4, sh) * .5)] : [bk * 1.08, bk, bk * .86]; const s = top < .03 && sh ? .25 : 0; return [c.map(v => v + s * .4), 0, 0, .85]; }, 0);
+  // 22 店の窓: 暗い店の中、下に並ぶ品物、ところどころのポスター、小さな明かり
+  lay(22, (x, y, i) => { const u = Math.floor(x * 11), q = H2(u, 3), w = Math.abs((x * 11 % 1) - .5), u2 = Math.floor(x * 7 + .5), q2 = H2(u2, 9); let c = .075 + .07 * F1[i] + .05 * ss(.5, 1, y), k = [c * 1.06, c, c * .92]; if (y > .30 && y < .52 + .2 * q2 && Math.abs((x * 7 + .5) % 1 - .5) < .20 + .2 * q2) { c = .11 + .10 * q2; k = [c * (1 + .25 * (q - .5)), c, c * (1 - .3 * (q - .5))]; } if (y < .10 + q * .24 && w < .28 + .2 * H2(u, 8)) { c = (.16 + .34 * H2(u, 12)) * (.85 + .3 * F2[i]); k = [c * (.85 + .4 * H2(u, 14)), c * .96, c * (.75 + .5 * H2(u, 15))]; } if (y < .07) k = [.20, .19, .17]; for (const [px, py, pw, ph, r, g, b] of [[.19, .44, .055, .15, .62, .60, .55], [.68, .56, .07, .10, .56, .36, .28], [.90, .40, .045, .13, .42, .50, .55]]) if (Math.abs(x - px) < pw && Math.abs(y - py) < ph) { const e = .9 + .2 * (F2[i] - .5) - (Math.floor(y * 60) % 3 ? 0 : .12); k = [r * e, g * e, b * e]; } const l = ss(.028, .008, Math.hypot(((x * 5 + .2) % 1 - .5) / 5, (y - .93) * 1.6)) * .55; return [k.map(v => Math.min(1, v + l)), .40, 0, .85]; }, 0, false);
   // 23 玄関の扉（鏡板） / 24 大きな門
   const door = (l, two) => lay(l, (x, y, i) => { const X = two ? (x < .5 ? x * 2 : (x - .5) * 2) : x; let h = 1; if (two && Math.abs(x - .5) < .008 || X < .03 || X > .97) h = .2; const pan = (x0, x1, y0, y1) => { const d = Math.min(X - x0, x1 - X, (y - y0) * 2, (y1 - y) * 2); return d > 0 ? d : -1; }; const im = y > .80; if (im) { const d = pan(.08, .92, .83, .97); if (d > 0) return [[.13, .14, .16], 0, 0, 1]; } else for (const [a, b, c, e] of [[.14, .86, .06, .30], [.14, .86, .36, .76]]) { const d = pan(a, b, c, e); if (d > 0) h = d < .04 ? .35 + d * 8 : d < .10 ? .68 : 1.05; } const k = Math.hypot((X - .12) * (two ? 2.4 : 1.1), (y - .40) * 2.4); if (k < .025) return [[.62, .52, .28], 0, 1.6, .8]; return [.74 + (F2[i] - .5) * .10 + (h - 1) * .12, 1, h, .22]; }, 2.6);
   door(23, false); door(24, true);
@@ -68,13 +70,19 @@ export function paint() {
   lay(26, (x, y) => { const u = x * 9 % 1, b = Math.abs(u - .5) < .085 && y < .97, r = y > .95 || y < .035 || Math.abs(y - .84) < .014, o = Math.abs(Math.hypot(x * 9 % 1 - .5, (y - .895) * 9) - .36) < .10; return [.8, b || r || o ? 1 : 0, 1, .2]; }, 0, false);
   lay(27, (x, y) => { const u = x * 4 % 1, X = (u - .5) * .25, Y = y - .46, r = Math.hypot(X, Y), a = Math.atan2(Y, X); let on = y > .95 || y < .035 || Math.abs(y - .86) < .012 || Math.abs(y - .08) < .010 || u < .06 || u > .94; for (const [cx, cy, R0] of [[.055, .22, .05], [-.055, .22, .05], [.055, -.22, .05], [-.055, -.22, .05], [0, 0, .075]]) { const d = Math.hypot(X - cx, Y - cy), t = (Math.atan2(Y - cy, X - cx) + Math.PI) / 6.2832; if (Math.abs(d - R0) < .009 || Math.abs(d - R0 * (.35 + .5 * t)) < .008) on = true; } if (Math.abs(X) < .010 && Math.abs(Y) < .40) on = true; if (Math.abs((y * 1 + .5) % 1 - .5) < 0) on = true; const s = Math.hypot((u - .5) * .25, (y - .905)); if (Math.abs(s - .032) < .009) on = true; return [.8, on ? 1 : 0, 1, .2]; }, 0, false);
   lay(28, (x, y, i) => [.8 + (F2[i] - .5) * .05, 1, 0, .35], 0);
-  // 29 葉の房（透ける）
-  { const a = new Float32Array(S * S), b = new Float32Array(S * S); for (let k = 0; k < 380; k++) { const q = Math.sqrt(R()) * .42, t = R() * 6.283, cx = .5 + Math.cos(t) * q, cy = .5 + Math.sin(t) * q, an = R() * 6.283, l = .034 + R() * .020, w = l * .62, c = Math.cos(an), s = Math.sin(an), br = .55 + R() * .45; for (let y = Math.max(0, (cy - l) * S | 0); y < Math.min(S, (cy + l) * S); y++) for (let x = Math.max(0, (cx - l) * S | 0); x < Math.min(S, (cx + l) * S); x++) { const X = x / S - cx, Y = y / S - cy, u = (X * c + Y * s) / l, v = (-X * s + Y * c) / w; if (Math.abs(v) < (1 - u * u) * (.75 + .25 * Math.cos(u * 9))) { a[y * S + x] = 1; b[y * S + x] = br * (Math.abs(v) < .05 ? 1.12 : 1) * (.9 + .1 * v); } } } for (let i = 0; i < b.length; i++) if (!a[i]) b[i] = .72; lay(29, (x, y, i) => [[b[i] * .95, b[i], b[i] * .8], a[i], b[i], .15], .8, false); }
+  // 29 葉の房（透ける）: まん中から出る小枝にそって葉が付き、外がわはまばら。奥の葉は暗い / 40 = 小さい葉の木
+  const houppe = (l, nt, N, le, fond) => {
+    const a = new Float32Array(S * S), b = new Float32Array(S * S), c = new Float32Array(S * S);
+    const f = (cx, cy, an, l, br) => { const w = l * .58, co = Math.cos(an), si = Math.sin(an), jau = R(); for (let y = Math.max(0, (cy - l) * S | 0); y < Math.min(S, (cy + l) * S); y++) for (let x = Math.max(0, (cx - l) * S | 0); x < Math.min(S, (cx + l) * S); x++) { const X = x / S - cx, Y = y / S - cy, u = (X * co + Y * si) / l, v = (-X * si + Y * co) / w; if (Math.abs(v) < (1 - u * u) * (.78 + .22 * Math.cos(u * 9))) { const k = y * S + x; a[k] = 1; c[k] = jau; b[k] = br * (Math.abs(v) < .06 ? 1.1 : 1) * (.93 + .09 * v); } } };
+    for (let k = 0; k < fond; k++) { const q = Math.sqrt(R()) * .30, t = R() * 6.283; f(.5 + Math.cos(t) * q, .5 + Math.sin(t) * q, R() * 6.283, le * (.8 + .4 * R()), .44 + .20 * R()); }
+    for (let t = 0; t < nt; t++) { const a0 = (t + R() * .8) / nt * 6.283, Lt = .22 + R() * .22, be = (R() - .5) * 1.6; for (let k = 0; k < N; k++) { const s = (k + R()) / N, an = a0 + be * s, x = .5 + Math.cos(a0 + be * s * .5) * Lt * s, y = .5 + Math.sin(a0 + be * s * .5) * Lt * s, sd = k & 1 ? 1 : -1; f(x + Math.cos(an + sd * 1.1) * le * .9, y + Math.sin(an + sd * 1.1) * le * .9, an + sd * (.5 + .7 * R()), le * (.75 + .45 * R()), .62 + .38 * R()); } }
+    for (let i = 0; i < b.length; i++) if (!a[i]) { b[i] = .74; c[i] = .5; } lay(l, (x, y, i) => [[b[i] * (.90 + .12 * c[i]), b[i], b[i] * (.94 - .20 * c[i])], a[i], b[i], .15], .8, false);
+  };
+  houppe(29, 11, 11, .056, 46); houppe(40, 15, 17, .034, 120);
   // 30 プラタナスの幹（まだら）
-  lay(30, (x, y, i) => { const k = ss(.48, .52, F1[i]), k2 = ss(.60, .63, F4[i]); return [[mix(.60, .80, k) - k2 * .15, mix(.56, .78, k) - k2 * .12, mix(.46, .62, k) - k2 * .14], 1, k * .6 + F2[i] * .4]; }, 1.2);
-  // 31 店の看板の板（1 枚に 8 行。よくある店の種類の名だけを、その場で描く）
-  const mots = ['BOULANGERIE', 'Café', 'LIBRAIRIE', 'Pharmacie', 'FLEURISTE', 'Coiffeur', 'PRIMEUR', 'Brasserie']; let txt = null; if (typeof OffscreenCanvas !== 'undefined') { const c = new OffscreenCanvas(S, S), g = c.getContext('2d'); g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; mots.forEach((m, k) => { const q = m[1] === m[1].toUpperCase(); g.font = `${q ? 600 : 'italic 600'} ${q ? 31 : 40}px Georgia, serif`; g.fillText(m, S / 2, (k + .5) * S / 8 + 2, S * .58); }); txt = g.getImageData(0, 0, S, S).data; }
-  lay(31, (x, y, i) => { const k = Math.floor(y * 8), v = y * 8 - k, X = Math.min(S - 1, x * S | 0), Y = Math.min(S - 1, (k * S / 8 + (1 - v) * S / 8) | 0), t = txt ? txt[(Y * S + X) * 4 + 3] / 255 : 0; return t > .5 ? [[.88, .86, .80], 0, .6, .1] : [.80 + (F2[i] - .5) * .04 - (v < .06 || v > .94 ? .2 : 0), 1, .5, .18]; }, .8);
+  lay(30, (x, y, i) => { const k = ss(.48, .52, F1[i]), k2 = ss(.60, .63, F4[i]); return [[mix(.60, .80, k) - k2 * .13, mix(.575, .775, k) - k2 * .125, mix(.52, .70, k) - k2 * .12], 1, k * .6 + F2[i] * .4]; }, 1.2);
+  // 31 看板の板（文字なし）
+  lay(31, (x, y, i) => { const v = y * 8 % 1; return [.80 + (F2[i] - .5) * .04 - (v < .06 || v > .94 ? .2 : 0), 1, .5, .18]; }, .8);
   lay(32, (x, y, i) => [[.5, .5, .5], 1, F1[i] * 1.6 + F2[i] * .8], 2.2);
   lay(33, (x, y, i) => [.80 + (F3[i] - .5) * .26 + (F1[i] - .5) * .1, 1, F3[i] * .4], .8);
   // 34 れんがの薄い段と、川の丸石の段を交互に積んだ壁（トゥールーズの昔ながらの積み方）
