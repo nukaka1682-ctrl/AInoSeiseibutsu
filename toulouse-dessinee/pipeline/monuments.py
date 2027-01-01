@@ -279,6 +279,7 @@ def eglise(c, WL, o, off):
 FRONTS = {                                                                      # 教会の正面: 点, 外向きの向き, 地面の高さ, 入口 [(横, 半幅, 肩の高さ, とがり?)], ばら窓 (横, 高さ, 半径), 小さいアーチの列の高さ, 窓を消す円の半径, 奥の壁
     (574000, 6280000): dict(q=(135.85, 1028.3), n=(-.87, -.5), z=12.5, po=[(-1.75, 1.15, 3.6, 0), (1.75, 1.15, 3.6, 0)], ros=(0, 16.2, 2.3), gal=8.2, r=6, fond=16),
     (574750, 6279000): dict(q=(797.0, 81.2), n=(-.99, -.12), z=13.83, po=[(-3.1, 1.5, 4.4, 1)], ros=(0, 15.6, 3.3), gal=None, r=4, fond=0),
+    (574000, 6278750): dict(q=(186.75, -139.05), n=(-1., .01), z=12.2, po=[(-1.05, .8, 3.3, 0), (1.05, .8, 3.3, 0)], ros=(0, 17.5, 2.55), gal=None, r=3, fond=0, tym=(0, 5.3, 2.3)),      # ダルバード教会: 2 つの入口の上に、青い焼き物の半円の絵
 }
 def fronton(G, sky, Face, M, X, Y):
     """教会の正面の入口とばら窓（浮き彫りで足す）"""
@@ -296,6 +297,11 @@ def fronton(G, sky, Face, M, X, Y):
     if t['gal']:
         h = t['gal']; bx(-4.2, 4.2, 5.7, 5.95, .35, True); bx(-4, 4, h - .3, h - .1, .2)
         for k in range(-2, 3): x = k * 1.5; pl(porte(x - .42, x + .42, h, h + 2.4, h + 2.82), .02, 'lisse', no); pl(porte(x - .62, x + .62, h, h + 2.4, h + 3.02).difference(porte(x - .42, x + .42, h - 1, h + 2.4, h + 2.82)), .1, 'lisse', st_, False)
+    if t.get('tym'):
+        x, h, R = t['tym']; d_ = lambda r: porte(x - r, x + r, h, h, h + r); pl(d_(R), .03, 'lisse', (58, 98, 158)); pl(d_(R + .32).difference(d_(R)), .2, 'lisse', (206, 178, 96)); pl(d_(R + .75).difference(d_(R + .32)), .3, 'lisse', st_); bx(x - R - .75, x + R + .75, h - .5, h, .34, True)
+        an_ = np.linspace(0, 2 * math.pi, 15)[:-1]; ov = lambda u, v, a, b: sg.Polygon(np.c_[x + u + np.cos(an_) * a, h + v + np.sin(an_) * b])          # 2 人の人物と、まわりの天使（ごく簡単な形）
+        for u, v, a, b, k in ((-.62, .62, .42, .6, (226, 218, 206)), (.62, .58, .42, .56, (196, 70, 62)), (-.5, 1.32, .17, .2, (224, 184, 150)), (.5, 1.24, .17, .2, (224, 184, 150)), (0, 1.9, .2, .2, (236, 206, 110)), (-1.6, .45, .26, .4, (220, 196, 120)), (1.6, .45, .26, .4, (220, 196, 120))): pl(ov(u, v, a, b), .05, 'lisse', k, a > .2)
+        for y in (x - R - .55, x + R + .55, x): bx(y - .2, y + .2, 0, h - .5, .36, True)
     xr, zr, R = t['ros']; an = np.linspace(0, 2 * math.pi, 33)[:-1]; ro = lambda r: sg.Polygon(np.c_[xr + np.cos(an) * r, zr + np.sin(an) * r]); pl(ro(R), .02, 'lisse', no)
     for r0, r1, o, k, col in ((R, R + .2, .08, 'lisse', st_), (R + .2, R + .55, .14, 'brique', br), (R + .55, R + .72, .2, 'lisse', st_), (.28, .46, .07, 'lisse', st_), (R * .6, R * .6 + .1, .06, 'lisse', st_)): pl(ro(r1).difference(ro(r0)), o, k, col, r0 >= R)
     for k in range(12):
