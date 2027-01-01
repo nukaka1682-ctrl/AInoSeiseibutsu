@@ -305,3 +305,50 @@ def fronton(G, sky, Face, M, X, Y):
 def bord(p, n):
     """キャピトル広場に面した壁か（どれも同じ赤れんがの建物）"""
     u, v = uv(*p); k = n @ [CA, SA], n @ [-SA, CA]; return (-48 < u < 52 and (36 < v < 52 and k[1] < -.7 or -80 < v < -60 and k[1] > .7)) or (-54 < u < -38 and -66 < v < 42 and k[0] > .7)
+
+def pontneuf(G, sky, M, X, Y):
+    """ポン・ヌフの側面: アーチの石の輪、抜き穴のまわりの石、軒の下の石の帯、橋脚の水切り（れんがは三角の所だけ）。寸法は側面の図から測った物"""
+    import pontneuf as P
+    st_, st2 = (196, 184, 160), (178, 166, 144); H0 = 130.; E = np.array([574000., 6279000.])
+    dans = lambda a: (lambda q: X <= q[0] < X + 250 and Y <= q[1] < Y + 250)(P.xy(np.array([a]), np.array([0.]))[0][:2])
+    for side, sg_ in (('N', 1), ('S', -1)):
+        ar, ho = P.outline(side)[:len(P.arch(side))], P.outline(side)[len(P.arch(side)):]; vide = shapely.unary_union([sg.Polygon(np.r_[o, [[o[-1, 0], 125.], [o[0, 0], 125.]]]).buffer(0) for o in ar] + [sg.Polygon(o).buffer(0) for o in ho]); n = P.N * sg_; n3 = np.array([n[0], n[1], 0.])
+        def ajoute(g, o, col, k='pierre', pas=5.):
+            """(橋にそった長さ, 海抜) の多角形を、壁から o だけ前に出して貼る"""
+            x0, _, x1, _ = g.bounds
+            for a in np.arange(math.floor(x0 / pas) * pas, x1, pas):
+                if not dans(a + pas / 2): continue
+                for q in polys(g.intersection(sg.box(a, 0, a + pas, 999))):
+                    V, I = tri(q); xy_ = P.xy(V[:, 0], sg_ * (P.depth(side, V[:, 0], V[:, 1]) + o))[:, :2] - E; W_ = np.c_[xy_, V[:, 1] - H0]; t = W_[I[:, 1]] - W_[I[:, 0]]; u = W_[I[:, 2]] - W_[I[:, 0]]; J = np.where((np.cross(t, u) @ n3 > 0)[:, None], I, I[:, ::-1]); e = G(W_[:, :2].mean(0)); [e[z].add(W_, n3, V * [sg_, 1], M[k], col, J, 1.) for z in (0, 2)]
+        xs = np.arange(-113.5, 111.7, 1.5); dk = P.deck(xs); mur = sg.Polygon(np.r_[np.c_[xs, dk - .56], [[xs[-1], 132.3], [xs[0], 132.3]]]); pierre = [sg.Polygon(np.r_[o, [[o[-1, 0], 132.], [o[0, 0], 132.]]]).buffer(0).buffer(1.65, join_style=1) for o in ar]
+        for o in ho: x0, z0, x1, z1 = o[:, 0].min(), o[:, 1].min(), o[:, 0].max(), o[:, 1].max(); pierre.append(sg.box(x0 - 1.15, z0 - .3, x1 + 1.15, z1 + 1.5)); pierre.append(sg.box(x0 - 1.9, 130, x1 + 1.9, z0 + .4))
+        pierre.append(sg.Polygon(np.r_[np.c_[xs, dk - .56], np.c_[xs, dk - 1.25][::-1]])); ajoute(shapely.unary_union(pierre).intersection(mur).difference(vide), .05, st_)
+        for o in ar:                                                                  # 輪の外がわの細いふち
+            q = sg.Polygon(np.r_[o, [[o[-1, 0], 132.], [o[0, 0], 132.]]]).buffer(0); ajoute(q.buffer(1.72).difference(q.buffer(1.55)).intersection(mur).difference(vide), .12, st2)
+        for c, hw, L, ze, za, bw, bl in P.CAP[side]:                                 # 水切り: とがった胴・段のある屋根・広い台
+            if not dans(c): continue
+            b = float(P.depth(side, np.array([c]), np.array([ze]))[0]); pt = lambda a, r, z: np.r_[P.xy(np.array([c + a]), np.array([sg_ * (b + r)]))[0][:2] - E, z - H0]; e = G(pt(0, 1, ze)[:2])
+            def quad(A, col, k='pierre'):
+                A = np.array(A); nn = np.cross(A[1] - A[0], A[2] - A[0]); nn /= max(np.linalg.norm(nn), 1e-9); m = A.mean(0) - pt(0, -2, ze - 2)
+                if nn @ m < 0: A, nn = A[::-1], -nn
+                l = np.r_[0, np.cumsum(np.linalg.norm(np.diff(A, axis=0), axis=1))]; h = A[1] - A[0]; h = h / max(np.linalg.norm(h), 1e-9); w_ = np.cross(nn, h); [e[z].add(A, nn, np.c_[(A - A[0]) @ h, (A - A[0]) @ w_], M[k], col, [[0, i, i + 1] for i in range(1, len(A) - 1)], 1.) for z in (0, 2)]
+            for w_, r_, z0, z1, k in ((bw, bl, 130.8, 132.9, .9), (hw + .15, L + .2, 132.9, ze - .35, 1.), (hw + .45, L + .5, ze - .35, ze, 1.05)):
+                Q = [(-w_, -.4), (-w_, r_ * .25), (-w_ * .55, r_ * .72), (0, r_), (w_ * .55, r_ * .72), (w_, r_ * .25), (w_, -.4)]; cc = tuple(int(v * k) for v in st_)
+                for p, q in zip(Q[:-1], Q[1:]): quad([pt(*p, z0), pt(*q, z0), pt(*q, z1), pt(*p, z1)], cc)
+                quad([pt(*p, z1) for p in Q], cc)
+            for j in range(3):                                                        # 屋根（3 段）
+                f0, f1 = 1 - j / 3, 1 - (j + 1) / 3; z0, z1 = ze + (za - ze) * j / 3, ze + (za - ze) * (j + 1) / 3; w0, r0 = hw + .3, L + .3; Q = [(-w0, 0), (-w0, r0 * .25), (-w0 * .55, r0 * .72), (0, r0), (w0 * .55, r0 * .72), (w0, r0 * .25), (w0, 0)]
+                for p, q in zip(Q[:-1], Q[1:]): quad([pt(p[0] * f0, p[1] * f0, z0), pt(q[0] * f0, q[1] * f0, z0), pt(q[0] * (f1 + .08), q[1] * (f1 + .08), z1), pt(p[0] * (f1 + .08), p[1] * (f1 + .08), z1)][:4], (188, 172, 146))
+    for qn, qs, f in [(a, b, P.arch_line) for a, b in zip(P.arch('N'), P.arch('S'))] + [(a, b, P.hole_line) for a, b in zip(P.hole('N'), P.hole('S'))]:      # アーチの天井と抜き穴の内がわ（北から南へ通す）
+        ln, ls = np.array(f(qn)), np.array(f(qs)); m = max(len(ln), len(ls))
+        if f is P.hole_line: ln, ls = np.r_[ln, ln[:1]], np.r_[ls, ls[:1]]
+        re_ = lambda l: (lambda c: np.c_[np.interp(np.linspace(0, c[-1], m), c, l[:, 0]), np.interp(np.linspace(0, c[-1], m), c, l[:, 1])])(np.r_[0, np.cumsum(np.hypot(*np.diff(l, axis=0).T))]); ln, ls = re_(ln), re_(ls); cz = (ln.mean(0) + ls.mean(0)) / 2
+        if f is P.arch_line: cz[1] = 133.
+        for i in range(m - 1):
+            (a0, z0), (a1, z1), (b0, y0), (b1, y1) = ln[i], ln[i + 1], ls[i], ls[i + 1]; c_ = (a0 + a1) / 2
+            if not dans(c_): continue
+            w = lambda a, z, sd: np.r_[P.xy(np.array([a]), np.array([(1 if sd == 'N' else -1) * float(P.depth(sd, np.array([a]), np.array([z]))[0])]))[0][:2] - E, z - H0]
+            A = np.array([w(a0, z0, 'N'), w(a1, z1, 'N'), w(b1, y1, 'S'), w(b0, y0, 'S')]); nn = np.cross(A[1] - A[0], A[3] - A[0]); nn /= max(np.linalg.norm(nn), 1e-9); d = np.r_[P.xy(np.array([cz[0]]), np.array([0.]))[0][:2] - E, cz[1] - H0] - A.mean(0)
+            J = [[0, 1, 2], [0, 2, 3]]
+            if nn @ d < 0: nn = -nn; J = [[0, 2, 1], [0, 3, 2]]
+            l = float(np.linalg.norm(A[2] - A[1])); t = float(np.linalg.norm(A[1] - A[0])); e = G(A[:, :2].mean(0)); ao = [.8, .8, .8, .8] if f is P.arch_line else [.6] * 4; [e[z].add(A, nn, [[0, i * t], [0, i * t + t], [l, i * t + t], [l, i * t]], M['brique'], (150, 104, 84), J, np.array(ao)) for z in (0, 2)]

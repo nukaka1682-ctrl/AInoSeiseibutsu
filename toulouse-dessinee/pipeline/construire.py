@@ -315,8 +315,8 @@ def bande(g, e, X, Y, t):
     return g
 
 RT = []
-def sol_simple(X, Y):
-    """地面の種類の図がない升: 道の線と幅から車道を、点群の反射の強さから芝を決める"""
+def chaussee(X, Y):
+    """道の線と幅から作った車道の図（0.25 m）"""
     if not RT:
         J = json.load(open(W + '/out/game/v2/city.json')); n = J['n']; G = []
         for a in J['e']:
@@ -325,9 +325,14 @@ def sol_simple(X, Y):
             p.append([n[a[1] * 2], n[a[1] * 2 + 1]])
             if a[3] in (1, 2, 3): G.append(shapely.LineString(np.array(p) / 10.).buffer(max(a[4], 30) / 20., cap_style='flat'))
         RT.extend([G, shapely.STRtree(G)])
-    x, y = X - E0, Y - N0; c = np.zeros((1000, 1000), np.uint8); m = np.zeros((1000, 1000), np.uint8); q = f'{W}/out/ras/{X // 1000}_{Y // 1000}_int.png'
+    x, y = X - E0, Y - N0; c = np.zeros((1000, 1000), np.uint8)
     for i in RT[1].query(sg.box(x, y, x + 250, y + 250)):
         for p in polys(RT[0][i]): cv2.fillPoly(c, [np.int32(((np.array(r.coords) - [x, y]) * [4, -4] + [0, 1000]) * 16) for r in [p.exterior, *p.interiors]], 1, shift=4)
+    return c
+
+def sol_simple(X, Y):
+    """地面の種類の図がない升: 道の線と幅から車道を、点群の反射の強さから芝を決める"""
+    c = chaussee(X, Y); m = np.zeros((1000, 1000), np.uint8); q = f'{W}/out/ras/{X // 1000}_{Y // 1000}_int.png'
     if os.path.exists(q):
         a = cv2.imread(q); s = a.shape[0] // 1000; u, v = (X % 1000) * s, (Y % 1000) * s; a = a[a.shape[0] - v - 250 * s:a.shape[0] - v, u:u + 250 * s]; w = (a[..., 1] > 20).astype(np.float32); f = cv2.GaussianBlur((a[..., 0] > 118).astype(np.float32) * w, (0, 0), 4) / np.maximum(cv2.GaussianBlur(w, (0, 0), 4), .05); m[(cv2.resize(f, (1000, 1000)) > .55) & (c == 0)] = 6 << 5
     return m, c
@@ -339,7 +344,9 @@ def ground_map(t, sk, foot, e=()):
     rd = (c == 1).astype(np.uint8); rd = cv2.morphologyEx(cv2.medianBlur(rd, 7), cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8)); N, L, S, _ = cv2.connectedComponentsWithStats(rd); rd = (S[L, 4] > 160) & (rd > 0); N, L, S, _ = cv2.connectedComponentsWithStats((~rd).astype(np.uint8)); rd |= S[L, 4] < 100
     T = np.array([M['trottoir'], M['pave'], M['dalle'], M['pavage'], M['beton'], M['sable'], M['herbe'], M['galet']]); T[6] = M['herbe']; g = T[k]; g[(k == 0) & rd] = M['route']; g[rd & (k == 5)] = M['route']
     u = np.unique(g); S_ = np.stack([cv2.GaussianBlur((g == q).astype(np.float32), (0, 0), 3.2) for q in u]); g = u[S_.argmax(0)]
-    g = bande(g.astype(np.uint8), e, X, Y, t)
+    g = g.astype(np.uint8); ch = chaussee(int(X), int(Y)) > 0                     # 車道の中にまだらに残った歩道・土の模様は、まわりが路面なら路面にそろえる
+    if ch.any(): w = ch.astype(np.float32); f = cv2.blur((ch & (g == M['route'])).astype(np.float32), (61, 61)) / np.maximum(cv2.blur(w, (61, 61)), .02); g[ch & (f > .4) & np.isin(g, [M['trottoir'], M['beton'], M['sable']])] = M['route']
+    g = bande(g, e, X, Y, t)
     i0, j0 = int(t[0] * TS + E0 - X) * 4, int(t[1] * TS + N0 - Y) * 4; cut = lambda a: a[1000 - j0 - n:1000 - j0, i0:i0 + n]
     x, y = np.meshgrid(np.arange(TS) + .5 + t[0] * TS, np.arange(TS)[::-1] + .5 + t[1] * TS); z = foot['z'](x.ravel(), y.ravel()); a = sk.at(x.ravel(), y.ravel(), z + .2, sk.D).reshape(TS, TS); a = cv2.resize(cv2.GaussianBlur(np.float32(a), (0, 0), 1.), (n, n))
     f = cut(foot['m']); near = cv2.GaussianBlur(f.astype(np.float32), (0, 0), 2.6); a = np.clip(a, 0, 1) * (1 - .55 * np.clip(near * 1.6, 0, 1))
@@ -504,6 +511,7 @@ def cell(X, Y):
     if (X, Y) == (574250, 6279500): MO.capitole(G, sk.wall, Face, M)               # 市庁舎の正面
     if (X, Y) == (574000, 6279500): MO.ouest(G, sk.wall, Face, M)                  # 広場の西側のアーケード
     MO.clochers(G, sk.wall, Face, M, X, Y)
+    if (X, Y) in ((573750, 6279000), (574000, 6279000), (573750, 6278750), (574000, 6278750)): MO.pontneuf(G, sk.wall, M, X, Y)
     if (X, Y) in MO.FRONTS: MO.fronton(G, sk.wall, Face, M, X, Y)
     foot = np.zeros((1000, 1000), np.uint8)
     for b in B:
