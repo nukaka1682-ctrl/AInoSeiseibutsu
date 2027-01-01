@@ -50,7 +50,7 @@ def hsv(c): return cv2.cvtColor(np.uint8([[c]]), cv2.COLOR_RGB2HSV)[0, 0].astype
 # ---------------------------------------------------------------- 壁の見た目を決める
 def style(c, key, use):
     """測った壁の色 → 模様と、日の当たり方をならした色"""
-    r = rnd(key); c = np.array(c, float); y = c @ [.299, .587, .114]; q = c / max(y, 20); q[2] = np.clip(q[2], q[1] * .70, q[1] * .90); q[0] = np.clip(q[0], q[1] * 1.04, 1.36); red = q[0] - q[2] if q[0] > q[1] * 1.13 else min(q[0] - q[2], .2); W3 = np.array([.299, .587, .114])
+    r = rnd(key); c = np.array(c, float); y = c @ [.299, .587, .114]; q = c / max(y, 20); q[2] = np.clip(q[2], q[1] * .76, q[1] * .90); q[0] = np.clip(q[0], q[1] * 1.07, 1.36); red = q[0] - q[2] if q[0] > q[1] * 1.13 else min(q[0] - q[2], .2); W3 = np.array([.299, .587, .114])
     L = np.clip(y, 95, 195) * .6 + 150 * .4
     if red > .40 and y < 168: m = 'brique'; q = q * .5 + np.array([1.30, .91, .75]) * .5; L = L * .5 + 130 * .5 + 16 * (r - .5)
     elif red > .24: m = 'brique' if y < 128 or r < .3 else 'enduit'; k = .62 if m == 'brique' else .35; q = q * (1 - k) + np.array([1.24, .93, .78]) * k; L = L * .5 + 132 * .5 + 14 * (r - .5) if m == 'brique' else L + 12
@@ -469,6 +469,7 @@ def cell(X, Y):
     G = lambda p: (lambda k: TL.get(k) or TL[min(TL, key=lambda a: abs(a[0] - k[0]) + abs(a[1] - k[1]))])((int(p[0] // TS), int(p[1] // TS)))[:3]
     n_ = [sum(any(d[0] == 's' and d[5] > .16 for d in o['o']) for o in OU.values()), sum(any(d[0] in 'sd' and d[5] > .16 for d in o['o']) for o in OU.values())]; PS = min(.8, 1.1 * (n_[0] + 1) / (n_[1] + 8)); PAL = [o['c'] for o in OU.values() if o['q'] > .4 and 125 < np.dot(o['c'], [.3, .59, .11]) < 235] or [(214, 178, 148), (204, 186, 162), (222, 200, 172), (206, 196, 182), (190, 130, 100)]; CO = {}     # この升で測った店の割合と壁の色
     BO = {}                                                                     # 建物ごとの色: 広い面の多数決
+    LU = {c['b'] for i, c in enumerate(C) if (o := OU.get(str(i))) and o['q'] >= .38 and o['m'] < .4 and c['base'] and c['len'] > 4}; VU = {c['b'] for i, c in enumerate(C) if (o := OU.get(str(i))) and any(d[0] == 's' and d[5] > .22 and d[3] - d[1] > 1.3 for d in o['o'])}      # よく写っている建物 / お店が写っている建物
     for i, c in enumerate(C):
         o = OU.get(str(i))
         if o: BO.setdefault(c['b'], []).append((c['area'] * o['q'], o['c']))
@@ -479,7 +480,7 @@ def cell(X, Y):
         ouvert = w0 is not None and not w0['vis'].is_empty and c['len'] > 3 and all(len(tree.query(sg.Point(*(m_ + w0['n'] * q)), predicate='within')) == 0 for q in (2.5, 5., 8.))
         at = rec.get('attr', {}); src = at.get('src'); o = OU.get(str(i)); c['o'] = o; c['zg'] = float(rec['zg']); c['src'] = src; c['own'] = b['own']; c['capi'] = {(574250, 6279500): 1, (574000, 6279500): 2}.get((X, Y))
         if src in ('fen',) or CH.rail(b) or not b['own']: continue
-        c['hz'] = c['H'] = c['z1'] - c['zg']; c['street'] = (bool(o) or ouvert) and c['base']; c['blind'] = not c['base'] or (not o and not ouvert and rnd(X, Y, i) < .35); c['shop'] = at.get('use') in ('Commercial et services',) or rnd(rec['id'], 's') < PS
+        c['hz'] = c['H'] = c['z1'] - c['zg']; c['street'] = (bool(o) or ouvert) and c['base']; c['blind'] = not c['base'] or (not o and not ouvert and rnd(X, Y, i) < .35); c['shop'] = (c['b'] in VU) if c['b'] in LU else at.get('use') == 'Commercial et services' or (at.get('use') != 'Religieux' and rnd(rec['id'], 's') < PS * .45)
         gf = 3.9 if c['H'] > 7.5 else 3.2; c['bands'] = [c['zg'] + gf + .05] + [c['zg'] + gf + 3.25 * k for k in range(1, 6)]
         if src == 'civ': mat, col = ('pierre', np.array([182, 166, 146.])) if c['H'] < 3.2 or c['zg'] > 12 else ('brique', np.array([172, 122, 98.]))
         else:
