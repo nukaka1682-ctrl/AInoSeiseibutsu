@@ -4,10 +4,11 @@
 import sys, os, json, math, pickle, gzip, hashlib, zlib
 for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): os.environ.setdefault(k, '1')
 W = os.environ['WORK']; sys.path.insert(0, W + '/dev/pipeline')
-import numpy as np, cv2, shapely, shapely.geometry as sg, shapely.affinity, mapbox_earcut as ec
+import numba, numpy as np, cv2, shapely, shapely.geometry as sg, shapely.affinity, mapbox_earcut as ec
 from common import *
 import fmt
-OD = W + '/d3/web'; TS = 125
+from code_ import Cmd
+OD = os.environ.get('SORTIE', W + '/d3/web'); TS = 125
 # ---- 模様の番号（web/js/motifs.js と同じ）
 M = dict(enduit=0, brique=1, pierre=2, lisse=3, tuile=4, ardoise=5, zinc=6, plat=7, beton=8, route=9, trottoir=10, pave=11, dalle=12, pavage=13, sable=14, herbe=15, galet=16, bois=17, volet=18, fen=19, fen2=20, fenmod=21, vitrine=22, porte=23, porte2=24, rideau=25, fer=26, fer2=27, metal=28, feuille=29, ecorce=30, enseigne=31, eau=32, granit=33, sol=63)
 TR = lambda *c: np.array(c, float)
@@ -27,9 +28,12 @@ class Face:
     """壁の 1 面の上の座標（s = 外から見て右、z = 高さ、o = 外へ出る量）"""
     def __init__(s, d, n, c, t0): s.d, s.n, s.c, s.t0 = np.r_[d, 0], np.r_[n, 0], c, t0
     def p(s, t, z, o): t, z, o = np.broadcast_arrays(np.asarray(t, float), z, o); return np.outer(t, s.d) + np.outer(s.c + o, s.n) + np.outer(z, [0, 0, 1])
-    def quad(s, g, t0, z0, t1, z1, o, m, c, uv=None, a=1.): g.add(s.p([t0, t1, t1, t0], [z0, z0, z1, z1], o), s.n, [[t0, z0], [t1, z0], [t1, z1], [t0, z1]] if uv is None else uv, m, c, QI, a)
+    def quad(s, g, t0, z0, t1, z1, o, m, c, uv=None, a=1.):
+        if isinstance(g, Cmd): g.cmd(s, 0, t0, z0, t1, z1, o, o, m, c, a, uv); return
+        g.add(s.p([t0, t1, t1, t0], [z0, z0, z1, z1], o), s.n, [[t0, z0], [t1, z0], [t1, z1], [t0, z1]] if uv is None else uv, m, c, QI, a)
     def box(s, g, t0, z0, t1, z1, o0, o1, m, c, bot=True, top=True, a=1., uvf=None):
         """壁から出っぱる箱（裏の面はなし）"""
+        if isinstance(g, Cmd): g.cmd(s, 1 | bot * 4 | top * 8, t0, z0, t1, z1, o0, o1, m, c, a, uvf); return
         s.quad(g, t0, z0, t1, z1, o1, m, c, uvf, a); dd = o1 - o0
         for t, sg_ in ((t0, -1), (t1, 1)):
             P = s.p([t, t, t, t], [z0, z0, z1, z1], [o0, o1, o1, o0] if sg_ < 0 else [o1, o0, o0, o1]); g.add(P, s.d * sg_, [[0, z0], [dd, z0], [dd, z1], [0, z1]], m, c, QI, a * .92)
@@ -47,8 +51,8 @@ def style(c, key, use):
     """測った壁の色 → 模様と、日の当たり方をならした色"""
     r = rnd(key); c = np.array(c, float); y = c @ [.299, .587, .114]; q = c / max(y, 20); q[2] = min(q[2], q[1] * .90); q[0] = np.clip(q[0], q[1] * 1.04, 1.36); red = q[0] - q[2]; W3 = np.array([.299, .587, .114])
     L = np.clip(y, 95, 195) * .6 + 150 * .4
-    if red > .40 and y < 168: m = 'brique'; q = q * .6 + np.array([1.20, .93, .80]) * .4; L = L * .55 + 122 * .45 + 16 * (r - .5)
-    elif red > .24: m = 'brique' if y < 128 or r < .3 else 'enduit'; q = q * .75 + np.array([1.18, .94, .80]) * .25; L += -12 if m == 'brique' else 12
+    if red > .40 and y < 168: m = 'brique'; q = q * .5 + np.array([1.30, .91, .75]) * .5; L = L * .55 + 122 * .45 + 16 * (r - .5)
+    elif red > .24: m = 'brique' if y < 128 or r < .3 else 'enduit'; q = q * .65 + np.array([1.22, .93, .78]) * .35; L += -12 if m == 'brique' else 12
     elif red > .07: m = 'enduit'; q = q * .8 + np.array([1.12, .97, .83]) * .2; L += 18
     else: m = 'beton' if r < .3 else 'enduit'; q = q * .5 + np.array([1.06, .99, .9]) * .5; L += 14
     q = q / (q @ W3)
@@ -172,11 +176,11 @@ def walls(c, WL, tiles, mat, col, key, G, sky):
     for i in c['walls']:
         w = WL[i]; v = w['vis']
         if v.is_empty: continue
-        v = v.simplify(.015); off = float(w['a'] @ w['d']) - w['so']; f = Face(w['d'], w['n'], w['c'], off); b = v.bounds; mid = f.p([(b[0] + b[2]) / 2], b[1], 0)[0]; gn, gf, gl = G(mid)
+        v = v.simplify(.015); off = float(w['a'] @ w['d']) - w['so']; b = v.bounds; f = Face(w['d'], w['n'], w['c'], (b[0] + b[2]) / 2); mid = f.p([(b[0] + b[2]) / 2], b[1], 0)[0]; gn, gf, gl = G(mid)
         ops = openings_in(w, out, off) + openings_in(w, win, off); holes = [sg.box(*o[1:5]) for o in ops]
         sk = lambda P: sky(P, w['n'])
         def face(g, poly, a_=1.):
-            for p in polys(poly): V, I = earcut(p); P = f.p(V[:, 0], V[:, 1], 0); g.add(P, f.n, V - [off, 0], M[mat], col, I, a_ * sk(P))
+            for p in polys(poly): V, I = earcut(p); P = f.p(V[:, 0], V[:, 1], 0); g.mur(f, V, I, M[mat], col, a_ * sk(P))
         # 基礎（腰）: 下 0.7 m は石やモルタル
         soc = zg + (.55 + .5 * r) if c['base'] and b[1] < zg + .3 and c['H'] > 4 and not civ else -99
         hv = v.difference(shapely.unary_union(holes)) if holes else v
@@ -184,7 +188,7 @@ def walls(c, WL, tiles, mat, col, key, G, sky):
             stone = big_ and rnd(c['b'], 'rez') < .7; cs = np.clip(col * .62 + np.array([150, 142, 130]) * .3, 0, 230)
             if stone: soc = min([e[2] - .2 for e in win if e[2] > zg + 2.8] + [zg + 4.2]); cs = np.clip(col * .3 + np.array([196, 182, 158]) * .68, 0, 230)
             lo = hv.intersection(sg.box(b[0] - 1, b[1] - 1, b[2] + 1, soc))
-            for p in polys(lo): V, I = earcut(p); P = f.p(V[:, 0], V[:, 1], 0); gn.add(P, f.n, V - [off, 0], M['pierre'] if stone or r > .6 else M['enduit'], cs, I, sk(P))
+            for p in polys(lo): V, I = earcut(p); P = f.p(V[:, 0], V[:, 1], 0); gn.mur(f, V, I, M['pierre'] if stone or r > .6 else M['enduit'], cs, sk(P))
             face(gn, hv.intersection(sg.box(b[0] - 1, soc, b[2] + 1, 999)))
         else: face(gn, hv)
         face(gl, v)
@@ -193,9 +197,7 @@ def walls(c, WL, tiles, mat, col, key, G, sky):
             W_, H_ = t1 - t0, z1 - z0; dp = .3 if k == 'd' else .22 if k == 's' else .2; dark = a0 * .72; U = lambda nx=1, nz=1: [[0, 0], [nx, 0], [nx, nz], [0, nz]]; rc = trim if (old and lin < 3) else col
             a_ = float(np.mean(sk(f.p([(t0 + t1) / 2], (z0 + z1) / 2, 0))))
             # くぼみの 4 面
-            for (ta, tb, s_) in ((t0, t0, 1), (t1, t1, -1)): gn.add(f.p([ta] * 4, [z0, z0, z1, z1], [0, -dp, -dp, 0] if s_ > 0 else [-dp, 0, 0, -dp]), f.d * s_, [[0, z0], [dp, z0], [dp, z1], [0, z1]], M['lisse'], rc, QI, a_ * .75)
-            gn.add(f.p([t0, t1, t1, t0], z1, [-dp, -dp, 0, 0]), [0, 0, -1], [[0, 0], [W_, 0], [W_, dp], [0, dp]], M['lisse'], rc, QI, a_ * .55)
-            if k != 'd': gn.add(f.p([t0, t1, t1, t0], z0, [0, 0, -dp, -dp]), [0, 0, 1], [[0, 0], [W_, 0], [W_, dp], [0, dp]], M['lisse'], rc, QI, a_)
+            gn.cmd(f, 2 | (k != 'd') * 4, t0, z0, t1, z1, -dp, 0, M['lisse'], rc, a_)
             if k == 'w':
                 two = W_ > 1.75 and old; pt = [(t0, t1)] if not two else [(t0, (t0 + t1) / 2), ((t0 + t1) / 2, t1)]
                 for x0, x1 in pt: f.quad(gn, x0, z0, x1, z1, -dp, fen, wood, U(), a_); f.quad(gl, x0, z0, x1, z1, .03, fen, wood, U(), a_ * .9)
@@ -240,7 +242,7 @@ def walls(c, WL, tiles, mat, col, key, G, sky):
             if t1 - t0 < .7 or z0 < zg + 2.2 or not v.contains(sg.Point((t0 + t1) / 2, z0 + .4)): continue
             z0 = z0 if z1 - z0 < 1.7 else z1 - 1.15; o_ = .75 if t1 - t0 > 2 else .45; zt = z0 + 1.02; u = t1 - t0
             f.box(gn, t0, z0 - .16, t1, z0, 0, o_, M['lisse'], trim, a=a0); f.quad(gf, t0, z0, t1, zt, o_ - .04, iron, IRON, [[0, 0], [u, 0], [u, 1], [0, 1]], a0)
-            for t, s_ in ((t0, -1), (t1, 1)): gf.add(f.p([t] * 4, [z0, z0, zt, zt], [0, o_, o_, 0]), f.d * s_, [[0, 0], [o_, 0], [o_, 1], [0, 1]], iron, IRON, QI, a0)
+            for t, s_ in ((t0, -1), (t1, 1)): gf.cmd(f, 3 | (s_ > 0) * 4, t, z0, t, zt, 0, o_, iron, IRON, a0, [[0, 0], [o_, 0], [o_, 1], [0, 1]])
             f.box(gn, t0, zt - .02, t1, zt + .03, o_ - .07, o_ - .01, M['metal'], IRON, a=a0); f.box(gl, t0, z0 - .16, t1, z0, 0, o_, M['lisse'], trim, a=a0); f.quad(gl, t0, z0, t1, zt, o_, M['metal'], IRON * .6 + col * .4, None, a0)
             for q in range(max(2, round(u / 1.4) + 1)):
                 x = t0 + .12 + (u - .24) * q / max(1, max(2, round(u / 1.4) + 1) - 1); f.box(gn, x - .07, z0 - .42, x + .07, z0 - .16, 0, o_ * .55, M['lisse'], trim, top=False, a=a0 * .9)
@@ -259,6 +261,17 @@ def walls(c, WL, tiles, mat, col, key, G, sky):
                     f.box(gn, b[0], z, b[2], z + .15, 0, .06, M['lisse'], trim, a=a0)
 
 # ---------------------------------------------------------------- 空の見え方（通りの暗さ）
+@numba.njit(cache=True)
+def ciel(h, R, x, y, z, D, x0, y0):
+    n = h.shape[0]; o = np.zeros(len(x))
+    for k in range(len(x)):
+        for d in range(len(D)):
+            m = 0.
+            for r in R: i = min(max(int(x[k] + D[d, 0] * r - x0), 0), n - 1); j = min(max(int(y[k] + D[d, 1] * r - y0), 0), n - 1); m = max(m, (h[j, i] - z[k]) / r)
+            o[k] += 1 - m / math.sqrt(1 + m * m)
+        o[k] /= max(len(D), 1)
+    return o
+
 class Sky:
     """建物の高さの図（1 m）から、点ごとに空の見える割合を出す"""
     def __init__(s, B, X, Y, m=60):
@@ -273,12 +286,7 @@ class Sky:
                 mk = np.zeros((y1 - y0, x1 - x0), np.uint8); cv2.fillConvexPoly(mk, q - np.array([x0, y0]) * 16 - 8, 1, shift=4); r = s.h[y0:y1, x0:x1]; r[mk > 0] = np.maximum(r[mk > 0], t[:, 2].mean())
         s.D = [(math.cos(a), math.sin(a)) for a in np.arange(16) * math.pi / 8]; s.R = np.array([2, 4, 6.5, 10, 15, 22, 32, 46.])
     def at(s, x, y, z, D):
-        o = np.zeros(len(x))
-        for dx, dy in D:
-            m = np.zeros(len(x))
-            for r in s.R: i = np.clip((x + dx * r - s.x0).astype(int), 0, s.n - 1); j = np.clip((y + dy * r - s.y0).astype(int), 0, s.n - 1); m = np.maximum(m, (s.h[j, i] - z) / r)
-            o += 1 - m / np.sqrt(1 + m * m)
-        return o / max(len(D), 1)
+        x = np.ascontiguousarray(x, np.float64).ravel(); k = len(x); return ciel(s.h, s.R, x, np.ascontiguousarray(y, np.float64).ravel(), np.ascontiguousarray(np.broadcast_to(np.asarray(z, np.float64), (k,))), np.array(D, np.float64).reshape(-1, 2), float(s.x0), float(s.y0))
     def wall(s, P, n):
         D = [d for d in s.D if d[0] * n[0] + d[1] * n[1] > .3]; return .5 + .5 * np.clip(s.at(P[:, 0], P[:, 1], P[:, 2], D), 0, 1)
 
@@ -296,11 +304,28 @@ def bande(g, e, X, Y, t):
             if w.any() and L: S_ = np.stack([cv2.blur((g == v).astype(np.float32), (41, 41)) for v in L]); g[w] = np.array(L)[S_.argmax(0)][w]
     return g
 
+RT = []
+def sol_simple(X, Y):
+    """地面の種類の図がない升: 道の線と幅から車道を、点群の反射の強さから芝を決める"""
+    if not RT:
+        J = json.load(open(W + '/out/game/v2/city.json')); n = J['n']; G = []
+        for a in J['e']:
+            p = [[n[a[0] * 2], n[a[0] * 2 + 1]]]
+            for i in range(8, len(a) - 1, 2): p.append([p[-1][0] + a[i], p[-1][1] + a[i + 1]])
+            p.append([n[a[1] * 2], n[a[1] * 2 + 1]])
+            if a[3] in (1, 2, 3): G.append(shapely.LineString(np.array(p) / 10.).buffer(max(a[4], 30) / 20., cap_style='flat'))
+        RT.extend([G, shapely.STRtree(G)])
+    x, y = X - E0, Y - N0; c = np.zeros((1000, 1000), np.uint8); m = np.zeros((1000, 1000), np.uint8); q = f'{W}/out/ras/{X // 1000}_{Y // 1000}_int.png'
+    for i in RT[1].query(sg.box(x, y, x + 250, y + 250)):
+        for p in polys(RT[0][i]): cv2.fillPoly(c, [np.int32(((np.array(r.coords) - [x, y]) * [4, -4] + [0, 1000]) * 16) for r in [p.exterior, *p.interiors]], 1, shift=4)
+    if os.path.exists(q):
+        a = cv2.imread(q); s = a.shape[0] // 1000; u, v = (X % 1000) * s, (Y % 1000) * s; a = a[a.shape[0] - v - 250 * s:a.shape[0] - v, u:u + 250 * s]; w = (a[..., 1] > 20).astype(np.float32); f = cv2.GaussianBlur((a[..., 0] > 118).astype(np.float32) * w, (0, 0), 4) / np.maximum(cv2.GaussianBlur(w, (0, 0), 4), .05); m[(cv2.resize(f, (1000, 1000)) > .55) & (c == 0)] = 6 << 5
+    return m, c
+
 def ground_map(t, sk, foot, e=()):
     """0.25 m の升目ごとの 模様の番号・向き・空の見え方"""
     X, Y = (t[0] * TS + E0) // 250 * 250, (t[1] * TS + N0) // 250 * 250; p = f'{W}/out/gnd/{int(X)}_{int(Y)}'; n = TS * 4
-    if not os.path.exists(p + '_m.png'): return None
-    m = cv2.imread(p + '_m.png', 0); c = cv2.imread(p + '_c.png', 0); k = m >> 5; d = m & 31
+    m, c = (cv2.imread(p + '_m.png', 0), cv2.imread(p + '_c.png', 0)) if os.path.exists(p + '_m.png') else sol_simple(int(X), int(Y)); k = m >> 5; d = m & 31
     rd = (c == 1).astype(np.uint8); rd = cv2.morphologyEx(cv2.medianBlur(rd, 7), cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8)); N, L, S, _ = cv2.connectedComponentsWithStats(rd); rd = (S[L, 4] > 160) & (rd > 0); N, L, S, _ = cv2.connectedComponentsWithStats((~rd).astype(np.uint8)); rd |= S[L, 4] < 100
     T = np.array([M['trottoir'], M['pave'], M['dalle'], M['pavage'], M['beton'], M['sable'], M['herbe'], M['galet']]); T[6] = M['herbe']; g = T[k]; g[(k == 0) & rd] = M['route']; g[rd & (k == 5)] = M['route']
     u = np.unique(g); S_ = np.stack([cv2.GaussianBlur((g == q).astype(np.float32), (0, 0), 3.2) for q in u]); g = u[S_.argmax(0)]
@@ -425,10 +450,13 @@ def cell(X, Y):
     import charts as CH
     cp = f'{W}/d3/ch/{X}_{Y}.pkl'
     if os.path.exists(cp): B, WL, C = pickle.load(open(cp, 'rb'))
-    else: B, WL, C = CH.build(X, Y); os.makedirs(W + '/d3/ch', exist_ok=True); pickle.dump((B, WL, C), open(cp, 'wb'), 4)
+    else:
+        B, WL, C = CH.build(X, Y)
+        if os.environ.get('GARDE'): os.makedirs(W + '/d3/ch', exist_ok=True); pickle.dump((B, WL, C), open(cp, 'wb'), 4)       # 直しの時だけ（1 升 45 MB）
     q = f'{W}/d3/ouv/{X}_{Y}.json'; OU = json.load(open(q)) if os.path.exists(q) else {}; sk = Sky(B, X, Y); tree = shapely.STRtree([b['poly'] for b in B])
-    x0, y0 = (X - E0) // TS, (Y - N0) // TS; TL = {(int(x0) + i, int(y0) + j): (Geo(), Geo(), Geo(), Geo()) for i in (0, 1) for j in (0, 1)}
+    x0, y0 = (X - E0) // TS, (Y - N0) // TS; TL = {(int(x0) + i, int(y0) + j): (Cmd(Geo()), Cmd(Geo()), Cmd(Geo()), Geo()) for i in (0, 1) for j in (0, 1)}
     G = lambda p: (lambda k: TL.get(k) or TL[min(TL, key=lambda a: abs(a[0] - k[0]) + abs(a[1] - k[1]))])((int(p[0] // TS), int(p[1] // TS)))[:3]
+    n_ = [sum(any(d[0] == 's' and d[5] > .16 for d in o['o']) for o in OU.values()), sum(any(d[0] in 'sd' and d[5] > .16 for d in o['o']) for o in OU.values())]; PS = min(.8, 1.1 * (n_[0] + 1) / (n_[1] + 8)); PAL = [o['c'] for o in OU.values() if o['q'] > .4 and 125 < np.dot(o['c'], [.3, .59, .11]) < 235] or [(214, 178, 148), (204, 186, 162), (222, 200, 172), (206, 196, 182), (190, 130, 100)]; CO = {}     # この升で測った店の割合と壁の色
     BO = {}                                                                     # 建物ごとの色: 広い面の多数決
     for i, c in enumerate(C):
         o = OU.get(str(i))
@@ -439,25 +467,26 @@ def cell(X, Y):
         ouvert = w0 is not None and not w0['vis'].is_empty and c['len'] > 3 and all(len(tree.query(sg.Point(*(m_ + w0['n'] * q)), predicate='within')) == 0 for q in (2.5, 5., 8.))
         at = rec.get('attr', {}); src = at.get('src'); o = OU.get(str(i)); c['o'] = o; c['zg'] = float(rec['zg']); c['src'] = src; c['own'] = b['own']
         if src in ('fen',) or CH.rail(b) or not b['own']: continue
-        c['hz'] = c['H'] = c['z1'] - c['zg']; c['street'] = (bool(o) or ouvert) and c['base']; c['blind'] = not c['base'] or (not o and not ouvert and rnd(X, Y, i) < .35); c['shop'] = at.get('use') in ('Commercial et services',) or rnd(rec['id'], 's') < .72
+        c['hz'] = c['H'] = c['z1'] - c['zg']; c['street'] = (bool(o) or ouvert) and c['base']; c['blind'] = not c['base'] or (not o and not ouvert and rnd(X, Y, i) < .35); c['shop'] = at.get('use') in ('Commercial et services',) or rnd(rec['id'], 's') < PS
         gf = 3.9 if c['H'] > 7.5 else 3.2; c['bands'] = [c['zg'] + gf + .05] + [c['zg'] + gf + 3.25 * k for k in range(1, 6)]
         if src == 'civ': mat, col = ('pierre', np.array([182, 166, 146.])) if c['H'] < 3.2 or c['zg'] > 12 else ('brique', np.array([172, 122, 98.]))
         else:
             L = BO.get(c['b']); base = o['c'] if o and c['area'] * o['q'] > 25 else max(L, key=lambda a: a[0])[1] if L else None
-            if base is None: r = rnd(rec['id'], 'c'); base = [(190, 130, 100), (214, 178, 148), (204, 186, 162), (186, 120, 92), (222, 200, 172)][int(r * 5)]
-            mat, col = style(base, rec['id'] if not o else (rec['id'], tuple(int(a) // 24 for a in base)), at.get('use'))
+            if base is None: base = PAL[int(rnd(rec['id'], 'c') * len(PAL))]
+            mat, col = style(base, rec['id'] if not o else (rec['id'], tuple(int(a) // 24 for a in base)), at.get('use')); k = str(rec['id']); CO[k] = max(CO.get(k, (0,)), (float(c['area']), *(int(v) for v in col)))
         walls(c, WL, TL, mat, col, (rec['id'], i), G, sk.wall)
+    os.makedirs(W + '/d3/col', exist_ok=True); json.dump({k: v[1:] for k, v in CO.items()}, open(f'{W}/d3/col/{X}_{Y}.json', 'w'))     # 遠くの街（fond.py）用
     foot = np.zeros((1000, 1000), np.uint8)
     for b in B:
         if b['rec'].get('attr', {}).get('src') in ('civ', 'fen'): continue
         for p in polys(b['poly']): cv2.fillPoly(foot, [np.int32(((np.array(r.coords)[:, :2] - [X - E0, Y - N0]) * [4, -4] + [0, 1000]) * 16) for r in [p.exterior, *p.interiors]], 1, shift=4)
     os.makedirs(OD, exist_ok=True); rep = []
     for t, (gn, gf, gl, gr) in TL.items():
-        T = fmt.tile(W + '/out/game/v2', *t)
+        T = fmt.tile(W + '/out/game/v2', *t) or fmt.tile(W + '/out/game/v5', *t)
         if T is None: continue
         hz = T['h']; n = hz['n']; h = fmt.undelta(hz['d'], 1).reshape(n, n) / 100.; h, nb = sol_h(T, h); foot_ = dict(m=foot, z=lambda x, y, h=h, t=t: cv2.remap(h.astype(np.float32), np.float32(x - t[0] * TS)[None], np.float32(y - t[1] * TS)[None], cv2.INTER_LINEAR)[0])
         roofs(T, t, B, tree, gr, gn, sk); bd = bords(T, t, gn) + [(p, q, n_) for k in (fmt.undelta(k, 4) for k in T.get('kb') or []) for p, q in zip(k[:-1, :2] / 100. + [t[0] * TS, t[1] * TS], k[1:, :2] / 100. + [t[0] * TS, t[1] * TS]) if np.linalg.norm(q - p) > .01 for n_ in [np.array([-(q - p)[1], (q - p)[0]]) / np.linalg.norm(q - p)]]; O = np.array([t[0] * TS, t[1] * TS, 0.]); gm = ground_map(t, sk, foot_, bd)
-        arr = dict(near=packgeo(gn, O, 0), fer=packgeo(gf, O, 0), far=packgeo(gl, O, 0), toit=packgeo(gr, O, 0), h=dict(h=(h * 100).round().astype(np.int16).ravel()))
+        arr = dict(near=packgeo(gn.raw, O, 0), fer=packgeo(gf.raw, O, 0), far=packgeo(gl.raw, O, 0), N=gn.out(O), R=gf.out(O), L=gl.out(O), toit=packgeo(gr, O, 0), h=dict(h=(h * 100).round().astype(np.int16).ravel()))
         P = fmt.undelta(T['t']['p'], 3); lo = P[:, 2] < -150; P[lo, 2] = np.round(h[np.clip(np.round(P[lo, 1] / 100).astype(int), 0, n - 1), np.clip(np.round(P[lo, 0] / 100).astype(int), 0, n - 1)] * 100); arr['sol'] = dict(p=(P[:, [0, 2, 1]] * [1, 1, -1]).astype(np.int16), i=fmt.unhwm(T['t']['i']).astype(np.uint16))
         if T.get('wa'): P = fmt.undelta(T['wa']['p'], 3); arr['eau'] = dict(p=(P[:, [0, 2, 1]] * [1, 1, -1]).astype(np.int16), i=fmt.unhwm(T['wa']['i']).astype(np.uint16))
         if T.get('d'): P = fmt.undelta(T['d']['p'], 3); arr['dk'] = dict(p=(P[:, [0, 2, 1]] * [1, 1, -1]).astype(np.int16), i=fmt.unhwm(T['d']['i']).astype(np.uint16))
@@ -466,28 +495,11 @@ def cell(X, Y):
         if tr: arr['trait'] = tr
         if gm is not None: arr['png'] = dict(d=np.frombuffer(cv2.imencode('.png', gm, [cv2.IMWRITE_PNG_COMPRESSION, 9])[1].tobytes(), np.uint8))
         head = dict(o=[t[0] * TS, t[1] * TS], n=n, kb=[fmt.undelta(k, 4).ravel().tolist() for k in T.get('kb') or []], tr=T.get('tr') or [], pr=T.get('pr') or {}, c=[fmt.undelta(k, 2).ravel().tolist() for k in T.get('c') or []], gd=T.get('gd') or [])
-        write(f'{OD}/t{t[0]}_{t[1]}.bin', head, arr); rep.append((t, nb, *(0 if arr[k] is None else len(arr[k]['i']) for k in ('near', 'fer', 'far', 'toit', 'sol')), os.path.getsize(f'{OD}/t{t[0]}_{t[1]}.bin') // 1024))
+        write(f'{OD}/t{t[0]}_{t[1]}.bin', head, arr); rep.append((t, nb, *(0 if arr[k] is None else len(arr[k]['i']) for k in ('near', 'toit', 'sol')), len(gn.K), len(gf.K), len(gl.K), os.path.getsize(f'{OD}/t{t[0]}_{t[1]}.bin') // 1024))
     return (X, Y), rep
 
 def job(a): return cell(*a)
-def index():
-    """目次: タイルの一覧・出発地点・道に戻る点"""
-    L = sorted(f[1:-4] for f in os.listdir(OD) if f.startswith('t') and f.endswith('.bin')); J = json.load(open(W + '/out/game/v2/city.json')); R = []; n = J['n']
-    for a in J['e']:                                                            # 道の上の点: [x, y, 向き]
-        x, y = n[a[0] * 2] / 10, n[a[0] * 2 + 1] / 10; d = a[8:]; P = [(x, y)]
-        for i in range(0, len(d) - 1, 2): x += d[i] / 10; y += d[i + 1] / 10; P.append((x, y))
-        P.append((n[a[1] * 2] / 10, n[a[1] * 2 + 1] / 10))
-        for p, q in zip(P[:-1], P[1:]):
-            l = math.hypot(q[0] - p[0], q[1] - p[1])
-            for k in range(max(1, int(l / 15))): t = (k + .5) / max(1, int(l / 15)); R.append([round(p[0] + (q[0] - p[0]) * t, 1), round(p[1] + (q[1] - p[1]) * t, 1), round(math.atan2(q[0] - p[0], q[1] - p[1]), 2)])
-    S = {tuple(map(int, k.split('_'))) for k in L}
-    R = [q for q in R if (int(q[0] // TS), int(q[1] // TS)) in S]
-    def pres(x, y, h):                                                          # いちばん近い道の上で、行きたい向きに合わせる
-        q = min((q for q in R if abs(math.cos(q[2] - h)) > .9), key=lambda q: math.hypot(q[0] - x, q[1] - y)); return [q[0], q[1], q[2] if math.cos(q[2] - h) > 0 else q[2] + math.pi]
-    json.dump(dict(t=L, dep=[dict(n='ポン・ヌフから走る', p=[-164.5, 32.9, 1.344]), dict(n='エスキロル広場から', p=pres(335, 162, -1.8)), dict(n='アセザ館の前から', p=pres(150, 116, 1.36)), dict(n='ドラード河岸から', p=pres(14, 150, -.7))], r=R), open(OD + '/index.json', 'w'), ensure_ascii=False, separators=(',', ':')); print(len(L), 'tuiles', sum(os.path.getsize(f'{OD}/t{k}.bin') for k in L) // 1024, 'Ko')
-
 if __name__ == '__main__':
     from multiprocessing import Pool
     with Pool(int(sys.argv[1])) as p:
         for r in p.imap_unordered(job, [tuple(map(int, a.split(','))) for a in sys.argv[2:]]): print(r, flush=True)
-    index()

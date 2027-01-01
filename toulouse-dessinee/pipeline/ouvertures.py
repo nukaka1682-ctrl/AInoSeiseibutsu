@@ -30,7 +30,7 @@ def detect(S, im):
     h, w = im.shape[:2]; out = []; T = 1280; st = 960
     for x in range(0, max(1, w - 320), st):
         for y in range(0, max(1, h - 320), st):
-            t = im[y:y + T, x:x + T]; hh, ww = [(n + 31) // 32 * 32 for n in t.shape[:2]]; p = np.full((hh, ww, 3), 114, np.uint8); p[:t.shape[0], :t.shape[1]] = t
+            t = im[y:y + T, x:x + T]; hh, ww = [(n + 159) // 160 * 160 for n in t.shape[:2]]; p = np.full((hh, ww, 3), 114, np.uint8); p[:t.shape[0], :t.shape[1]] = t
             r = S.run(None, {'x': (p[:, :, ::-1].transpose(2, 0, 1)[None] / 255.).astype(np.float32)})[0]; c = r[:, 4:]; k = c.argmax(1); s = c.max(1); m = s > .05
             for b, kk, ss in zip(r[m][:, :4], k[m], s[m]): out.append((KI[kk], *(b + [x, y, x, y]), float(ss)))
     R = []
@@ -39,9 +39,22 @@ def detect(S, im):
         if L: B = np.array([o[1:5] for o in L]); R += [L[i] for i in nms(B, np.array([o[5] for o in L]))]
     return R
 
+MOT = []
+def moteur():
+    """計算エンジン。OpenVINO があれば使う（AMX のある CPU で約 3 倍速い）。なければ ONNX Runtime"""
+    if MOT: return MOT[0]
+    f = W + '/models/yoloe/fac.onnx'
+    try:
+        import openvino as ov; c = ov.Core(); m = c.compile_model(c.read_model(f), 'CPU', {'INFERENCE_NUM_THREADS': 1, 'PERFORMANCE_HINT': 'LATENCY'})
+        class M: run = staticmethod(lambda _, d: [m(d)[0]])
+        MOT.append(M)
+    except ImportError:
+        import onnxruntime as ort; o = ort.SessionOptions(); o.intra_op_num_threads = 1; MOT.append(ort.InferenceSession(f, o))
+    return MOT[0]
+
 def run(cel):
-    import onnxruntime as ort
-    o = ort.SessionOptions(); o.intra_op_num_threads = 1; S = ort.InferenceSession(W + '/models/yoloe/fac.onnx', o); F = pickle.load(open(f'{W}/out/fac/{cel[0]}_{cel[1]}.pkl', 'rb')); R = {}
+    if os.path.exists(f'{OUT}/{cel[0]}_{cel[1]}.json'): return cel, 'deja'
+    S = moteur(); F = pickle.load(open(f'{W}/out/fac/{cel[0]}_{cel[1]}.pkl', 'rb')); R = {}
     for i, v in F.items():
         if not v or v['len'] < 1.5 or not v.get('ids') or v['q'] < .2: continue
         im, zt = image(v)
@@ -76,5 +89,5 @@ def run(cel):
 
 if __name__ == '__main__':
     from multiprocessing import Pool
-    with Pool(int(sys.argv[1])) as p:
+    with Pool(int(sys.argv[1]), maxtasksperchild=12) as p:
         for r in p.imap_unordered(run, [tuple(map(int, a.split(','))) for a in sys.argv[2:]]): print(r, flush=True)
